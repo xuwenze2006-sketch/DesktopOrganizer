@@ -16,6 +16,7 @@
             <RowDefinition Height="Auto"/>
             <RowDefinition Height="*"/>
             <RowDefinition Height="Auto"/>
+            <RowDefinition Height="Auto"/>
         </Grid.RowDefinitions>
 
         <Border Padding="12" CornerRadius="8" Background="#FFF0F7FF"
@@ -33,7 +34,7 @@
                      VerticalContentAlignment="Center"
                      TextChanged="QueryBox_TextChanged"
                      PreviewKeyDown="QueryBox_PreviewKeyDown"
-                     ToolTip="上下方向键选择；Enter 定位并返回桌面；Ctrl+Enter 打开；Shift+Enter 在资源管理器中显示；Ctrl+F 全选查询文本"/>
+                     ToolTip="上下方向键选择；Enter 定位并返回桌面；Ctrl+Enter 打开；Shift+Enter 在资源管理器中显示；Ctrl+Shift+C 复制所选路径；Ctrl+F 全选查询文本"/>
             <ComboBox x:Name="ViewSelector" Grid.Column="1" Margin="10,0,0,0"
                       DisplayMemberPath="Name" SelectionChanged="ViewSelector_SelectionChanged"/>
         </Grid>
@@ -53,7 +54,7 @@
                  MouseDoubleClick="ResultsList_MouseDoubleClick"
                  SelectionChanged="ResultsList_SelectionChanged"
                  PreviewKeyDown="ResultsList_PreviewKeyDown"
-                 ToolTip="双击结果或按 Enter 定位并返回桌面；Ctrl+Enter 打开；Shift+Enter 在资源管理器中显示；Ctrl+F 返回搜索框并全选查询文本">
+                 ToolTip="双击结果或按 Enter 定位并返回桌面；Ctrl+Enter 打开；Shift+Enter 在资源管理器中显示；Ctrl+Shift+C 复制所选路径；Ctrl+F 返回搜索框并全选查询文本">
             <ListBox.ItemTemplate>
                 <DataTemplate>
                     <Grid Margin="4,5">
@@ -69,19 +70,24 @@
             </ListBox.ItemTemplate>
         </ListBox>
 
-        <Grid Grid.Row="4" Margin="0,12,0,0">
+        <TextBlock x:Name="CopyFeedbackText" Grid.Row="4" Visibility="Collapsed"
+                   Margin="0,8,0,0" TextWrapping="Wrap" Foreground="#FF334155"/>
+
+        <Grid Grid.Row="5" Margin="0,12,0,0">
             <Grid.ColumnDefinitions>
                 <ColumnDefinition Width="*"/>
                 <ColumnDefinition Width="Auto"/>
             </Grid.ColumnDefinitions>
-            <StackPanel x:Name="ResultActionPanel" Orientation="Horizontal" IsEnabled="False">
-                <Button Content="定位并高亮" MinWidth="96" Margin="0,0,8,0" Click="Locate_Click"
+            <WrapPanel x:Name="ResultActionPanel" Orientation="Horizontal" IsEnabled="False">
+                <Button Content="定位并高亮" MinWidth="96" Margin="0,0,8,4" Click="Locate_Click"
                         ToolTip="Enter（定位后返回桌面）"/>
-                <Button Content="打开" MinWidth="72" Margin="0,0,8,0" Click="Open_Click"
+                <Button Content="打开" MinWidth="72" Margin="0,0,8,4" Click="Open_Click"
                         ToolTip="Ctrl+Enter"/>
-                <Button Content="在资源管理器中显示" MinWidth="140" Click="Reveal_Click"
+                <Button Content="在资源管理器中显示" MinWidth="140" Margin="0,0,8,4" Click="Reveal_Click"
                         ToolTip="Shift+Enter"/>
-            </StackPanel>
+                <Button x:Name="CopyPathButton" Content="复制路径" MinWidth="84" Margin="0,0,0,4"
+                        Click="CopyPath_Click" ToolTip="Ctrl+Shift+C（复制所选文件或文件夹的完整路径）"/>
+            </WrapPanel>
             <StackPanel Grid.Column="1" Orientation="Horizontal" VerticalAlignment="Center">
                 <TextBlock x:Name="ResultCountText" Margin="0,0,14,0" VerticalAlignment="Center"
                            Foreground="#FF64748B"/>

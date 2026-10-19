@@ -5,12 +5,14 @@ namespace DesktopOrganizer
         None,
         Locate,
         Open,
-        Reveal
+        Reveal,
+        CopyPath
     }
 
     public partial class DesktopSearchWindow : Window
     {
         private readonly MainWindow _mainWindow;
+        private readonly Action<string> _writeClipboardText;
         private string? _explicitSelectionDisplayName;
         private bool _isRefreshingResults;
 
@@ -46,9 +48,10 @@ namespace DesktopOrganizer
             }
         }
 
-        internal DesktopSearchWindow(MainWindow mainWindow)
+        internal DesktopSearchWindow(MainWindow mainWindow, Action<string>? writeClipboardText = null)
         {
             _mainWindow = mainWindow;
+            _writeClipboardText = writeClipboardText ?? Clipboard.SetText;
             InitializeComponent();
             ViewSelector.ItemsSource = new[]
             {
@@ -67,6 +70,13 @@ namespace DesktopOrganizer
 
         private void DesktopSearchWindow_PreviewKeyDown(object sender, KeyEventArgs e)
         {
+            if (ResolveKeyboardAction(e.Key, Keyboard.Modifiers, e.IsRepeat) ==
+                DesktopSearchKeyboardAction.CopyPath)
+            {
+                e.Handled = TryExecuteSelectedAction(DesktopSearchKeyboardAction.CopyPath);
+                return;
+            }
+
             if (!ShouldFocusQueryFromKeyboard(
                     e.Key,
                     Keyboard.Modifiers,
@@ -82,7 +92,7 @@ namespace DesktopOrganizer
 
         private void RefreshResults()
         {
-            ClearLocateFeedback();
+            ClearActionFeedback();
             DesktopSmartView view = (ViewSelector.SelectedItem as SmartViewChoice)?.View ??
                                     DesktopSmartView.All;
             List<SearchListItem> items = _mainWindow
@@ -161,7 +171,7 @@ namespace DesktopOrganizer
         {
             if (!_isRefreshingResults)
             {
-                ClearLocateFeedback();
+                ClearActionFeedback();
                 _explicitSelectionDisplayName = Selected?.DisplayName;
             }
             if (ResultActionPanel is not null)
@@ -173,7 +183,13 @@ namespace DesktopOrganizer
         private void UpdateResultActionAvailability()
         {
             ResultActionPanel.IsEnabled = Selected is not null;
+            CopyPathButton.IsEnabled = CanCopyPath(Selected?.Result.Location);
         }
+
+        private static bool CanCopyPath(string? location) =>
+            !string.IsNullOrWhiteSpace(location) &&
+            !ShellItemLocation.TryDecode(location, out _, out _) &&
+            Path.IsPathFullyQualified(location);
 
         private void ViewSelector_SelectionChanged(object sender, SelectionChangedEventArgs e)
         {
@@ -196,6 +212,11 @@ namespace DesktopOrganizer
         private void Reveal_Click(object sender, RoutedEventArgs e)
         {
             _ = TryExecuteSelectedAction(DesktopSearchKeyboardAction.Reveal);
+        }
+
+        private void CopyPath_Click(object sender, RoutedEventArgs e)
+        {
+            _ = TryExecuteSelectedAction(DesktopSearchKeyboardAction.CopyPath);
         }
 
         private void ResultsList_MouseDoubleClick(object sender, MouseButtonEventArgs e)
@@ -224,6 +245,7 @@ namespace DesktopOrganizer
                 return false;
             }
 
+            ClearActionFeedback();
             switch (action)
             {
                 case DesktopSearchKeyboardAction.Locate:
@@ -233,13 +255,28 @@ namespace DesktopOrganizer
                         LocateFeedbackCard.Visibility = Visibility.Visible;
                         return true;
                     }
-                    ClearLocateFeedback();
                     break;
                 case DesktopSearchKeyboardAction.Open:
                     _mainWindow.OpenDesktopSearchResult(selected.Result.Location);
                     break;
                 case DesktopSearchKeyboardAction.Reveal:
                     _mainWindow.RevealDesktopSearchResult(selected.Result.Location);
+                    break;
+                case DesktopSearchKeyboardAction.CopyPath:
+                    if (!CanCopyPath(selected.Result.Location))
+                    {
+                        return false;
+                    }
+                    try
+                    {
+                        _writeClipboardText(selected.Result.Location);
+                        CopyFeedbackText.Text = "已复制完整路径，可粘贴到其他程序。";
+                    }
+                    catch (ExternalException)
+                    {
+                        CopyFeedbackText.Text = "暂时无法复制路径，剪贴板可能正被占用，请稍后重试。";
+                    }
+                    CopyFeedbackText.Visibility = Visibility.Visible;
                     break;
                 default:
                     return false;
@@ -251,12 +288,17 @@ namespace DesktopOrganizer
             return true;
         }
 
-        private void ClearLocateFeedback()
+        private void ClearActionFeedback()
         {
             if (LocateFeedbackCard is not null)
             {
                 LocateFeedbackCard.Visibility = Visibility.Collapsed;
                 LocateFeedbackText.Text = string.Empty;
+            }
+            if (CopyFeedbackText is not null)
+            {
+                CopyFeedbackText.Visibility = Visibility.Collapsed;
+                CopyFeedbackText.Text = string.Empty;
             }
         }
 
@@ -273,7 +315,16 @@ namespace DesktopOrganizer
             ModifierKeys modifiers,
             bool isRepeat)
         {
-            if (key != Key.Enter || isRepeat)
+            if (isRepeat)
+            {
+                return DesktopSearchKeyboardAction.None;
+            }
+
+            if (key == Key.C && modifiers == (ModifierKeys.Control | ModifierKeys.Shift))
+            {
+                return DesktopSearchKeyboardAction.CopyPath;
+            }
+            if (key != Key.Enter)
             {
                 return DesktopSearchKeyboardAction.None;
             }
