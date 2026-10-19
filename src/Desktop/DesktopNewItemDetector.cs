@@ -45,6 +45,15 @@ namespace DesktopOrganizer
             DesktopItemIdentityInfo nextIdentity,
             IReadOnlyDictionary<string, DesktopItemIdentityInfo> current)
         {
+            // 刷新快照按名称索引，大多数项目未改名；同名也必须核对身份，
+            // 不匹配时仍查找其他名称，保留改名与同名替换的判断。
+            if (current.TryGetValue(nextName, out DesktopItemIdentityInfo? sameNameIdentity) &&
+                (StableIdentityMatches(sameNameIdentity, nextIdentity) ||
+                 SamePathFallbackMatches(sameNameIdentity, nextIdentity)))
+            {
+                return true;
+            }
+
             foreach ((string currentName, DesktopItemIdentityInfo currentIdentity) in current)
             {
                 if (StableIdentityMatches(currentIdentity, nextIdentity))
