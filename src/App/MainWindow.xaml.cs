@@ -282,11 +282,12 @@ namespace DesktopOrganizer
 
         internal MainWindow(bool startQuietly, Action<string>? backgroundLayoutWriter = null,
             DesktopPathResolver? desktopPathResolver = null, IDesktopFileClipboard? desktopFileClipboard = null,
-            TimeProvider? focusTimeProvider = null)
+            TimeProvider? focusTimeProvider = null, Action<string>? writeClipboardText = null)
         {
             _startQuietly = startQuietly;
             _desktopPathResolver = desktopPathResolver ?? new DesktopPathResolver();
             _desktopFileClipboard = desktopFileClipboard ?? new DesktopFileClipboard();
+            _writeClipboardText = writeClipboardText ?? Clipboard.SetText;
             _backgroundLayoutWriter = backgroundLayoutWriter ?? WriteLayoutJsonAtomically;
             InitializeComponent();
             _fileOperationService = new FileOperationService();

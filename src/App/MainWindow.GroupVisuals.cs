@@ -466,6 +466,9 @@ namespace DesktopOrganizer
             otherCategoriesItem.Click += (_, _) => SetOtherCategoryMembership(group, !IsLightDesktopEntry(group));
             groupMenu.Items.Add(otherCategoriesItem);
             groupMenu.Items.Add(sortMenu);
+            var copyTextListMenu = CreateGroupTextListMenu(group.Id);
+            groupMenu.Items.Add(copyTextListMenu);
+            groupMenu.Opened += (_, _) => UpdateGroupTextListMenu(copyTextListMenu, group.Id);
             groupMenu.Items.Add(selectionSeparator);
             groupMenu.Items.Add(toggleGroupSelectionItem);
             groupMenu.Items.Add(moveSelectedItem);
