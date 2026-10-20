@@ -66,16 +66,28 @@ namespace DesktopOrganizer
             StopGroupPeek();
             bool collapse = ShouldCollapseAllGroups(_appLayout.Groups.Where(group => !IsLightDesktopEntry(group)));
             int skipped = 0;
+            bool layoutChanged = false;
             foreach (GroupInfo group in _appLayout.Groups)
             {
+                double originalX = group.X;
+                double originalY = group.Y;
+                double originalWidth = group.Width;
+                double originalHeight = group.Height;
+                bool wasCollapsed = group.IsCollapsed;
                 if (collapse || IsLightDesktopEntry(group)) group.IsCollapsed = true;
                 else if (!TryExpandGroupWithoutOverlap(group)) { skipped++; continue; }
                 ClampGroupToCanvas(group);
+                layoutChanged |= group.X != originalX || group.Y != originalY ||
+                                 group.Width != originalWidth || group.Height != originalHeight ||
+                                 group.IsCollapsed != wasCollapsed;
             }
 
-            _lastSmartLayoutSnapshot = null;
-            UndoSmartLayoutButton.IsEnabled = false;
-            RebuildDesktopIconsAndSaveLayout();
+            if (layoutChanged)
+            {
+                _lastSmartLayoutSnapshot = null;
+                UndoSmartLayoutButton.IsEnabled = false;
+                RebuildDesktopIconsAndSaveLayout();
+            }
             StatusText.Text = _appLayout.Groups.Any(IsLightDesktopEntry)
                 ? collapse ? "已收起主要分组；其他分类入口仍保留" : "已展开主要分组；其他分类可点击入口查看"
                 : collapse ? "已收起全部分组" : "已展开全部分组";

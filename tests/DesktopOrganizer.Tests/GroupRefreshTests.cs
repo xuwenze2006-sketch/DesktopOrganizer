@@ -332,6 +332,64 @@ public sealed class GroupRefreshTests
         return bytes;
     }
 
+    [STATestMethod]
+    [DataRow(false)]
+    [DataRow(true)]
+    public void ExpandAll_OnlyInvalidatesUndoWhenSomeGroupExpands(bool includeSmallGroup)
+    {
+        using var fixture = new Fixture();
+        fixture.Set("_desktopGeometry", new DesktopGeometry([
+            new DesktopMonitorRegion { DeviceName = "TEST", IsPrimary = true,
+                Bounds = new Rect(0, 0, 600, 800), WorkArea = new Rect(0, 0, 600, 800) }
+        ]));
+        fixture.Window.ControlPanel.Visibility = Visibility.Collapsed;
+        fixture.Window.RecycleBinWidget.Visibility = Visibility.Collapsed;
+        fixture.Group.X = 300;
+        fixture.Group.Y = 16;
+        fixture.Group.Height = 300;
+        fixture.Layout.FolderPortals.Add(new FolderPortalInfo {
+            RootPath = fixture.Root, RootIdentity = "test-root", X = 0, Y = 180, Width = 600, Height = 620
+        });
+        GroupInfo? smallGroup = includeSmallGroup ? new GroupInfo {
+            Id = "small-group", X = 300, Y = 80, Width = 180, Height = 140,
+            IsCollapsed = true, IsSizeLocked = true
+        } : null;
+        if (smallGroup != null) fixture.Layout.Groups.Add(smallGroup);
+
+        // 先走实际智能布局入口，产生可撤销的有效快照。
+        fixture.Invoke("SmartArrangeGroupsButton_Click", fixture.Window, new RoutedEventArgs());
+        object snapshot = fixture.Field<object>("_lastSmartLayoutSnapshot");
+        Assert.IsNotNull(snapshot);
+        Assert.IsTrue(fixture.Window.UndoSmartLayoutButton.IsEnabled);
+        Assert.AreNotEqual(300d, fixture.Group.X);
+        Assert.HasCount(1, fixture.Layout.FolderPortals);
+        var before = fixture.Layout.Groups.Select(group =>
+            (group.X, group.Y, group.Width, group.Height, group.IsCollapsed, group.IsSizeLocked)).ToArray();
+
+        fixture.Invoke("ToggleAllGroupsCollapsed");
+
+        Assert.IsTrue(fixture.Group.IsCollapsed, "300 高的组无法放进入口上方的 180 高空带。");
+        StringAssert.Contains(fixture.Window.StatusText.Text, "详情");
+        if (smallGroup != null)
+        {
+            Assert.IsFalse(smallGroup.IsCollapsed, "部分组仍有空间展开，应提交实际变化。");
+            Assert.IsNull(fixture.Field<object?>("_lastSmartLayoutSnapshot"));
+            Assert.IsFalse(fixture.Window.UndoSmartLayoutButton.IsEnabled);
+        }
+        else
+        {
+            CollectionAssert.AreEqual(before, fixture.Layout.Groups.Select(group =>
+                (group.X, group.Y, group.Width, group.Height, group.IsCollapsed, group.IsSizeLocked)).ToArray());
+            Assert.AreSame(snapshot, fixture.Field<object>("_lastSmartLayoutSnapshot"));
+            Assert.IsTrue(fixture.Window.UndoSmartLayoutButton.IsEnabled);
+            fixture.Invoke("UndoSmartLayoutButton_Click", fixture.Window, new RoutedEventArgs());
+            Assert.AreEqual(new Point(300, 16), new Point(fixture.Group.X, fixture.Group.Y));
+            Assert.AreEqual(300d, fixture.Group.Height);
+            Assert.IsTrue(fixture.Group.IsCollapsed);
+            Assert.IsTrue(fixture.Group.IsSizeLocked);
+        }
+    }
+
     private sealed class Fixture : IDisposable
     {
         private const BindingFlags PrivateInstance = BindingFlags.NonPublic | BindingFlags.Instance;
@@ -396,8 +454,8 @@ public sealed class GroupRefreshTests
         }
 
         public T Field<T>(string name) => (T)typeof(MainWindow).GetField(name, PrivateInstance)!.GetValue(Window)!;
-        private void Set(string name, object value) => typeof(MainWindow).GetField(name, PrivateInstance)!.SetValue(Window, value);
-        private void Invoke(string name, params object[] args) => typeof(MainWindow).GetMethod(name, PrivateInstance)!.Invoke(Window, args);
+        public void Set(string name, object value) => typeof(MainWindow).GetField(name, PrivateInstance)!.SetValue(Window, value);
+        public void Invoke(string name, params object[] args) => typeof(MainWindow).GetMethod(name, PrivateInstance)!.Invoke(Window, args);
         public void Rebuild() => Invoke("RebuildDesktopIconsCore", new HashSet<string>(), false);
 
         public void Dispose()
