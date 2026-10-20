@@ -309,12 +309,6 @@ namespace DesktopOrganizer
                 targetGroupItems[group.Id] = items;
                 targetGroupFingerprints[group.Id] = BuildGroupVisualFingerprint(group, items);
             }
-            if (layoutChanged)
-            {
-                _lastSmartLayoutSnapshot = null;
-                UndoSmartLayoutButton.IsEnabled = false;
-            }
-
             foreach (FolderPortalInfo portal in _appLayout.FolderPortals)
             {
                 double oldX = portal.X;
@@ -422,6 +416,13 @@ namespace DesktopOrganizer
             {
                 _appLayout.AutoClassificationOriginalPositions.Remove(key);
                 layoutChanged = true;
+            }
+
+            // 新自由图标落位后，旧分组位置可能遮住它，须在完整协调后判定撤销是否失效。
+            if (layoutChanged)
+            {
+                _lastSmartLayoutSnapshot = null;
+                UndoSmartLayoutButton.IsEnabled = false;
             }
 
             visualMeasurement?.Next("visuals/prune");

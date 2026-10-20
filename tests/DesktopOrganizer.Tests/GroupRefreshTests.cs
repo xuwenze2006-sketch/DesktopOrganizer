@@ -390,6 +390,44 @@ public sealed class GroupRefreshTests
         }
     }
 
+    [STATestMethod]
+    public void Rebuild_NewFreeIconPreventsOldLayoutUndoFromCoveringIt()
+    {
+        using var fixture = new Fixture();
+        fixture.Set("_desktopGeometry", new DesktopGeometry([
+            new DesktopMonitorRegion { DeviceName = "TEST", IsPrimary = true,
+                Bounds = new Rect(0, 0, 1200, 800), WorkArea = new Rect(0, 0, 1200, 800) }
+        ]));
+        fixture.Window.ControlPanel.Visibility = Visibility.Collapsed;
+        fixture.Window.RecycleBinWidget.Visibility = Visibility.Collapsed;
+        fixture.Group.X = 20;
+        fixture.Group.Y = 70;
+        fixture.Group.Width = 190;
+        fixture.Group.Height = 130;
+        fixture.Invoke("SmartArrangeGroupsButton_Click", fixture.Window, new RoutedEventArgs());
+        object snapshot = fixture.Field<object>("_lastSmartLayoutSnapshot");
+        Assert.IsNotNull(snapshot);
+        Point arranged = new(fixture.Group.X, fixture.Group.Y);
+        Assert.AreNotEqual(new Point(20, 70), arranged);
+
+        fixture.Rebuild();
+        Assert.AreSame(snapshot, fixture.Field<object>("_lastSmartLayoutSnapshot"),
+            "没有布局变化的刷新应保留撤销。");
+        fixture.Items.Add("new.txt", Path.Combine(fixture.Root, "new.txt"));
+        fixture.Rebuild();
+        IconPosition position = fixture.Layout.FreeIcons["new.txt"];
+        Assert.AreEqual(new Point(20, 70), new Point(position.X, position.Y));
+
+        fixture.Invoke("UndoSmartLayoutButton_Click", fixture.Window, new RoutedEventArgs());
+
+        Assert.IsFalse(new Rect(fixture.Group.X, fixture.Group.Y, fixture.Group.Width, 38)
+            .IntersectsWith(new Rect(position.X, position.Y, 90, 90)),
+            "旧撤销不能把分组移回新增自由图标的位置并遮住它。");
+        Assert.AreEqual(arranged, new Point(fixture.Group.X, fixture.Group.Y));
+        Assert.IsNull(fixture.Field<object?>("_lastSmartLayoutSnapshot"));
+        Assert.IsFalse(fixture.Window.UndoSmartLayoutButton.IsEnabled);
+    }
+
     private sealed class Fixture : IDisposable
     {
         private const BindingFlags PrivateInstance = BindingFlags.NonPublic | BindingFlags.Instance;
