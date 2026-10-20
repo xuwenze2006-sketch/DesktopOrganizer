@@ -167,6 +167,44 @@ public sealed class GroupRefreshTests
     }
 
     [STATestMethod]
+    [DataRow(0)]
+    [DataRow(1)]
+    [DataRow(2)]
+    [DataRow(3)]
+    [DataRow(4)]
+    [DataRow(5)]
+    public void CachedGroupMenu_RechecksCurrentSortModeAfterSelectingItAgain(int sortMode)
+    {
+        using var fixture = new Fixture();
+        fixture.SeedSortItems();
+        fixture.Group.SortMode = (GroupSortMode)sortMode;
+        fixture.Rebuild();
+        FrameworkElement visual = fixture.Visual;
+        string[] order = fixture.Panel.GetItemNamesSnapshot().ToArray();
+        ContextMenu menu = ((Border)((Grid)((Border)visual).Child).Children[0]).ContextMenu;
+        MenuItem sorting = menu.Items.OfType<MenuItem>().Single(item => (string?)item.Header == "排序");
+        MenuItem current = sorting.Items.OfType<MenuItem>().Single(item => (GroupSortMode)item.Tag == (GroupSortMode)sortMode);
+        menu.RaiseEvent(new RoutedEventArgs(ContextMenu.OpenedEvent));
+        Assert.IsTrue(current.IsChecked);
+
+        var status = (TextBlock)fixture.Window.FindName("StatusText");
+        status.Text = string.Empty;
+        // 走真实菜单点击入口，包含 WPF 对可勾选项的切换，而非仅发送 Click 事件。
+        typeof(MenuItem).GetMethod("OnClick", BindingFlags.Instance | BindingFlags.NonPublic)!.Invoke(current, null);
+        menu.RaiseEvent(new RoutedEventArgs(ContextMenu.ClosedEvent));
+        fixture.Window.Dispatcher.Invoke(DispatcherPriority.ContextIdle, new Action(() => { }));
+
+        StringAssert.Contains(status.Text, fixture.Group.Name, "应完成菜单的排序动作。");
+        Assert.AreEqual((GroupSortMode)sortMode, fixture.Group.SortMode);
+        Assert.AreSame(visual, fixture.Visual, "重复选择相同排序应继续复用分组视觉和菜单。");
+        CollectionAssert.AreEqual(order, fixture.Panel.GetItemNamesSnapshot().ToArray());
+        menu.RaiseEvent(new RoutedEventArgs(ContextMenu.OpenedEvent));
+        Assert.IsTrue(current.IsChecked, "重新打开菜单时，当前生效的排序方式应保持勾选。");
+        Assert.AreEqual(1, sorting.Items.OfType<MenuItem>().Count(item => item.IsChecked));
+        menu.RaiseEvent(new RoutedEventArgs(ContextMenu.ClosedEvent));
+    }
+
+    [STATestMethod]
     public void Rebuild_NameSortingStaysWithinOneSortAllocationBudget()
     {
         using var fixture = new Fixture();
@@ -311,6 +349,8 @@ public sealed class GroupRefreshTests
             var resolver = new DesktopPathResolver(_ => Root);
             // 不调用 Show/Loaded，不读写用户布局，也不启动桌面扫描或文件监听。
             Window = new MainWindow(false, _ => { }, resolver, desktopFileClipboard: new UnusedFileClipboard());
+            Field<ShellIconLoadService>("_shellIconLoadService").Dispose();
+            Set("_shellIconLoadService", new ShellIconLoadService((_, _) => null));
             if (types != null) Set("_desktopItemTypes", types);
             Set("_desktopSnapshotInitialized", true);
             Set("_isSafeModeActive", true);

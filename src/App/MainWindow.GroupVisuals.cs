@@ -478,6 +478,10 @@ namespace DesktopOrganizer
             {
                 toggleAllGroupsItem.Header = GetVisibleGroupsToggleHeader();
                 toggleAllGroupsItem.IsEnabled = _appLayout.Groups.Any(candidate => !IsLightDesktopEntry(candidate));
+                foreach (MenuItem sortItem in sortMenu.Items)
+                {
+                    sortItem.IsChecked = group.SortMode == (GroupSortMode)sortItem.Tag;
+                }
                 List<string> selectedNames = _selectedItemNames
                     .Where(_desktopItems.ContainsKey)
                     .ToList();
