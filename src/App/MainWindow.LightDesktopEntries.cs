@@ -4,6 +4,7 @@ namespace DesktopOrganizer
     {
         private static readonly Brush LightDesktopSurfaceBrush =
             CreateFrozenBrush(Color.FromArgb(248, 240, 246, 246));
+        private ControlTemplate? _lightDesktopEntryButtonTemplate;
         private readonly Dictionary<string, Border> _lightDesktopEntries = new(StringComparer.OrdinalIgnoreCase);
         private readonly Dictionary<string, ToggleButton> _lightDesktopEntryButtons = new(StringComparer.OrdinalIgnoreCase);
         private readonly List<FrameworkElement> _lightDesktopDecorations = new();
@@ -12,6 +13,19 @@ namespace DesktopOrganizer
         private ScrollViewer? _lightDesktopSectionScroll;
         private string? _lightDesktopDrawerId;
         private long _lightDesktopDrawerGeneration;
+
+        private static ControlTemplate CreateLightDesktopEntryButtonTemplate()
+        {
+            var chrome = new FrameworkElementFactory(typeof(Border));
+            chrome.SetValue(Border.CornerRadiusProperty, new CornerRadius(7));
+            chrome.SetValue(Border.BackgroundProperty, new TemplateBindingExtension(Control.BackgroundProperty));
+            var presenter = new FrameworkElementFactory(typeof(ContentPresenter));
+            presenter.SetValue(FrameworkElement.VerticalAlignmentProperty, VerticalAlignment.Center);
+            chrome.AppendChild(presenter);
+            var template = new ControlTemplate(typeof(ToggleButton)) { VisualTree = chrome };
+            template.Seal();
+            return template;
+        }
 
         private void RefreshLightDesktopEntries()
         {
@@ -46,13 +60,7 @@ namespace DesktopOrganizer
                     Foreground = WarmPaperTheme.PrimaryTextBrush, BorderThickness = new Thickness(0),
                     HorizontalContentAlignment = HorizontalAlignment.Stretch, Cursor = Cursors.Hand,
                     IsChecked = _lightDesktopDrawerId == group.Id };
-                var chrome = new FrameworkElementFactory(typeof(Border));
-                chrome.SetValue(Border.CornerRadiusProperty, new CornerRadius(7));
-                chrome.SetValue(Border.BackgroundProperty, new TemplateBindingExtension(Control.BackgroundProperty));
-                var presenter = new FrameworkElementFactory(typeof(ContentPresenter));
-                presenter.SetValue(FrameworkElement.VerticalAlignmentProperty, VerticalAlignment.Center);
-                chrome.AppendChild(presenter);
-                button.Template = new ControlTemplate(typeof(ToggleButton)) { VisualTree = chrome };
+                button.Template = _lightDesktopEntryButtonTemplate ??= CreateLightDesktopEntryButtonTemplate();
                 void UpdateEntryAppearance()
                 {
                     bool open = button.IsChecked == true;
