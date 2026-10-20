@@ -8,7 +8,8 @@ namespace DesktopOrganizer
         string Reliability,
         string ReviewState,
         string TagsText,
-        bool CanAccept)
+        bool CanAccept,
+        DesktopItemIdentityInfo ExpectedIdentity)
     {
         public string TagsSummary => string.IsNullOrWhiteSpace(TagsText)
             ? "标签：无"
@@ -54,7 +55,8 @@ namespace DesktopOrganizer
                         _appLayout.ItemTags.TryGetValue(pair.Key, out List<string>? tags)
                             ? tags
                             : null),
-                    pair.Value.Reliability == ClassificationReliability.Reliable))
+                    pair.Value.Reliability == ClassificationReliability.Reliable,
+                    CloneRuleIdentity(pair.Value.Identity)))
                 .ToList();
 
         internal IReadOnlyList<ManualGroupChoice> GetManualInboxGroups() =>
@@ -74,13 +76,16 @@ namespace DesktopOrganizer
         internal bool TrySetInboxItemTags(
             string displayName,
             string? editorText,
+            DesktopItemIdentityInfo expectedIdentity,
             out string message)
         {
             if (!_appLayout.InboxItems.TryGetValue(displayName, out InboxItemInfo? inboxItem) ||
                 !_appLayout.ItemIdentities.TryGetValue(
                     displayName,
                     out DesktopItemIdentityInfo? currentIdentity) ||
-                !InboxQueueManager.IdentitiesMatch(inboxItem.Identity, currentIdentity))
+                !InboxQueueManager.IdentitiesMatch(inboxItem.Identity, currentIdentity) ||
+                !InboxQueueManager.IdentitiesMatch(expectedIdentity, currentIdentity) ||
+                !InboxQueueManager.IdentitiesMatch(expectedIdentity, inboxItem.Identity))
             {
                 message = "该待整理项目已变化，请刷新桌面后重试；本次未修改标签。";
                 return false;

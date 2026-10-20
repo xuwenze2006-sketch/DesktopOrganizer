@@ -342,14 +342,16 @@ namespace DesktopOrganizer
                 : $"本地标签：{formatted}";
         }
 
-        private void EditDesktopItemTags(string displayName)
+        internal void EditDesktopItemTags(string displayName, Func<SimpleInputDialog, bool?>? confirm = null)
         {
-            if (!_desktopItems.ContainsKey(displayName))
+            if (!_desktopItems.ContainsKey(displayName) ||
+                !_appLayout.ItemIdentities.TryGetValue(displayName, out DesktopItemIdentityInfo? identity))
             {
                 StatusText.Text = $"“{displayName}”已不在当前桌面，请刷新后重试";
                 return;
             }
 
+            DesktopItemIdentityInfo expectedIdentity = CloneRuleIdentity(identity);
             string current = ItemTagPolicy.FormatEditorText(
                 _appLayout.ItemTags.TryGetValue(displayName, out List<string>? tags)
                     ? tags
@@ -360,10 +362,25 @@ namespace DesktopOrganizer
             dialog.AllowEmpty = true;
             dialog.Title = "编辑本地标签";
             dialog.Width = 480;
-            if (dialog.ShowDialog() != true)
+            if ((confirm != null ? confirm(dialog) : dialog.ShowDialog()) != true)
             {
                 return;
             }
+
+            List<string> matchingNames = _appLayout.ItemIdentities
+                .Where(pair => _desktopItems.ContainsKey(pair.Key) &&
+                    InboxQueueManager.IdentitiesMatch(expectedIdentity, pair.Value))
+                .Select(pair => pair.Key)
+                .ToList();
+            string? currentName = matchingNames.FirstOrDefault(name =>
+                name.Equals(displayName, StringComparison.OrdinalIgnoreCase)) ??
+                (matchingNames.Count == 1 ? matchingNames[0] : null);
+            if (currentName == null)
+            {
+                StatusText.Text = $"“{displayName}”已变化或无法唯一确认；本次未修改标签，请重新选择项目后重试";
+                return;
+            }
+            displayName = currentName;
 
             List<string> normalized = ItemTagPolicy.ParseEditorText(dialog.ResultText);
             bool changed = ItemTagPolicy.SetTags(

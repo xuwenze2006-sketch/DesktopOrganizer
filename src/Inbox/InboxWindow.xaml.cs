@@ -208,6 +208,7 @@ namespace DesktopOrganizer
             bool succeeded = _mainWindow.TrySetInboxItemTags(
                 selectedName,
                 TagEditorBox.Text,
+                selected.ExpectedIdentity,
                 out string message);
             if (succeeded)
             {

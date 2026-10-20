@@ -311,6 +311,98 @@ public sealed class DesktopPathRefreshTests
     }
 
     [STATestMethod]
+    [DataRow("unchanged")]
+    [DataRow("renamed")]
+    [DataRow("replaced")]
+    public void IconTagEditor_SavesOnlyToTheOriginalProject(string change)
+    {
+        using var fixture = new Fixture();
+        fixture.Refresh();
+        const string name = "tagged.txt";
+        string path = Path.Combine(fixture.UserA, name);
+        File.WriteAllText(path, "original");
+        fixture.Refresh();
+        ItemTagPolicy.SetTags(fixture.Layout.ItemTags, name, ["原标签"]);
+        string? beforeConfirmation = null;
+        // 使用桌面宿主的无 owner 对话框分支；不创建或显示真实窗口。
+        fixture.Set("_isAttachedToDesktop", true);
+
+        fixture.Window.EditDesktopItemTags(name, dialog =>
+        {
+            fixture.Set("_isAttachedToDesktop", false);
+            if (change == "renamed") File.Move(path, Path.Combine(fixture.UserA, "renamed.txt"));
+            if (change == "replaced")
+            {
+                File.Move(path, Path.Combine(fixture.Root, "original.txt"));
+                File.WriteAllText(path, "replacement");
+            }
+            fixture.Refresh();
+            beforeConfirmation = JsonSerializer.Serialize(fixture.Layout);
+            typeof(SimpleInputDialog).GetProperty(nameof(SimpleInputDialog.ResultText))!
+                .SetValue(dialog, "新标签");
+            return true;
+        });
+
+        if (change == "replaced")
+        {
+            Assert.AreEqual(beforeConfirmation, JsonSerializer.Serialize(fixture.Layout),
+                "原文件被替换时不能把旧编辑内容写给同名新文件。");
+            StringAssert.Contains(fixture.Window.StatusText.Text, "已变化");
+            Assert.AreEqual("original", File.ReadAllText(Path.Combine(fixture.Root, "original.txt")));
+            Assert.AreEqual("replacement", File.ReadAllText(path));
+        }
+        else
+        {
+            string currentName = change == "renamed" ? "renamed.txt" : name;
+            CollectionAssert.AreEqual(new[] { "新标签" }, fixture.Layout.ItemTags[currentName],
+                "改名后确认的标签仍应属于原文件。");
+            if (change == "renamed") Assert.IsFalse(fixture.Layout.ItemTags.ContainsKey(name));
+            Assert.AreEqual("original", File.ReadAllText(Path.Combine(fixture.UserA, currentName)));
+        }
+    }
+
+    [STATestMethod]
+    [DataRow(false)]
+    [DataRow(true)]
+    public void InboxTagEditor_RejectsReplacementWithoutDiscardingDraft(bool replace)
+    {
+        using var fixture = new Fixture();
+        fixture.Refresh();
+        const string name = "tagged.txt";
+        string path = Path.Combine(fixture.UserA, name);
+        File.WriteAllText(path, "original");
+        fixture.Refresh();
+        ItemTagPolicy.SetTags(fixture.Layout.ItemTags, name, ["原标签"]);
+        var inbox = new InboxWindow(fixture.Window);
+        object selected = inbox.InboxList.SelectedItem;
+        inbox.TagEditorBox.Text = "未保存草稿";
+        string? originalId = fixture.Layout.ItemIdentities[name].FileId;
+        if (replace)
+        {
+            File.Move(path, Path.Combine(fixture.Root, "original.txt"));
+            File.WriteAllText(path, "replacement");
+            fixture.Refresh();
+            Assert.IsFalse(string.IsNullOrWhiteSpace(originalId));
+            Assert.AreNotEqual(originalId, fixture.Layout.ItemIdentities[name].FileId);
+        }
+        string before = JsonSerializer.Serialize(fixture.Layout);
+
+        inbox.SaveTagsButton.RaiseEvent(new System.Windows.RoutedEventArgs(Button.ClickEvent));
+
+        if (replace)
+        {
+            Assert.AreEqual(before, JsonSerializer.Serialize(fixture.Layout),
+                "旧列表项目的草稿不能写给已替换的同名新文件。");
+            Assert.AreSame(selected, inbox.InboxList.SelectedItem);
+            StringAssert.Contains(inbox.StatusText.Text, "已变化");
+        }
+        else CollectionAssert.AreEqual(new[] { "未保存草稿" }, fixture.Layout.ItemTags[name]);
+        Assert.AreEqual("未保存草稿", inbox.TagEditorBox.Text);
+        Assert.IsTrue(fixture.Layout.InboxItems.ContainsKey(name));
+        Assert.AreEqual(replace ? "replacement" : "original", File.ReadAllText(path));
+    }
+
+    [STATestMethod]
     [DataRow(false, false)]
     [DataRow(true, false)]
     [DataRow(false, true)]
