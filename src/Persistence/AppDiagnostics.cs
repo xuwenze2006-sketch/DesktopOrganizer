@@ -5,17 +5,35 @@ namespace DesktopOrganizer
     /// </summary>
     internal sealed class AppDiagnostics
     {
+        private static readonly object DefaultDirectoryGate = new();
+        private static string? _defaultLogDirectory;
         private readonly object _sync = new();
         private readonly string _logDirectory;
         private readonly string _logPath;
 
         public AppDiagnostics()
         {
-            _logDirectory = Path.Combine(
-                Environment.GetFolderPath(Environment.SpecialFolder.ApplicationData),
-                "DesktopOrganizer",
-                "Logs");
+            lock (DefaultDirectoryGate)
+            {
+                _logDirectory = _defaultLogDirectory ??= Path.Combine(
+                    Environment.GetFolderPath(Environment.SpecialFolder.ApplicationData),
+                    "DesktopOrganizer",
+                    "Logs");
+            }
             _logPath = Path.Combine(_logDirectory, $"desktoporganizer-{DateTime.Now:yyyyMMdd}.log");
+        }
+
+        // 宿主可在首次创建诊断实例前指定目录；之后拒绝切换，避免同进程串写日志。
+        internal static void InitializeDefaultDirectory(string directory)
+        {
+            ArgumentException.ThrowIfNullOrWhiteSpace(directory);
+            string fullPath = Path.GetFullPath(directory);
+            lock (DefaultDirectoryGate)
+            {
+                if (_defaultLogDirectory is not null)
+                    throw new InvalidOperationException("诊断日志目录已初始化。");
+                _defaultLogDirectory = fullPath;
+            }
         }
 
         public string LogDirectory => _logDirectory;

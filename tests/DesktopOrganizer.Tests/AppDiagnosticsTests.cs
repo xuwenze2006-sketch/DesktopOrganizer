@@ -8,6 +8,37 @@ namespace DesktopOrganizer.Tests;
 [TestClass]
 public sealed class AppDiagnosticsTests
 {
+    [TestMethod]
+    public void DefaultDiagnostics_TestProcessKeepsAllLogEntriesInIsolatedDirectory()
+    {
+        var diagnostics = new AppDiagnostics();
+        string isolatedRoot = Path.GetFullPath(Path.Combine(TestProjectFiles.Root,
+            "artifacts", "test-diagnostics")) + Path.DirectorySeparatorChar;
+        Assert.IsTrue(Path.GetFullPath(diagnostics.LogDirectory).StartsWith(
+            isolatedRoot, StringComparison.OrdinalIgnoreCase),
+            "默认诊断必须在测试入口初始化的隔离目录中，不能向用户运行日志写入测试记录。");
+        Assert.ThrowsExactly<InvalidOperationException>(() =>
+            AppDiagnostics.InitializeDefaultDirectory(Path.Combine(isolatedRoot, "late-switch")),
+            "初始化后不能再切换默认目录，让后续窗口串写到另一份日志。");
+
+        string marker = "diagnostics-isolation-" + Guid.NewGuid().ToString("N");
+        diagnostics.Log(marker + "-single");
+        diagnostics.LogBatch([marker + "-batch-first", marker + "-batch-second"]);
+        diagnostics.LogSlowOperation(marker + "-slow", TimeSpan.FromMilliseconds(750), 3);
+
+        string[] entries = Directory.EnumerateFiles(diagnostics.LogDirectory, "desktoporganizer-*.log")
+            .SelectMany(File.ReadAllLines)
+            .Where(line => line.Contains(marker, StringComparison.Ordinal))
+            .Select(line => line[24..]).ToArray();
+        CollectionAssert.AreEqual(new[]
+        {
+            marker + "-single", marker + "-batch-first", marker + "-batch-second",
+            "SLOW operation=" + marker + "-slow, elapsedMs=750, items=3"
+        }, entries);
+        Assert.AreEqual(diagnostics.LogDirectory, new AppDiagnostics().LogDirectory,
+            "同一测试进程中的后续默认实例也应使用已初始化的隔离目录。");
+    }
+
     [STATestMethod]
     [DataRow(false)]
     [DataRow(true)]
