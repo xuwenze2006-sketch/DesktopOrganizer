@@ -477,6 +477,7 @@ namespace DesktopOrganizer
             groupMenu.Opened += (_, _) =>
             {
                 toggleAllGroupsItem.Header = GetVisibleGroupsToggleHeader();
+                toggleAllGroupsItem.IsEnabled = _appLayout.Groups.Any(candidate => !IsLightDesktopEntry(candidate));
                 List<string> selectedNames = _selectedItemNames
                     .Where(_desktopItems.ContainsKey)
                     .ToList();

@@ -135,6 +135,38 @@ public sealed class GroupRefreshTests
     }
 
     [STATestMethod]
+    [DataRow(false)]
+    [DataRow(true)]
+    public void CachedGroupMenu_UpdatesMainGroupToggleWhenAnotherGroupChangesRole(bool hasMainGroup)
+    {
+        using var fixture = new Fixture();
+        fixture.Group.DesktopRole = DesktopZoneRole.Other;
+        fixture.Group.IsSizeLocked = false;
+        var other = new GroupInfo
+        {
+            Id = "other-group", Name = "另一个分组", IsCollapsed = true, IsSizeLocked = hasMainGroup,
+            DesktopRole = hasMainGroup ? DesktopZoneRole.None : DesktopZoneRole.Other
+        };
+        fixture.Layout.Groups.Add(other);
+        fixture.Rebuild();
+        FrameworkElement cachedVisual = fixture.Visual;
+        ContextMenu menu = ((Border)((Grid)((Border)cachedVisual).Child).Children[0]).ContextMenu;
+        MenuItem toggle = menu.Items.OfType<MenuItem>()
+            .Single(item => ((string?)item.Header)?.EndsWith("主要分组", StringComparison.Ordinal) == true);
+        menu.RaiseEvent(new RoutedEventArgs(ContextMenu.OpenedEvent));
+        Assert.AreEqual(hasMainGroup, toggle.IsEnabled);
+        menu.RaiseEvent(new RoutedEventArgs(ContextMenu.ClosedEvent));
+
+        other.DesktopRole = hasMainGroup ? DesktopZoneRole.Other : DesktopZoneRole.None;
+        other.IsSizeLocked = !hasMainGroup;
+        fixture.Rebuild();
+        Assert.AreSame(cachedVisual, fixture.Visual, "未变化的分组应继续复用原视觉和菜单。");
+        menu.RaiseEvent(new RoutedEventArgs(ContextMenu.OpenedEvent));
+        Assert.AreEqual(!hasMainGroup, toggle.IsEnabled, "菜单应按当前主要分组更新可用状态。");
+        menu.RaiseEvent(new RoutedEventArgs(ContextMenu.ClosedEvent));
+    }
+
+    [STATestMethod]
     public void Rebuild_NameSortingStaysWithinOneSortAllocationBudget()
     {
         using var fixture = new Fixture();
@@ -278,7 +310,7 @@ public sealed class GroupRefreshTests
             Directory.CreateDirectory(Root);
             var resolver = new DesktopPathResolver(_ => Root);
             // 不调用 Show/Loaded，不读写用户布局，也不启动桌面扫描或文件监听。
-            Window = new MainWindow(false, _ => { }, resolver);
+            Window = new MainWindow(false, _ => { }, resolver, desktopFileClipboard: new UnusedFileClipboard());
             if (types != null) Set("_desktopItemTypes", types);
             Set("_desktopSnapshotInitialized", true);
             Set("_isSafeModeActive", true);
@@ -349,5 +381,15 @@ public sealed class GroupRefreshTests
             Assert.IsTrue(target.StartsWith(parent, StringComparison.OrdinalIgnoreCase));
             Directory.Delete(target, recursive: true);
         }
+    }
+
+    private sealed class UnusedFileClipboard : IDesktopFileClipboard
+    {
+        public bool ContainsFiles => false;
+        public uint Sequence => throw new AssertFailedException("不应读取真实剪贴板序列。");
+        public string[] ReadFiles() => throw new AssertFailedException("不应读取真实剪贴板文件。");
+        public void CopyFiles(string[] paths) => throw new AssertFailedException("不应复制真实文件。");
+        public void Paste(string targetFolder, IntPtr owner, uint expectedSequence) =>
+            throw new AssertFailedException("不应粘贴真实文件。");
     }
 }
