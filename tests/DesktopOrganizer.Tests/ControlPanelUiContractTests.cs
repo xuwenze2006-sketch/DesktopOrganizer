@@ -169,7 +169,7 @@ public sealed class ControlPanelUiContractTests
         Assert.AreEqual("38", compactHeader.Attribute("Height")?.Value);
         Assert.AreEqual("Collapsed", expandedCommands.Attribute("Visibility")?.Value);
         Assert.AreEqual("0", tabs.Attribute("SelectedIndex")?.Value);
-        Assert.AreEqual("4", tabItemsHost.Attribute("Columns")?.Value);
+        Assert.AreEqual("5", tabItemsHost.Attribute("Columns")?.Value);
         Assert.AreEqual(
             "ControlPanelTabs_PreviewMouseLeftButtonDown",
             tabs.Attribute("PreviewMouseLeftButtonDown")?.Value,

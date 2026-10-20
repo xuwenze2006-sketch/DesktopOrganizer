@@ -281,7 +281,8 @@ namespace DesktopOrganizer
         }
 
         internal MainWindow(bool startQuietly, Action<string>? backgroundLayoutWriter = null,
-            DesktopPathResolver? desktopPathResolver = null, IDesktopFileClipboard? desktopFileClipboard = null)
+            DesktopPathResolver? desktopPathResolver = null, IDesktopFileClipboard? desktopFileClipboard = null,
+            TimeProvider? focusTimeProvider = null)
         {
             _startQuietly = startQuietly;
             _desktopPathResolver = desktopPathResolver ?? new DesktopPathResolver();
@@ -343,6 +344,14 @@ namespace DesktopOrganizer
                 Interval = TimeSpan.FromMilliseconds(180)
             };
             _groupPeekCloseTimer.Tick += GroupPeekCloseTimer_Tick;
+
+            _focusCountdown = new FocusCountdown(focusTimeProvider);
+            _focusTimer = new DispatcherTimer(DispatcherPriority.Background)
+            {
+                Interval = TimeSpan.FromSeconds(1)
+            };
+            _focusTimer.Tick += FocusTimer_Tick;
+            RefreshFocusCountdown();
 
             SourceInitialized += MainWindow_SourceInitialized;
             Loaded += MainWindow_Loaded;

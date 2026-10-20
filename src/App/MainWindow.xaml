@@ -296,7 +296,7 @@
                             <Border Padding="3"
                                     CornerRadius="8"
                                     Background="#FFEDE8DF">
-                                <UniformGrid Columns="4"
+                                <UniformGrid Columns="5"
                                              IsItemsHost="True"
                                              KeyboardNavigation.TabIndex="1"
                                              Panel.ZIndex="1"/>
@@ -859,7 +859,14 @@
                             Click="ResumeRealtimeDesktop_Click"
                             ToolTip="文件变化约15秒同步，F5可立即刷新；点击恢复实时模式"/>
 
-                    <!-- 命令按页呈现，每页最多八项。 -->
+                    <Button x:Name="FocusStatusButton"
+                            Visibility="Collapsed" Margin="0,4,0,0"
+                            Style="{StaticResource CompactButton}"
+                            Background="{StaticResource SelectedSurfaceBrush}"
+                            Foreground="#FF4D6F53" Focusable="False"
+                            Click="FocusStatus_Click" ToolTip="查看专注计时、暂停或结束本轮"/>
+
+                    <!-- 命令按页呈现，每页最多八项；专注页承载当前会话计时。 -->
                     <Border x:Name="ExpandedCommands"
                             Visibility="Collapsed"
                             Margin="0,8,0,0"
@@ -1135,6 +1142,59 @@
                                                 ToolTip="退出桌面整理；不会删除或移动桌面文件"/>
                                     </UniformGrid>
                                 </StackPanel>
+                            </TabItem>
+                            <TabItem x:Name="FocusCommandTab" Header="专注"
+                                     Style="{StaticResource PanelTabItemStyle}">
+                                <Border x:Name="FocusTimerCard" Height="174" Padding="12,8"
+                                        Background="{StaticResource SelectedSurfaceBrush}" CornerRadius="8">
+                                    <Grid>
+                                        <Grid.RowDefinitions>
+                                            <RowDefinition Height="Auto"/>
+                                            <RowDefinition Height="*"/>
+                                            <RowDefinition Height="Auto"/>
+                                            <RowDefinition Height="Auto"/>
+                                        </Grid.RowDefinitions>
+                                        <Grid>
+                                            <TextBlock Text="专注一下" FontWeight="SemiBold" Foreground="#FF4D6F53"/>
+                                            <TextBlock x:Name="FocusRoundsText" HorizontalAlignment="Right"
+                                                       FontSize="11" Foreground="{StaticResource SecondaryTextBrush}"/>
+                                        </Grid>
+                                        <Grid Grid.Row="1" Margin="0,3">
+                                            <Grid.ColumnDefinitions>
+                                                <ColumnDefinition Width="Auto"/>
+                                                <ColumnDefinition Width="*"/>
+                                            </Grid.ColumnDefinitions>
+                                            <TextBlock x:Name="FocusTimeText" FontSize="36" FontFamily="Consolas"
+                                                       VerticalAlignment="Center" Foreground="#FF4D6F53"
+                                                       AutomationProperties.Name="剩余时间"/>
+                                            <StackPanel Grid.Column="1" Margin="12,0,0,0" VerticalAlignment="Center">
+                                                <TextBlock x:Name="FocusHintText" TextWrapping="Wrap" FontSize="11.5"
+                                                           Foreground="{StaticResource SecondaryTextBrush}"/>
+                                                <ProgressBar x:Name="FocusProgress" Height="4" Margin="0,6,0,0"
+                                                             Minimum="0" Maximum="100" Foreground="#FF6F9674"
+                                                             AutomationProperties.Name="本轮进度"/>
+                                            </StackPanel>
+                                        </Grid>
+                                        <UniformGrid x:Name="FocusPresets" Grid.Row="2" Columns="3">
+                                            <Button x:Name="Focus25Button" Content="专注 25 分钟" Margin="0,0,4,0"
+                                                    Style="{StaticResource CompactButton}" Click="FocusPreset_Click"/>
+                                            <Button x:Name="Focus45Button" Content="专注 45 分钟" Margin="0,0,4,0"
+                                                    Style="{StaticResource CompactButton}" Click="FocusPreset_Click"/>
+                                            <Button x:Name="FocusBreakButton" Content="休息 5 分钟"
+                                                    Style="{StaticResource CompactButton}" Click="FocusPreset_Click"/>
+                                        </UniformGrid>
+                                        <Grid Grid.Row="3" Margin="0,6,0,0">
+                                            <TextBlock Text="仅本次运行 · 到时在桌面提示" FontSize="10.5"
+                                                       VerticalAlignment="Center" Foreground="{StaticResource MutedTextBrush}"/>
+                                            <StackPanel Orientation="Horizontal" HorizontalAlignment="Right">
+                                                <Button x:Name="FocusPauseButton" Content="暂停" MinWidth="54"
+                                                        Style="{StaticResource CompactButton}" Click="FocusPause_Click"/>
+                                                <Button x:Name="FocusResetButton" Content="结束" MinWidth="54" Margin="4,0,0,0"
+                                                        Style="{StaticResource CompactButton}" Click="FocusReset_Click"/>
+                                            </StackPanel>
+                                        </Grid>
+                                    </Grid>
+                                </Border>
                             </TabItem>
                         </TabControl>
                     </Border>

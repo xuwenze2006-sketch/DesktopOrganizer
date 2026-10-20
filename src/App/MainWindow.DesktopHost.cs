@@ -728,6 +728,7 @@ namespace DesktopOrganizer
             _nativeIconGuardTimer.Stop();
             _controlPanelAutoCollapseTimer.Stop();
             _healthMonitorTimer.Stop();
+            DisposeFocusCountdown();
             _recycleBinStatusTimer.Stop();
             StopDesktopWatchers();
             _refreshCancellationEpoch.Dispose();

@@ -1,0 +1,236 @@
+using System.Reflection;
+using System.IO;
+using System.Windows;
+using System.Windows.Controls;
+using System.Windows.Input;
+using System.Windows.Media;
+using System.Windows.Media.Imaging;
+using System.Windows.Threading;
+
+namespace DesktopOrganizer.Tests;
+
+[TestClass]
+public sealed class FocusCountdownUiTests
+{
+    [STATestMethod]
+    public void PresetsPauseAndFinish_UpdateCardWithoutSavingLayout()
+    {
+        var clock = new ManualFocusTimeProvider();
+        var window = new MainWindow(false, focusTimeProvider: clock);
+        try
+        {
+            Assert.AreEqual(Visibility.Collapsed, window.FocusStatusButton.Visibility);
+            Click(window.Focus25Button);
+            Assert.AreEqual("25:00", window.FocusTimeText.Text);
+            Assert.IsFalse(window.FocusPresets.IsEnabled);
+            Assert.IsTrue(GetTimer(window).IsEnabled);
+            clock.Advance(TimeSpan.FromMinutes(3));
+            Click(window.FocusPauseButton);
+            Assert.AreEqual("22:00", window.FocusTimeText.Text);
+            Assert.AreEqual("继续", window.FocusPauseButton.Content);
+            Assert.IsFalse(GetTimer(window).IsEnabled);
+            clock.Advance(TimeSpan.FromHours(1));
+            Click(window.FocusPauseButton);
+            Assert.AreEqual("22:00", window.FocusTimeText.Text);
+            clock.Advance(TimeSpan.FromMinutes(22));
+            window.RefreshFocusCountdown();
+            Assert.AreEqual("00:00", window.FocusTimeText.Text);
+            StringAssert.Contains(window.FocusStatusButton.Content.ToString(), "专注完成");
+            StringAssert.Contains(window.FocusRoundsText.Text, "1 轮");
+            Assert.AreEqual(100d, window.FocusProgress.Value);
+            Assert.IsFalse(GetTimer(window).IsEnabled);
+            Assert.IsTrue(window.FocusPresets.IsEnabled);
+            Assert.IsFalse(window.FocusPauseButton.IsEnabled);
+            Assert.IsFalse((bool)typeof(MainWindow).GetField("_layoutDirty", BindingFlags.Instance | BindingFlags.NonPublic)!.GetValue(window)!);
+        }
+        finally { window.DisposeFocusCountdown(); }
+    }
+
+    [STATestMethod]
+    public void HiddenOrCollapsedPanel_DoesNotStopOrReopenOnCompletion()
+    {
+        var clock = new ManualFocusTimeProvider();
+        var window = new MainWindow(false, focusTimeProvider: clock);
+        try
+        {
+            window.ControlPanel.Visibility = Visibility.Visible;
+            Click(window.FocusBreakButton);
+            Click(window.HidePanelCommandButton);
+            clock.Advance(TimeSpan.FromMinutes(6));
+            window.RefreshFocusCountdown();
+            Assert.AreEqual(Visibility.Collapsed, window.ControlPanel.Visibility);
+            Assert.AreEqual(Visibility.Collapsed, window.ExpandedCommands.Visibility);
+            StringAssert.Contains(window.FocusStatusButton.Content.ToString(), "休息结束");
+            StringAssert.Contains(window.FocusRoundsText.Text, "0 轮");
+            Click(window.ControlPanelRestoreButton);
+            Click(window.FocusStatusButton);
+            Assert.AreSame(window.FocusCommandTab, window.ControlPanelTabs.SelectedItem);
+            Assert.AreEqual(Visibility.Visible, window.ExpandedCommands.Visibility);
+            Click(window.FocusResetButton);
+            Assert.AreEqual(Visibility.Collapsed, window.FocusStatusButton.Visibility);
+            Assert.IsTrue(window.FocusPresets.IsEnabled);
+        }
+        finally { window.DisposeFocusCountdown(); }
+    }
+
+    [STATestMethod]
+    public void Dispose_StopsTimerAndIgnoresLateCallbacks()
+    {
+        var clock = new ManualFocusTimeProvider();
+        var window = new MainWindow(false, focusTimeProvider: clock);
+        Click(window.Focus45Button);
+        Assert.AreEqual("45:00", window.FocusTimeText.Text);
+        window.DisposeFocusCountdown();
+        window.DisposeFocusCountdown();
+        Assert.IsFalse(GetTimer(window).IsEnabled);
+        clock.Advance(TimeSpan.FromHours(1));
+        window.RefreshFocusCountdown();
+        Click(window.Focus25Button);
+        Assert.AreEqual("45:00", window.FocusTimeText.Text);
+        Assert.IsFalse(GetTimer(window).IsEnabled);
+    }
+
+    private static void Click(Button button) => button.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+
+    [STATestMethod]
+    public void FocusTab_MouseSelectsWithoutSwallowingPresetInput()
+    {
+        var window = new MainWindow(false);
+        try
+        {
+            window.ControlPanelTabs.ApplyTemplate();
+            window.ControlPanelTabs.Measure(new Size(420, 214));
+            window.ControlPanelTabs.Arrange(new Rect(0, 0, 420, 214));
+            var select = MouseDown();
+            window.FocusCommandTab.RaiseEvent(select);
+            Assert.IsTrue(select.Handled);
+            Assert.AreSame(window.FocusCommandTab, window.ControlPanelTabs.SelectedItem);
+            window.ControlPanelTabs.UpdateLayout();
+            var preset = MouseDown();
+            window.Focus25Button.RaiseEvent(preset);
+            Assert.IsFalse(preset.Handled);
+        }
+        finally { window.DisposeFocusCountdown(); }
+    }
+
+    [STATestMethod]
+    [DataRow(false)]
+    [DataRow(true)]
+    public void StartingOrOpeningAtBottomEdge_KeepsTheExpandedPanelOnScreen(bool openFromOtherTab)
+    {
+        var window = new MainWindow(false);
+        try
+        {
+            Rect workArea = SystemParameters.WorkArea;
+            window.ControlPanel.Visibility = Visibility.Visible;
+            Click(window.PanelExpanderButton);
+            if (openFromOtherTab)
+            {
+                Click(window.Focus25Button);
+                window.Dispatcher.Invoke(DispatcherPriority.ApplicationIdle, new Action(() => { }));
+            }
+            else window.ControlPanelTabs.SelectedItem = window.FocusCommandTab;
+            window.ControlPanel.Measure(new Size(double.PositiveInfinity, double.PositiveInfinity));
+            double height = window.ControlPanel.DesiredSize.Height - window.ControlPanel.Margin.Top;
+            window.ControlPanel.Margin = new Thickness(14, Math.Max(14, workArea.Height - height - 14), 0, 0);
+            window.RootGrid.Measure(new Size(workArea.Width, workArea.Height));
+            window.RootGrid.Arrange(new Rect(0, 0, workArea.Width, workArea.Height));
+            Click(openFromOtherTab ? window.FocusStatusButton : window.Focus25Button);
+            window.Dispatcher.Invoke(DispatcherPriority.ApplicationIdle, new Action(() => { }));
+            window.RootGrid.UpdateLayout();
+            Assert.IsTrue(window.ControlPanel.Margin.Top + window.ControlPanel.ActualHeight <= workArea.Height - 13);
+        }
+        finally { window.DisposeFocusCountdown(); }
+    }
+
+    [STATestMethod]
+    [DataRow("idle", 1d)]
+    [DataRow("running", 1d)]
+    [DataRow("paused", 1d)]
+    [DataRow("completed", 1d)]
+    [DataRow("completed", 2d)]
+    [DataRow("break", 1d)]
+    public void FocusCard_FitsExistingPanelWidthAndAllControlsRemainVisible(string state, double scale)
+    {
+        var clock = new ManualFocusTimeProvider();
+        var window = new MainWindow(false, focusTimeProvider: clock);
+        try
+        {
+            window.ControlPanel.Visibility = Visibility.Visible;
+            Click(window.PanelExpanderButton);
+            window.ControlPanelTabs.SelectedItem = window.FocusCommandTab;
+            if (state != "idle") Click(state == "break" ? window.FocusBreakButton : window.Focus25Button);
+            if (state == "paused") Click(window.FocusPauseButton);
+            if (state is "completed" or "break")
+            {
+                clock.Advance(TimeSpan.FromMinutes(30));
+                window.RefreshFocusCountdown();
+            }
+            var panel = window.ControlPanel;
+            window.RootGrid.Children.Remove(panel);
+            panel.Margin = new Thickness(0);
+            var stage = new Grid();
+            stage.Children.Add(panel);
+            using var source = new OffscreenSource(stage);
+            VisualTreeHelper.SetRootDpi(stage, new DpiScale(scale, scale));
+            stage.Measure(new Size(438, double.PositiveInfinity));
+            stage.Arrange(new Rect(new Point(), stage.DesiredSize));
+            stage.UpdateLayout();
+            Assert.AreEqual(438d, panel.ActualWidth, 1,
+                $"visibility={panel.Visibility}; visible={panel.IsVisible}; desired={panel.DesiredSize}; render={panel.RenderSize}; parent={panel.Parent}; expanded={window.ExpandedCommands.Visibility}; margin={panel.Margin}");
+            Assert.IsTrue(panel.ActualHeight <= (state == "idle" ? 286 : 324));
+            foreach (FrameworkElement element in new FrameworkElement[]
+                     { window.FocusTimeText, window.FocusHintText, window.FocusRoundsText, window.Focus25Button,
+                       window.Focus45Button, window.FocusBreakButton, window.FocusPauseButton, window.FocusResetButton })
+            {
+                Rect bounds = Bounds(element, window.FocusTimerCard);
+                Assert.IsTrue(bounds.Left >= 0 && bounds.Right <= window.FocusTimerCard.ActualWidth + 1, element.Name);
+                Assert.IsTrue(bounds.Top >= 0 && bounds.Bottom <= window.FocusTimerCard.ActualHeight + 1, element.Name);
+            }
+            Rect time = Bounds(window.FocusTimeText, panel);
+            Rect hint = Bounds(window.FocusHintText, panel);
+            Assert.IsTrue(time.Right <= hint.Left);
+            Assert.IsTrue(time.Bottom <= Bounds(window.Focus25Button, panel).Top);
+            foreach (TabItem tab in window.ControlPanelTabs.Items)
+            {
+                Assert.IsTrue(tab.ActualWidth >= 70, "五个页签都应保留可点击宽度。");
+                Assert.IsTrue(Bounds(tab, panel).Right <= panel.ActualWidth);
+            }
+            string? directory = Environment.GetEnvironmentVariable("DESKTOPORGANIZER_FOCUS_QA_DIR");
+            if (!string.IsNullOrEmpty(directory))
+            {
+                Directory.CreateDirectory(directory);
+                var image = new RenderTargetBitmap((int)Math.Ceiling(panel.ActualWidth * scale),
+                    (int)Math.Ceiling(panel.ActualHeight * scale), 96 * scale, 96 * scale, PixelFormats.Pbgra32);
+                image.Render(panel);
+                var encoder = new PngBitmapEncoder();
+                encoder.Frames.Add(BitmapFrame.Create(image));
+                using var output = File.Create(Path.Combine(directory, $"focus-{state}-{scale}.png"));
+                encoder.Save(output);
+            }
+        }
+        finally { window.DisposeFocusCountdown(); }
+    }
+
+    private static Rect Bounds(FrameworkElement element, Visual parent) =>
+        element.TransformToAncestor(parent).TransformBounds(new Rect(element.RenderSize));
+
+    private static MouseButtonEventArgs MouseDown() => new(Mouse.PrimaryDevice, Environment.TickCount, MouseButton.Left)
+    {
+        RoutedEvent = Mouse.PreviewMouseDownEvent
+    };
+
+    private static DispatcherTimer GetTimer(MainWindow window) => (DispatcherTimer)typeof(MainWindow)
+        .GetField("_focusTimer", BindingFlags.Instance | BindingFlags.NonPublic)!.GetValue(window)!;
+
+    private sealed class OffscreenSource : PresentationSource, IDisposable
+    {
+        private readonly Visual _root;
+        private bool _disposed;
+        public OffscreenSource(Visual root) { _root = root; AddSource(); RootChanged(null, root); }
+        public override Visual RootVisual { get => _root; set => throw new NotSupportedException(); }
+        public override bool IsDisposed => _disposed;
+        protected override CompositionTarget GetCompositionTargetCore() => null!;
+        public void Dispose() { RootChanged(_root, null); RemoveSource(); _disposed = true; }
+    }
+}
