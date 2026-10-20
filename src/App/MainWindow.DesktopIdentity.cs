@@ -451,11 +451,9 @@ namespace DesktopOrganizer
             _pushPreviewTargetName = TransformSingleName(_pushPreviewTargetName, renameMap, targetNames);
             UpdateFileMoveHistoryAfterRenames(renames, renameMap, targetNames);
 
-            foreach (DesktopItemRenameCandidate rename in renames)
-            {
-                _diagnostics.Log(
-                    $"LAYOUT_RENAME source={rename.Source}, old={rename.OldName}, new={rename.NewName}, oldPath={rename.OldFullPath}, newPath={rename.NewFullPath}");
-            }
+            // 保留逐条诊断，一批改名只打开一次日志文件。
+            _diagnostics.LogBatch(renames.Select(rename =>
+                $"LAYOUT_RENAME source={rename.Source}, old={rename.OldName}, new={rename.NewName}, oldPath={rename.OldFullPath}, newPath={rename.NewFullPath}"));
 
             return true;
         }

@@ -39,6 +39,25 @@ namespace DesktopOrganizer
             }
         }
 
+        public void LogBatch(IEnumerable<string> messages)
+        {
+            try
+            {
+                lock (_sync)
+                {
+                    Directory.CreateDirectory(_logDirectory);
+                    File.AppendAllLines(
+                        _logPath,
+                        messages.Select(message => $"{DateTime.Now:yyyy-MM-dd HH:mm:ss.fff} {message}"),
+                        new UTF8Encoding(false));
+                }
+            }
+            catch
+            {
+                // 批量诊断同样不得影响布局迁移等主程序操作。
+            }
+        }
+
         public void LogSlowOperation(string name, TimeSpan elapsed, int itemCount = -1)
         {
             if (elapsed < TimeSpan.FromMilliseconds(750))
