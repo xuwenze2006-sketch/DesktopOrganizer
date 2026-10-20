@@ -1,3 +1,5 @@
+using System.Reflection;
+
 // 桌面宿主、窗口层级与生命周期
 namespace DesktopOrganizer
 {
@@ -208,7 +210,9 @@ namespace DesktopOrganizer
             _nativeIconGuardTimer.Start();
             _lastHealthTickUtc = DateTime.UtcNow;
             _healthMonitorTimer.Start();
-            _diagnostics.Log($"START version=1.12.15, safeMode={_isSafeModeActive}, monitors={_desktopGeometry.Monitors.Count}, mixedDpi={_desktopGeometry.HasMixedDpi}");
+            string version = typeof(MainWindow).Assembly.GetCustomAttribute<AssemblyInformationalVersionAttribute>()?.InformationalVersion
+                ?? typeof(MainWindow).Assembly.GetName().Version?.ToString() ?? "unknown";
+            _diagnostics.Log($"START version={version}, safeMode={_isSafeModeActive}, monitors={_desktopGeometry.Monitors.Count}, mixedDpi={_desktopGeometry.HasMixedDpi}");
             _trayIcon?.RefreshToolTip();
 
             if (QuietStartupVisibilityPolicy.ShouldHideControlPanel(
