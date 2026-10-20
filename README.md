@@ -119,6 +119,8 @@ dotnet run --project DesktopOrganizer.csproj
 release\win-x64\DesktopOrganizer.exe
 ```
 
+发布先写入独立暂存目录，构建失败或未生成 EXE 时保留原输出。成功替换时，旧包完整保留在 `release\win-x64.backup-<编号>`；替换失败会尝试恢复旧包并报告保留路径。失败暂存目录 `release\win-x64.staging-<编号>` 和旧包备份不会自动删除，仍占用磁盘空间。
+
 `scripts\build-and-start.cmd` 会先发布，再启动生成的 EXE。
 
 
