@@ -29,8 +29,13 @@ namespace DesktopOrganizer
 
         private void RefreshLightDesktopEntries()
         {
-            foreach (FrameworkElement visual in _lightDesktopEntries.Values)
-                (VisualTreeHelper.GetParent(visual) as Panel)?.Children.Remove(visual);
+            var previousEntries = new Dictionary<string, (Border Anchor, ToggleButton Button)>(StringComparer.OrdinalIgnoreCase);
+            foreach ((string id, Border anchor) in _lightDesktopEntries)
+            {
+                (VisualTreeHelper.GetParent(anchor) as Panel)?.Children.Remove(anchor);
+                if (_lightDesktopEntryButtons.TryGetValue(id, out ToggleButton? button))
+                    previousEntries[id] = (anchor, button);
+            }
             _lightDesktopEntries.Clear();
             _lightDesktopEntryButtons.Clear();
             var entries = _appLayout.Groups.Where(IsLightDesktopEntry).ToList();
@@ -39,6 +44,16 @@ namespace DesktopOrganizer
             foreach (GroupInfo group in entries)
             {
                 if (!_groupPeekVisuals.TryGetValue(group.Id, out GroupPeekVisualRegistration? registration)) continue;
+                // 内容或编辑模式变化会重建卡片菜单；其余直调只恢复拖拽，不修改内容。
+                if (previousEntries.TryGetValue(group.Id, out var previous) &&
+                    ReferenceEquals(previous.Anchor.Tag, group) &&
+                    ReferenceEquals(previous.Anchor.ContextMenu, registration.HeaderMenu) &&
+                    !ReferenceEquals(previous.Anchor, _draggedElement))
+                {
+                    previous.Button.IsChecked = _lightDesktopDrawerId == group.Id;
+                    AttachLightDesktopEntry(group, previous.Anchor, previous.Button);
+                    continue;
+                }
                 var content = new Grid { Margin = new Thickness(10, 0, 9, 0) };
                 content.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
                 content.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
@@ -86,7 +101,6 @@ namespace DesktopOrganizer
                 button.MouseLeave += (_, _) => UpdateEntryAppearance();
                 button.IsKeyboardFocusedChanged += (_, _) => UpdateEntryAppearance();
                 UpdateEntryAppearance();
-                _lightDesktopEntryButtons[group.Id] = button;
                 var anchor = new Border { Width = GetGroupDisplayWidth(group), Height = GroupHeaderHeight,
                     Child = button, Tag = group, BorderThickness = new Thickness(1), CornerRadius = new CornerRadius(7),
                     BorderBrush = MediaBrushes.Transparent, Background = MediaBrushes.Transparent,
@@ -108,10 +122,7 @@ namespace DesktopOrganizer
                     Grid.SetColumn(button, 1);
                     editGrid.Children.Add(handle); editGrid.Children.Add(button); anchor.Child = editGrid;
                 }
-                _lightDesktopEntries[group.Id] = anchor;
-                Canvas.SetLeft(anchor, group.X); Canvas.SetTop(anchor, group.Y);
-                Panel.SetZIndex(anchor, GroupNormalZIndex);
-                IconCanvas.Children.Add(anchor);
+                AttachLightDesktopEntry(group, anchor, button);
             }
             RefreshLightDesktopSection();
             if (_lightDesktopDrawerId is string openId && _groupPeekVisuals.ContainsKey(openId))
@@ -119,6 +130,22 @@ namespace DesktopOrganizer
                 _activeGroupPeekId = openId;
                 ApplyGroupPeekVisualState(openId);
             }
+        }
+
+        private void AttachLightDesktopEntry(GroupInfo group, Border anchor, ToggleButton button)
+        {
+            // 拖拽提升和投放预览会临时改变入口外观；重新挂载时恢复创建基线。
+            anchor.Width = GetGroupDisplayWidth(group);
+            anchor.Height = GroupHeaderHeight;
+            anchor.Margin = new Thickness(0);
+            anchor.Background = MediaBrushes.Transparent;
+            anchor.BorderBrush = MediaBrushes.Transparent;
+            anchor.BorderThickness = new Thickness(1);
+            _lightDesktopEntries[group.Id] = anchor;
+            _lightDesktopEntryButtons[group.Id] = button;
+            Canvas.SetLeft(anchor, group.X); Canvas.SetTop(anchor, group.Y);
+            Panel.SetZIndex(anchor, GroupNormalZIndex);
+            IconCanvas.Children.Add(anchor);
         }
 
         private void RefreshLightDesktopSection()

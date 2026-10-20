@@ -13,6 +13,107 @@ namespace DesktopOrganizer.Tests;
 [TestClass]
 public sealed class LightDesktopLayoutTests
 {
+    public TestContext TestContext { get; set; } = null!;
+
+    [STATestMethod]
+    [DataRow(0, 250_000L)]
+    [DataRow(20, 1_500_000L)]
+    public void StableEntryRefresh_ReusesContentWithinAllocationBudget(int extraEntries, long budget)
+    {
+        using var f = new Fixture();
+        for (int index = 0; index < extraEntries; index++) f.Invoke("AddManualGroupCore", $"额外分类{index}", true);
+        f.Measure();
+        f.Field<DispatcherTimer>("_layoutSaveTimer").Stop();
+        var refresh = typeof(MainWindow).GetMethod("RefreshLightDesktopEntries", BindingFlags.NonPublic | BindingFlags.Instance)!
+            .CreateDelegate<Action>(f.Window);
+        for (int warmup = 0; warmup < 5; warmup++) { refresh(); f.Measure(); }
+        GroupInfo group = f.Group("文档");
+        Border original = f.Field<Dictionary<string, Border>>("_lightDesktopEntries")[group.Id];
+
+        const int iterations = 8;
+        long before = GC.GetAllocatedBytesForCurrentThread();
+        for (int iteration = 0; iteration < iterations; iteration++) { refresh(); f.Measure(); }
+        long bytes = (GC.GetAllocatedBytesForCurrentThread() - before) / iterations;
+
+        TestContext.WriteLine($"{extraEntries + 5} 个入口稳定刷新含离屏布局：{bytes} 字节/轮。");
+        Assert.IsLessThan(budget, bytes, "稳定入口刷新不应重新分配所有按钮、内容和模板实例。");
+        Assert.AreSame(original, f.Field<Dictionary<string, Border>>("_lightDesktopEntries")[group.Id]);
+    }
+
+    [STATestMethod]
+    public void EntryRefresh_UpdatesChangedGroupAndRetainsOtherEntry()
+    {
+        using var f = new Fixture();
+        GroupInfo changed = f.Group("文档"), stable = f.Group("图片");
+        Dictionary<string, Border> Entries() => f.Field<Dictionary<string, Border>>("_lightDesktopEntries");
+        Border before = Entries()[changed.Id], stableBefore = Entries()[stable.Id];
+        changed.Name = "工作文档";
+        f.AddItem(changed, "新增资料.txt");
+        f.Invoke("RebuildDesktopIcons"); f.Measure();
+
+        Assert.AreSame(stableBefore, Entries()[stable.Id], "其他分组的内容和按钮应继续沿用。");
+        Assert.AreNotSame(before, Entries()[changed.Id], "更新过的卡片必须配套更新入口。");
+        var button = FindChildren<System.Windows.Controls.Primitives.ToggleButton>(Entries()[changed.Id]).Single();
+        Assert.AreEqual($"工作文档，{changed.ItemNames.Count} 项，已收起",
+            System.Windows.Automation.AutomationProperties.GetName(button));
+        Assert.IsTrue(FindChildren<TextBlock>(button).Any(text => text.Text == "工作文档"));
+        Assert.IsTrue(FindChildren<TextBlock>(button).Any(text => text.Text == changed.ItemNames.Count.ToString()));
+        var currentMenu = FindChildren<Border>(f.Visual(changed)).Select(border => border.ContextMenu).First(menu => menu != null);
+        Assert.AreSame(currentMenu, Entries()[changed.Id].ContextMenu);
+        f.Layout.IsEditMode = true;
+        f.Invoke("RebuildDesktopIcons"); f.Measure();
+        Assert.IsTrue(FindChildren<Border>(Entries()[changed.Id]).Any(border => border.Name == "LightDesktopEntryDragHandle"));
+    }
+
+    [STATestMethod]
+    public void EntryRefresh_ReplacedGroupUsesCurrentObjectAndRemovesDepartedEntries()
+    {
+        using var f = new Fixture();
+        GroupInfo original = f.Group("文档");
+        Border originalEntry = f.Field<Dictionary<string, Border>>("_lightDesktopEntries")[original.Id];
+        GroupInfo replacement = JsonSerializer.Deserialize<GroupInfo>(JsonSerializer.Serialize(original))!;
+        f.Layout.Groups[f.Layout.Groups.IndexOf(original)] = replacement;
+        f.Invoke("RebuildDesktopIcons"); f.Measure();
+        Border entry = f.Field<Dictionary<string, Border>>("_lightDesktopEntries")[replacement.Id];
+        Assert.AreNotSame(originalEntry, entry);
+        Assert.AreSame(replacement, entry.Tag, "入口和事件必须指向当前工作区中的分组对象。");
+        var button = FindChildren<System.Windows.Controls.Primitives.ToggleButton>(entry).Single();
+        ((System.Windows.Automation.Provider.IToggleProvider)new System.Windows.Automation.Peers.ToggleButtonAutomationPeer(button)
+            .GetPattern(System.Windows.Automation.Peers.PatternInterface.Toggle)).Toggle();
+        f.Measure();
+        Assert.IsTrue(f.Visual(replacement).IsVisible);
+
+        f.Layout.Groups.Remove(replacement);
+        f.Invoke("RebuildDesktopIcons"); f.Measure();
+        Assert.IsFalse(f.Field<Dictionary<string, Border>>("_lightDesktopEntries").ContainsKey(original.Id));
+        Assert.IsFalse(f.Field<Dictionary<string, System.Windows.Controls.Primitives.ToggleButton>>("_lightDesktopEntryButtons")
+            .ContainsKey(original.Id));
+        Assert.IsNull(f.Field<string?>("_lightDesktopDrawerId"));
+    }
+
+    [STATestMethod]
+    public void EntryRefresh_RestoresTransparentChromeAfterDragAndDropPreview()
+    {
+        using var f = new Fixture();
+        GroupInfo group = f.Group("文档");
+        Border entry = f.Field<Dictionary<string, Border>>("_lightDesktopEntries")[group.Id];
+        f.Invoke("PromoteOtherCategoryEntryForDrag", entry);
+        Assert.IsGreaterThan((byte)0, ((SolidColorBrush)entry.Background).Color.A);
+        f.SetField("_activeGroupDropVisual", entry);
+        f.SetField("_activeGroupDropTarget", group);
+        f.Invoke("ClearGroupDropPreview");
+        Assert.IsGreaterThan((byte)0, ((SolidColorBrush)entry.BorderBrush).Color.A);
+
+        f.Invoke("RefreshLightDesktopEntries"); f.Measure();
+
+        Border restored = f.Field<Dictionary<string, Border>>("_lightDesktopEntries")[group.Id];
+        Assert.AreSame(entry, restored);
+        Assert.AreEqual((byte)0, ((SolidColorBrush)restored.Background).Color.A);
+        Assert.AreEqual((byte)0, ((SolidColorBrush)restored.BorderBrush).Color.A);
+        Assert.AreEqual(new Thickness(1), restored.BorderThickness);
+        Assert.AreNotSame(f.Window.IconCanvas, VisualTreeHelper.GetParent(restored));
+    }
+
     [STATestMethod]
     [DataRow(1.0)]
     [DataRow(1.25)]
@@ -631,6 +732,8 @@ public sealed class LightDesktopLayoutTests
         Assert.AreEqual(before, JsonSerializer.Serialize(f.Layout.Groups));
         entry = f.Field<Dictionary<string, Border>>("_lightDesktopEntries")[moved.Id];
         Assert.AreNotSame(f.Window.IconCanvas, VisualTreeHelper.GetParent(entry));
+        Assert.AreEqual((byte)0, ((SolidColorBrush)entry.Background).Color.A);
+        Assert.AreEqual((byte)0, ((SolidColorBrush)entry.BorderBrush).Color.A);
         Assert.AreEqual(offset, f.Field<ScrollViewer>("_lightDesktopSectionScroll").VerticalOffset, 0.01);
         Assert.IsNull(f.Field<Point?>("_groupDragLastCanvasPoint"));
     }
