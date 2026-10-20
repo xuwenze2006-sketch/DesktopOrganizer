@@ -1,5 +1,5 @@
 // 自动分类
-// 本文件由 v1.12 完整功能重构拆分；行为逻辑保持自 v1.11.6 不变。
+// 本文件由 v1.12 完整功能重构拆分。
 namespace DesktopOrganizer
 {
     public partial class MainWindow
@@ -60,6 +60,11 @@ namespace DesktopOrganizer
         private async void AutoClassifyButton_Click(object sender, RoutedEventArgs e)
         {
             e.Handled = true;
+            await AutoClassifyDesktopAsync();
+        }
+
+        private async Task AutoClassifyDesktopAsync(Func<string, MessageBoxResult>? confirm = null)
+        {
             RecoverStaleInteractionState();
             if (_autoClassifyInProgress)
             {
@@ -99,37 +104,16 @@ namespace DesktopOrganizer
                     return;
                 }
 
-                Dictionary<string, string> existing = snapshot.Items;
-                var manualGroupedNames = new HashSet<string>(
-                    _appLayout.Groups
-                        .SelectMany(group => group.IsAutoCategory
-                            ? group.ManuallyAssignedItemNames
-                            : group.ItemNames),
-                    StringComparer.OrdinalIgnoreCase);
-
-                List<string> candidateNames = existing.Keys
-                    .Where(name => !manualGroupedNames.Contains(name))
-                    .OrderBy(name => name, StringComparer.CurrentCultureIgnoreCase)
-                    .ToList();
-
-                if (candidateNames.Count == 0)
+                Dictionary<DesktopCategoryDefinition, List<string>> plan = BuildAutoClassificationPreviewPlan(snapshot);
+                int candidateCount = plan.Values.Sum(names => names.Count);
+                if (candidateCount == 0)
                 {
                     StatusText.Text = "没有可自动分类的项目；手工分组中的项目不会被改动";
                     return;
                 }
 
-                Dictionary<string, DesktopCategoryDefinition> effectiveCategories =
-                    AutoClassificationCategoryPolicy.BuildEffectiveLookup(
-                        snapshot.Categories,
-                        snapshot.ReliableCategoryNames,
-                        _appLayout.Groups);
-                Dictionary<DesktopCategoryDefinition, List<string>> plan = BuildAutoClassificationPlan(
-                    existing,
-                    candidateNames,
-                    effectiveCategories);
-
                 var preview = new StringBuilder();
-                preview.AppendLine($"识别到 {candidateNames.Count} 个可分类项目：");
+                preview.AppendLine($"识别到 {candidateCount} 个可分类项目：");
                 preview.AppendLine();
                 foreach ((DesktopCategoryDefinition category, List<string> names) in plan
                              .OrderBy(pair => pair.Key.Order))
@@ -141,7 +125,7 @@ namespace DesktopOrganizer
                 preview.AppendLine("只会创建虚拟分组和改变图标布局，不会移动、重命名或删除真实文件。");
                 preview.AppendLine("现有手工分组保持不变。是否应用？");
 
-                MessageBoxResult result = MessageBox.Show(
+                MessageBoxResult result = confirm?.Invoke(preview.ToString()) ?? MessageBox.Show(
                     preview.ToString(),
                     "自动识别分类预览",
                     MessageBoxButton.YesNo,
@@ -153,20 +137,60 @@ namespace DesktopOrganizer
                     return;
                 }
 
-                if (!ApplyDesktopPaths(snapshot.Paths))
+                // 确认框会泵送消息，期间正常刷新和后台文件任务都可能更新已接受的桌面。
+                Dictionary<string, string> acceptedItems = _desktopItems;
+                KeyValuePair<string, string>[] acceptedEntries = acceptedItems.ToArray();
+                DesktopScanSnapshot verifiedSnapshot = await Task.Run(
+                    () => ScanDesktopSnapshot(_lifetimeCts.Token),
+                    _lifetimeCts.Token);
+                if (_isClosing)
+                {
+                    return;
+                }
+
+                if (!ApplyDesktopPaths(verifiedSnapshot.Paths))
                 {
                     StatusText.Text = "桌面位置已变化，请刷新后重新预览分类";
                     RequestDesktopRefresh(clearIconCache: false, statusMessage: null);
                     return;
                 }
 
+                if (!verifiedSnapshot.PhysicalScanComplete || !verifiedSnapshot.ShellScanComplete)
+                {
+                    RejectIncompleteDesktopSnapshot(verifiedSnapshot);
+                    return;
+                }
+
+                Dictionary<DesktopCategoryDefinition, List<string>> verifiedPlan =
+                    BuildAutoClassificationPreviewPlan(verifiedSnapshot);
+                if (snapshot.Paths.Revision != verifiedSnapshot.Paths.Revision ||
+                    !ReferenceEquals(acceptedItems, _desktopItems) || !acceptedEntries.SequenceEqual(_desktopItems) ||
+                    !DesktopSnapshotMatches(snapshot.Items, snapshot.Categories, snapshot.ReliableCategoryNames, verifiedSnapshot) ||
+                    !DesktopIdentityMapsEqual(snapshot.Identities, verifiedSnapshot.Identities) ||
+                    plan.Count != verifiedPlan.Count || plan.Any(pair =>
+                        !verifiedPlan.TryGetValue(pair.Key, out List<string>? names) ||
+                        !pair.Value.SequenceEqual(names, StringComparer.Ordinal)))
+                {
+                    const string changedMessage = "桌面内容或分类计划已变化，请重新预览分类";
+                    StatusText.Text = changedMessage;
+                    RequestDesktopRefresh(clearIconCache: false, statusMessage: changedMessage);
+                    return;
+                }
+
+                if (IsUserInteractionActive())
+                {
+                    StatusText.Text = "请先结束当前拖动，再重新预览分类";
+                    return;
+                }
+
+                snapshot = verifiedSnapshot;
                 _desktopScanUnavailable = false;
                 _desktopItemTypes.ReplaceSnapshot(snapshot.KnownFileSystemTypes);
                 _desktopItems = snapshot.Items;
                 _desktopCategories = snapshot.Categories;
                 _reliableDesktopCategoryNames = snapshot.ReliableCategoryNames;
                 _desktopSnapshotInitialized = true;
-                ApplyAutoClassification(plan, existing);
+                ApplyAutoClassification(verifiedPlan, snapshot.Items);
             }
             catch (OperationCanceledException) when (_isClosing || _lifetimeCts.IsCancellationRequested)
             {
@@ -185,6 +209,25 @@ namespace DesktopOrganizer
                     AutoClassifyButton.IsEnabled = true;
                 }
             }
+        }
+
+        private Dictionary<DesktopCategoryDefinition, List<string>> BuildAutoClassificationPreviewPlan(
+            DesktopScanSnapshot snapshot)
+        {
+            var manualGroupedNames = new HashSet<string>(
+                _appLayout.Groups.SelectMany(group => group.IsAutoCategory
+                    ? group.ManuallyAssignedItemNames
+                    : group.ItemNames),
+                StringComparer.OrdinalIgnoreCase);
+            IEnumerable<string> candidateNames = snapshot.Items.Keys
+                .Where(name => !manualGroupedNames.Contains(name))
+                .OrderBy(name => name, StringComparer.CurrentCultureIgnoreCase);
+            Dictionary<string, DesktopCategoryDefinition> effectiveCategories =
+                AutoClassificationCategoryPolicy.BuildEffectiveLookup(
+                    snapshot.Categories,
+                    snapshot.ReliableCategoryNames,
+                    _appLayout.Groups);
+            return BuildAutoClassificationPlan(snapshot.Items, candidateNames, effectiveCategories);
         }
 
         private void AutoClassifyNewItemsToggle_Click(object sender, RoutedEventArgs e)

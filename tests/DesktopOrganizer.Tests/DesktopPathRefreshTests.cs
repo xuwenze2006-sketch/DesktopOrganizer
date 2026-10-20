@@ -311,6 +311,118 @@ public sealed class DesktopPathRefreshTests
     }
 
     [STATestMethod]
+    [DataRow(false)]
+    [DataRow(true)]
+    public void AutoClassification_ConfirmedPreviewDoesNotDiscardChangesDuringConfirmation(bool waitForWatcher)
+    {
+        using var fixture = new Fixture(safeMode: !waitForWatcher);
+        File.WriteAllText(Path.Combine(fixture.UserA, "before.txt"), "before");
+        fixture.Refresh();
+        string? acceptedLayout = null;
+
+        fixture.Classify(message =>
+        {
+            StringAssert.Contains(message, "1 个可分类项目");
+            File.WriteAllText(Path.Combine(fixture.UserA, "during-preview.txt"), "new");
+            if (waitForWatcher)
+            {
+                fixture.WaitForItem("during-preview.txt");
+                acceptedLayout = fixture.LayoutPositionsAndGroups();
+            }
+            return System.Windows.MessageBoxResult.Yes;
+        });
+        fixture.WaitForRefreshIdle();
+
+        Assert.IsTrue(fixture.Items.ContainsKey("during-preview.txt"), "确认旧预览不能丢弃后来接受或读取到的文件。");
+        Assert.IsTrue(fixture.Field<Dictionary<string, System.Windows.FrameworkElement>>("_freeIconVisuals")
+            .ContainsKey("during-preview.txt"));
+        if (acceptedLayout != null) Assert.AreEqual(acceptedLayout, fixture.LayoutPositionsAndGroups());
+        Assert.IsFalse(fixture.Layout.Groups.Any(group => group.IsAutoCategory), "内容变化后应重新预览再分类。");
+        StringAssert.Contains(fixture.Window.StatusText.Text, "重新预览");
+        Assert.IsTrue(fixture.Window.AutoClassifyButton.IsEnabled);
+        Assert.IsFalse(fixture.Field<bool>("_autoClassifyInProgress"));
+    }
+
+    [STATestMethod]
+    public void AutoClassification_UnchangedConfirmationAppliesAndProtectsManualGroups()
+    {
+        using var fixture = new Fixture();
+        fixture.WriteLayoutItems();
+        fixture.SeedLayout();
+        fixture.Refresh();
+        GroupInfo manual = fixture.Layout.Groups.Single();
+
+        fixture.Classify(_ => System.Windows.MessageBoxResult.Yes);
+
+        Assert.AreSame(manual, fixture.Layout.Groups.Single(group => !group.IsAutoCategory));
+        CollectionAssert.AreEqual(new[] { "grouped.txt" }, manual.ItemNames);
+        CollectionAssert.AreEqual(new[] { "free.txt" }, fixture.Layout.Groups.Single(group => group.IsAutoCategory).ItemNames);
+        Assert.AreEqual("grouped", File.ReadAllText(Path.Combine(fixture.UserA, "grouped.txt")));
+        Assert.AreEqual("free", File.ReadAllText(Path.Combine(fixture.UserA, "free.txt")));
+        Assert.IsTrue(fixture.Window.AutoClassifyButton.IsEnabled);
+        Assert.IsFalse(fixture.Field<bool>("_autoClassifyInProgress"));
+    }
+
+    [STATestMethod]
+    public void AutoClassification_CanceledPreviewKeepsLayoutAndReleasesCommand()
+    {
+        using var fixture = new Fixture();
+        fixture.WriteLayoutItems();
+        fixture.SeedLayout();
+        fixture.Refresh();
+        string before = fixture.LayoutPositionsAndGroups();
+
+        fixture.Classify(_ => System.Windows.MessageBoxResult.No);
+
+        Assert.AreEqual(before, fixture.LayoutPositionsAndGroups());
+        Assert.AreEqual("已取消自动分类", fixture.Window.StatusText.Text);
+        Assert.IsTrue(fixture.Window.AutoClassifyButton.IsEnabled);
+        Assert.IsFalse(fixture.Field<bool>("_autoClassifyInProgress"));
+    }
+
+    [STATestMethod]
+    public void AutoClassification_UnavailableConfirmationScanKeepsAcceptedLayoutAndReleasesCommand()
+    {
+        using var fixture = new Fixture();
+        fixture.WriteLayoutItems();
+        fixture.SeedLayout();
+        fixture.Refresh();
+        string before = fixture.LayoutPositionsAndGroups();
+
+        fixture.Classify(_ =>
+        {
+            fixture.CommonPath = Path.Combine(fixture.Root, "missing-common");
+            return System.Windows.MessageBoxResult.Yes;
+        });
+
+        Assert.AreEqual(before, fixture.LayoutPositionsAndGroups());
+        Assert.IsTrue(fixture.Field<bool>("_desktopScanUnavailable"));
+        Assert.IsTrue(fixture.Window.AutoClassifyButton.IsEnabled);
+        Assert.IsFalse(fixture.Field<bool>("_autoClassifyInProgress"));
+    }
+
+    [STATestMethod]
+    public void AutoClassification_InteractionStartedAfterPreviewKeepsLayoutAndReleasesCommand()
+    {
+        using var fixture = new Fixture();
+        fixture.WriteLayoutItems();
+        fixture.SeedLayout();
+        fixture.Refresh();
+        string before = fixture.LayoutPositionsAndGroups();
+
+        fixture.Classify(_ =>
+        {
+            fixture.Set("_isControlPanelDragging", true);
+            return System.Windows.MessageBoxResult.Yes;
+        });
+
+        Assert.AreEqual(before, fixture.LayoutPositionsAndGroups());
+        StringAssert.Contains(fixture.Window.StatusText.Text, "结束当前拖动");
+        Assert.IsTrue(fixture.Window.AutoClassifyButton.IsEnabled);
+        Assert.IsFalse(fixture.Field<bool>("_autoClassifyInProgress"));
+    }
+
+    [STATestMethod]
     public void BackgroundProbe_RebindsFailedWatcherAndRecoversChangesWithoutAPathRevision()
     {
         using var fixture = new Fixture(safeMode: false);
@@ -497,6 +609,20 @@ public sealed class DesktopPathRefreshTests
             _refreshes.Add(task);
             PumpUntil(() => task.IsCompleted, "桌面刷新未在预期时间内结束。");
             task.GetAwaiter().GetResult();
+        }
+
+        public void Classify(Func<string, System.Windows.MessageBoxResult> confirm)
+        {
+            SynchronizationContext? previous = SynchronizationContext.Current;
+            SynchronizationContext.SetSynchronizationContext(new DispatcherSynchronizationContext(Window.Dispatcher));
+            try
+            {
+                var task = (Task)Invoke("AutoClassifyDesktopAsync", confirm)!;
+                _refreshes.Add(task);
+                PumpUntil(() => task.IsCompleted, "自动分类命令未在预期时间内结束。");
+                task.GetAwaiter().GetResult();
+            }
+            finally { SynchronizationContext.SetSynchronizationContext(previous); }
         }
 
         public void WaitForIcons() => PumpUntil(() =>
