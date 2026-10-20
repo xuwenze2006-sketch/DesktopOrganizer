@@ -344,7 +344,8 @@ namespace DesktopOrganizer
                 return false;
             }
 
-            string requested = relativePath?.Trim() ?? string.Empty;
+            // 相对路径来自真实目录名，前导空格属于名称，不能在规范化时裁掉。
+            string requested = string.IsNullOrWhiteSpace(relativePath) ? string.Empty : relativePath;
             if (requested.Length == 0)
             {
                 resolvedPath = normalizedRoot;
@@ -360,14 +361,12 @@ namespace DesktopOrganizer
 
             string[] segments = requested.Split(
                 [Path.DirectorySeparatorChar, Path.AltDirectorySeparatorChar],
-                StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries);
+                StringSplitOptions.RemoveEmptyEntries);
             if (segments.Length == 0 ||
                 segments.Any(segment =>
-                    segment.Length == 0 ||
-                    segment.Equals(".", StringComparison.Ordinal) ||
-                    segment.Equals("..", StringComparison.Ordinal)))
+                    string.IsNullOrWhiteSpace(segment) || segment.Trim() is "." or ".."))
             {
-                errorMessage = "Portal 相对路径不得包含 . 或 .. 段。";
+                errorMessage = "Portal 相对路径不得包含空白、. 或 .. 段。";
                 return false;
             }
 

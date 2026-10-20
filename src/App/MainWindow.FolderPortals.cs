@@ -742,7 +742,7 @@ namespace DesktopOrganizer
                 _folderPortalRuntimeStates[portal.Id] = state;
             }
 
-            string requestedPath = requestedRelativePath?.Trim() ?? string.Empty;
+            string requestedPath = string.IsNullOrWhiteSpace(requestedRelativePath) ? string.Empty : requestedRelativePath;
             if (!ShouldPreserveFolderPortalPendingSelection(
                     state.PendingSelectionPath,
                     state.PendingSelectionRelativePath,
@@ -875,8 +875,8 @@ namespace DesktopOrganizer
 
         private void NavigateFolderPortalUp(FolderPortalInfo portal)
         {
-            string current = portal.CurrentRelativePath?.Trim() ?? string.Empty;
-            if (current.Length == 0)
+            string current = portal.CurrentRelativePath ?? string.Empty;
+            if (string.IsNullOrWhiteSpace(current))
             {
                 return;
             }
@@ -894,8 +894,8 @@ namespace DesktopOrganizer
             string rootPath,
             string? currentRelativePath)
         {
-            string current = currentRelativePath?.Trim() ?? string.Empty;
-            return current.Length == 0
+            string current = currentRelativePath ?? string.Empty;
+            return string.IsNullOrWhiteSpace(current)
                 ? null
                 : Path.TrimEndingDirectorySeparator(
                     Path.GetFullPath(Path.Combine(rootPath, current)));
@@ -915,10 +915,10 @@ namespace DesktopOrganizer
             string rootPath,
             string? currentRelativePath)
         {
-            string? rootBranch = (currentRelativePath?.Trim() ?? string.Empty)
+            string? rootBranch = (currentRelativePath ?? string.Empty)
                 .Split(
                     [Path.DirectorySeparatorChar, Path.AltDirectorySeparatorChar],
-                    StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries)
+                    StringSplitOptions.RemoveEmptyEntries)
                 .FirstOrDefault();
             return string.IsNullOrWhiteSpace(rootBranch)
                 ? null
@@ -1749,7 +1749,7 @@ namespace DesktopOrganizer
 
             string[] segments = relativePath.Split(
                 [Path.DirectorySeparatorChar, Path.AltDirectorySeparatorChar],
-                StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries);
+                StringSplitOptions.RemoveEmptyEntries);
             return "根目录  ›  " + string.Join("  ›  ", segments);
         }
 

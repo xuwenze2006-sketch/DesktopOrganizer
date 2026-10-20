@@ -1,5 +1,6 @@
 using Microsoft.VisualStudio.TestTools.UnitTesting;
 using System.IO;
+using System.Text.Json;
 
 namespace DesktopOrganizer.Tests;
 
@@ -129,6 +130,36 @@ public sealed class FolderPortalServiceTests
             out _,
             out _,
             out _));
+    }
+
+    [TestMethod]
+    [DataRow(" Child", @"C:\Root\ Child")]
+    [DataRow(@"Parent\ Child", @"C:\Root\Parent\ Child")]
+    [DataRow(@" Child\ Nested", @"C:\Root\ Child\ Nested")]
+    public void LayoutPolicy_RoundTripPreservesSpacesInRelativeDirectoryNames(string relativePath, string expectedPath)
+    {
+        FolderPortalInfo portal = CreatePortal(@"C:\Root", "root-id");
+        portal.CurrentRelativePath = relativePath;
+        var restored = JsonSerializer.Deserialize<FolderPortalInfo>(JsonSerializer.Serialize(portal))!;
+
+        FolderPortalInfo normalized = FolderPortalLayoutPolicy.Normalize([restored]).Single();
+
+        Assert.AreEqual(relativePath, normalized.CurrentRelativePath);
+        Assert.IsTrue(FolderPortalService.TryResolveRelativePath(normalized.RootPath, normalized.CurrentRelativePath,
+            out string resolved, out string normalizedRelative, out string error), error);
+        Assert.AreEqual(expectedPath, resolved);
+        Assert.AreEqual(relativePath, normalizedRelative);
+    }
+
+    [TestMethod]
+    [DataRow(@"Child\ ..\outside")]
+    [DataRow(@"Child\.. \outside")]
+    [DataRow(@" .\Child")]
+    [DataRow(@"Parent\ \Child")]
+    public void TryResolveRelativePath_RejectsWhitespacePaddedTraversalOrBlankSegments(string relativePath)
+    {
+        Assert.IsFalse(FolderPortalService.TryResolveRelativePath(@"C:\Root", relativePath,
+            out _, out _, out _));
     }
 
     [TestMethod]

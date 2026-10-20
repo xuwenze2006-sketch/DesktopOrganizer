@@ -69,6 +69,41 @@ public sealed class FolderPortalReadRecoveryTests
         Assert.AreEqual(1, fixture.ReadCount, "仅更改编辑模式不应重读文件夹。");
     }
 
+    [STATestMethod]
+    public void Navigation_PreservesLeadingSpacesAcrossReadsAndReturnSelection()
+    {
+        using var fixture = new Fixture();
+        string child = Path.Combine(fixture.Root, " Child");
+        string nested = Path.Combine(child, " Nested");
+        string other = Path.Combine(fixture.Root, "Child", "Nested");
+        Directory.CreateDirectory(nested);
+        Directory.CreateDirectory(other);
+        File.WriteAllText(Path.Combine(nested, "expected.txt"), "expected");
+        File.WriteAllText(Path.Combine(other, "wrong.txt"), "wrong");
+        Assert.IsTrue(fixture.Coordinator.TryBind(fixture.Portal.Id, fixture.Root));
+        fixture.Read();
+
+        fixture.Read(Path.Combine(" Child", " Nested"));
+
+        Assert.AreEqual(nested, fixture.Result.CurrentPath, "必须进入所选目录，不能进入去掉空格后的同名目录。");
+        CollectionAssert.AreEqual(new[] { "expected.txt" }, fixture.Result.Entries.Select(entry => entry.Name).ToArray());
+        Assert.AreEqual(Path.Combine(" Child", " Nested"), fixture.Portal.CurrentRelativePath);
+        fixture.List.SelectedIndex = 0;
+        fixture.Read(fixture.Portal.CurrentRelativePath);
+        Assert.AreEqual(Path.Combine(nested, "expected.txt"),
+            ((PortalDirectoryEntry)((FrameworkElement)fixture.List.SelectedItem).Tag).FullPath);
+
+        fixture.Navigate("NavigateFolderPortalUp");
+
+        Assert.AreEqual(child, fixture.Result.CurrentPath);
+        Assert.AreEqual(nested, ((PortalDirectoryEntry)((FrameworkElement)fixture.List.SelectedItem).Tag).FullPath);
+
+        fixture.Navigate("NavigateFolderPortalRoot");
+
+        Assert.AreEqual(fixture.Root, fixture.Result.CurrentPath);
+        Assert.AreEqual(child, ((PortalDirectoryEntry)((FrameworkElement)fixture.List.SelectedItem).Tag).FullPath);
+    }
+
     private sealed class Fixture : IDisposable
     {
         private const BindingFlags PrivateInstance = BindingFlags.Instance | BindingFlags.NonPublic;
@@ -112,7 +147,7 @@ public sealed class FolderPortalReadRecoveryTests
 
         private IEnumerable<string> Enumerate(string directory)
         {
-            string[] snapshot = Directory.GetFiles(directory);
+            string[] snapshot = Directory.GetFileSystemEntries(directory);
             if (Interlocked.Increment(ref _readCount) == 1)
             {
                 File.WriteAllText(Path.Combine(Root, "after.txt"), "after");
@@ -126,13 +161,20 @@ public sealed class FolderPortalReadRecoveryTests
         private void Set(string name, object value) => typeof(MainWindow).GetField(name, PrivateInstance)!.SetValue(Window, value);
         public void EnsureVisuals() => typeof(MainWindow).GetMethod("EnsureFolderPortalVisuals", PrivateInstance)!.Invoke(Window, null);
 
-        public void Read()
+        public void Read(string relativePath = "") => CompleteRead(() =>
+            typeof(MainWindow).GetMethod("QueueFolderPortalRead", PrivateInstance)!
+                .Invoke(Window, [Portal, relativePath, null]));
+
+        public void Navigate(string methodName) => CompleteRead(() =>
+            typeof(MainWindow).GetMethod(methodName, PrivateInstance)!.Invoke(Window, [Portal]));
+
+        private void CompleteRead(Action startRead)
         {
             SynchronizationContext? previous = SynchronizationContext.Current;
             SynchronizationContext.SetSynchronizationContext(new DispatcherSynchronizationContext(Window.Dispatcher));
             try
             {
-                typeof(MainWindow).GetMethod("QueueFolderPortalRead", PrivateInstance)!.Invoke(Window, [Portal, "", null]);
+                startRead();
                 PumpUntil(() => Field<IDictionary>("_folderPortalReadCts").Count == 0 &&
                     !(bool)State.GetType().GetProperty("IsLoading")!.GetValue(State)!);
             }
