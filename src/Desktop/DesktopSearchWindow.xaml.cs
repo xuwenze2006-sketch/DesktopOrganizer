@@ -15,6 +15,8 @@ namespace DesktopOrganizer
         private readonly Action<string> _writeClipboardText;
         private string? _explicitSelectionDisplayName;
         private bool _isRefreshingResults;
+        private bool _isCalculatorMode;
+        private string? _calculationValue;
 
         private sealed record SmartViewChoice(DesktopSmartView View, string Name);
 
@@ -70,6 +72,12 @@ namespace DesktopOrganizer
 
         private void DesktopSearchWindow_PreviewKeyDown(object sender, KeyEventArgs e)
         {
+            if (TryExecuteCalculatorShortcut(e.Key, Keyboard.Modifiers, e.IsRepeat))
+            {
+                e.Handled = true;
+                return;
+            }
+
             if (ResolveKeyboardAction(e.Key, Keyboard.Modifiers, e.IsRepeat) ==
                 DesktopSearchKeyboardAction.CopyPath)
             {
@@ -93,6 +101,37 @@ namespace DesktopOrganizer
         private void RefreshResults()
         {
             ClearActionFeedback();
+            string query = QueryBox.Text.TrimStart();
+            _isCalculatorMode = query.StartsWith('=');
+            CalculatorCard.Visibility = _isCalculatorMode ? Visibility.Visible : Visibility.Collapsed;
+            ResultsList.Visibility = _isCalculatorMode ? Visibility.Collapsed : Visibility.Visible;
+            ResultActionPanel.Visibility = _isCalculatorMode ? Visibility.Collapsed : Visibility.Visible;
+            ViewSelector.IsEnabled = !_isCalculatorMode;
+            _calculationValue = null;
+            CopyCalculationButton.IsEnabled = false;
+            if (_isCalculatorMode)
+            {
+                _isRefreshingResults = true;
+                try
+                {
+                    ResultsList.ItemsSource = null;
+                    ResultsList.SelectedIndex = -1;
+                }
+                finally
+                {
+                    _isRefreshingResults = false;
+                }
+                _explicitSelectionDisplayName = null;
+                DesktopCalculation calculation = DesktopSearchCalculator.Evaluate(query[1..]);
+                _calculationValue = calculation.Value;
+                CalculatorResultText.Text = calculation.Value ?? "—";
+                CalculatorHintText.Text = calculation.Hint;
+                CopyCalculationButton.IsEnabled = calculation.Value is not null;
+                ResultCountText.Text = "随手算";
+                UpdateResultActionAvailability();
+                return;
+            }
+
             DesktopSmartView view = (ViewSelector.SelectedItem as SmartViewChoice)?.View ??
                                     DesktopSmartView.All;
             List<SearchListItem> items = _mainWindow
@@ -136,6 +175,12 @@ namespace DesktopOrganizer
 
         private void QueryBox_PreviewKeyDown(object sender, KeyEventArgs e)
         {
+            if (_isCalculatorMode)
+            {
+                e.Handled = TryExecuteCalculatorShortcut(e.Key, Keyboard.Modifiers, e.IsRepeat);
+                return;
+            }
+
             int direction = e.Key switch
             {
                 Key.Up => -1,
@@ -219,6 +264,41 @@ namespace DesktopOrganizer
             _ = TryExecuteSelectedAction(DesktopSearchKeyboardAction.CopyPath);
         }
 
+        private void CalculatorExample_Click(object sender, RoutedEventArgs e)
+        {
+            QueryBox.Text = "= (128 + 36) / 4";
+            QueryBox.Focus();
+            QueryBox.CaretIndex = QueryBox.Text.Length;
+        }
+
+        internal bool TryExecuteCalculatorShortcut(Key key, ModifierKeys modifiers, bool isRepeat)
+        {
+            bool copyGesture = (key == Key.Enter && modifiers == ModifierKeys.None) ||
+                (key == Key.C && modifiers == (ModifierKeys.Control | ModifierKeys.Shift));
+            if (!_isCalculatorMode || !copyGesture) return false;
+            // 即使算式尚未完成或按键重复，也不让 Enter 落到隐藏的文件操作上。
+            if (!isRepeat) CopyCalculationResult();
+            return true;
+        }
+
+        private void CopyCalculation_Click(object sender, RoutedEventArgs e) => CopyCalculationResult();
+
+        private void CopyCalculationResult()
+        {
+            if (!_isCalculatorMode || _calculationValue is null) return;
+            ClearActionFeedback();
+            try
+            {
+                _writeClipboardText(_calculationValue);
+                CopyFeedbackText.Text = "已复制计算结果。";
+            }
+            catch (ExternalException)
+            {
+                CopyFeedbackText.Text = "暂时无法复制结果，剪贴板可能正被占用，请稍后重试。";
+            }
+            CopyFeedbackText.Visibility = Visibility.Visible;
+        }
+
         private void ResultsList_MouseDoubleClick(object sender, MouseButtonEventArgs e)
         {
             bool isResultItem =
@@ -239,6 +319,7 @@ namespace DesktopOrganizer
 
         private bool TryExecuteSelectedAction(DesktopSearchKeyboardAction action)
         {
+            if (_isCalculatorMode) return false;
             SearchListItem? selected = Selected;
             if (selected == null || action == DesktopSearchKeyboardAction.None)
             {
