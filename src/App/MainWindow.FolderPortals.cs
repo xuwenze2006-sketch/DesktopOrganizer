@@ -844,18 +844,9 @@ namespace DesktopOrganizer
 
                 if (!_isSafeModeActive && !_isClosing)
                 {
-                    string? previousWatchedPath =
-                        _folderPortalWatcherCoordinator.GetBoundPath(portal.Id);
-                    if (_folderPortalWatcherCoordinator.TryBind(portal.Id, result.CurrentPath))
-                    {
-                        string? currentWatchedPath =
-                            _folderPortalWatcherCoordinator.GetBoundPath(portal.Id);
-                        refreshAfterWatcherBind = currentWatchedPath != null &&
-                            !string.Equals(
-                                previousWatchedPath,
-                                currentWatchedPath,
-                                StringComparison.OrdinalIgnoreCase);
-                    }
+                    // 同路径错误恢复也会更换监听，补读以覆盖重绑窗口内的变化。
+                    refreshAfterWatcherBind = _folderPortalWatcherCoordinator.TryBind(
+                        portal.Id, result.CurrentPath, out bool bindingChanged) && bindingChanged;
                 }
             }
             else

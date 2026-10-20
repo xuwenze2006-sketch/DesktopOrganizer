@@ -60,8 +60,12 @@ namespace DesktopOrganizer
             }
         }
 
-        public bool TryBind(string portalId, string directoryPath)
+        public bool TryBind(string portalId, string directoryPath) =>
+            TryBind(portalId, directoryPath, out _);
+
+        public bool TryBind(string portalId, string directoryPath, out bool bindingChanged)
         {
+            bindingChanged = false;
             if (string.IsNullOrWhiteSpace(portalId) || string.IsNullOrWhiteSpace(directoryPath))
             {
                 return false;
@@ -148,6 +152,7 @@ namespace DesktopOrganizer
                 Unbind(portalId);
                 return false;
             }
+            bindingChanged = true;
             return true;
         }
 
