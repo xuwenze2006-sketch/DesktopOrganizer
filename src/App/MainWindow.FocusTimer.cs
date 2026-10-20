@@ -6,6 +6,34 @@ public partial class MainWindow
     private readonly DispatcherTimer _focusTimer;
     private bool _focusTimerDisposed;
 
+    private int SelectedFocusMinutes => (int)Math.Round(FocusDurationSlider.Value);
+
+    private void FocusDurationSlider_ValueChanged(object sender, RoutedPropertyChangedEventArgs<double> e) =>
+        UpdateFocusDurationSelection();
+
+    private void UpdateFocusDurationSelection()
+    {
+        int minutes = SelectedFocusMinutes;
+        FocusCustomMinutesText.Text = $"{minutes} 分钟";
+        FocusLessButton.IsEnabled = minutes > 1;
+        FocusMoreButton.IsEnabled = minutes < 180;
+    }
+
+    private void FocusDurationStep_Click(object sender, RoutedEventArgs e)
+    {
+        if (_isClosing || _focusTimerDisposed ||
+            _focusCountdown.State is FocusCountdownState.Running or FocusCountdownState.Paused) return;
+        int delta = ReferenceEquals(sender, FocusLessButton) ? -1 : 1;
+        FocusDurationSlider.Value = Math.Clamp(SelectedFocusMinutes + delta, 1, 180);
+    }
+
+    private void FocusCustomStart_Click(object sender, RoutedEventArgs e)
+    {
+        if (_isClosing || _focusTimerDisposed) return;
+        _focusCountdown.Start(SelectedFocusMinutes, isBreak: false);
+        RefreshFocusCountdown();
+    }
+
     private void FocusPreset_Click(object sender, RoutedEventArgs e)
     {
         if (_isClosing || _focusTimerDisposed || sender is not Button button) return;
@@ -48,6 +76,8 @@ public partial class MainWindow
         bool isBreak = _focusCountdown.IsBreak;
         string kind = isBreak ? "休息" : "专注";
         FocusTimeText.Text = _focusCountdown.DisplayTime;
+        FocusEndTimeText.Text = _focusCountdown.EndTimeHint;
+        FocusEndTimeText.Visibility = active ? Visibility.Visible : Visibility.Collapsed;
         FocusRoundsText.Text = $"本次已完成 {_focusCountdown.CompletedFocusRounds} 轮专注";
         FocusHintText.Text = state switch
         {
@@ -58,6 +88,7 @@ public partial class MainWindow
         };
         FocusProgress.Value = 100 * (1 - _focusCountdown.Remaining.TotalSeconds / _focusCountdown.Duration.TotalSeconds);
         FocusPresets.IsEnabled = !active;
+        FocusCustomControls.IsEnabled = !active;
         FocusPauseButton.IsEnabled = active;
         FocusPauseButton.Content = state == FocusCountdownState.Paused ? "继续" : "暂停";
         FocusResetButton.IsEnabled = state != FocusCountdownState.Idle;
@@ -84,5 +115,6 @@ public partial class MainWindow
         _focusTimerDisposed = true;
         _focusTimer.Stop();
         _focusTimer.Tick -= FocusTimer_Tick;
+        FocusDurationSlider.ValueChanged -= FocusDurationSlider_ValueChanged;
     }
 }

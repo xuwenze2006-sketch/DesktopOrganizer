@@ -21,6 +21,7 @@ namespace DesktopOrganizer
         private const double RecycleBinWidgetWidth = 210;
         private const double RecycleBinWidgetHeight = 76;
         private const int WM_NCHITTEST = 0x0084;
+        private const int WM_TIMECHANGE = 0x001E;
         private const int WM_MOUSEACTIVATE = 0x0021;
         private const int HTTRANSPARENT = -1;
         private const int HTCLIENT = 1;
@@ -352,6 +353,8 @@ namespace DesktopOrganizer
                 Interval = TimeSpan.FromSeconds(1)
             };
             _focusTimer.Tick += FocusTimer_Tick;
+            FocusDurationSlider.ValueChanged += FocusDurationSlider_ValueChanged;
+            UpdateFocusDurationSelection();
             RefreshFocusCountdown();
 
             SourceInitialized += MainWindow_SourceInitialized;

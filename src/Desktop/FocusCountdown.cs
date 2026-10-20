@@ -16,6 +16,23 @@ internal sealed class FocusCountdown(TimeProvider? timeProvider = null)
     public TimeSpan Duration { get; private set; } = TimeSpan.FromMinutes(25);
     public TimeSpan Remaining { get; private set; } = TimeSpan.FromMinutes(25);
     public int CompletedFocusRounds { get; private set; }
+    public string EndTimeHint
+    {
+        get
+        {
+            if (State == FocusCountdownState.Paused) return "继续后重新估算结束时刻";
+            if (State != FocusCountdownState.Running) return string.Empty;
+            // 只用于展示；墙上时钟和时区变化不能回写单调计时状态。
+            DateTimeOffset utcNow = _clock.GetUtcNow();
+            TimeZoneInfo zone = _clock.LocalTimeZone;
+            DateTimeOffset now = TimeZoneInfo.ConvertTime(utcNow, zone);
+            DateTimeOffset end = TimeZoneInfo.ConvertTime(utcNow + Remaining, zone);
+            string day = end.Date == now.Date ? "今天" :
+                end.Date == now.Date.AddDays(1) ? "明天" : end.ToString("MM-dd ", CultureInfo.InvariantCulture);
+            return $"预计{day} {end.ToString("HH:mm", CultureInfo.InvariantCulture)} 结束";
+        }
+    }
+
     public string DisplayTime
     {
         get

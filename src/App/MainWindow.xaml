@@ -1145,12 +1145,13 @@
                             </TabItem>
                             <TabItem x:Name="FocusCommandTab" Header="专注"
                                      Style="{StaticResource PanelTabItemStyle}">
-                                <Border x:Name="FocusTimerCard" Height="174" Padding="12,8"
+                                <Border x:Name="FocusTimerCard" Height="214" Padding="12,8"
                                         Background="{StaticResource SelectedSurfaceBrush}" CornerRadius="8">
                                     <Grid>
                                         <Grid.RowDefinitions>
                                             <RowDefinition Height="Auto"/>
                                             <RowDefinition Height="*"/>
+                                            <RowDefinition Height="Auto"/>
                                             <RowDefinition Height="Auto"/>
                                             <RowDefinition Height="Auto"/>
                                         </Grid.RowDefinitions>
@@ -1170,6 +1171,8 @@
                                             <StackPanel Grid.Column="1" Margin="12,0,0,0" VerticalAlignment="Center">
                                                 <TextBlock x:Name="FocusHintText" TextWrapping="Wrap" FontSize="11.5"
                                                            Foreground="{StaticResource SecondaryTextBrush}"/>
+                                                <TextBlock x:Name="FocusEndTimeText" FontSize="11" Margin="0,3,0,0"
+                                                           Visibility="Collapsed" Foreground="#FF4D6F53"/>
                                                 <ProgressBar x:Name="FocusProgress" Height="4" Margin="0,6,0,0"
                                                              Minimum="0" Maximum="100" Foreground="#FF6F9674"
                                                              AutomationProperties.Name="本轮进度"/>
@@ -1183,7 +1186,36 @@
                                             <Button x:Name="FocusBreakButton" Content="休息 5 分钟"
                                                     Style="{StaticResource CompactButton}" Click="FocusPreset_Click"/>
                                         </UniformGrid>
-                                        <Grid Grid.Row="3" Margin="0,6,0,0">
+                                        <Grid x:Name="FocusCustomControls" Grid.Row="3" Margin="0,6,0,0">
+                                            <Grid.ColumnDefinitions>
+                                                <ColumnDefinition Width="Auto"/>
+                                                <ColumnDefinition Width="*"/>
+                                                <ColumnDefinition Width="Auto"/>
+                                                <ColumnDefinition Width="68"/>
+                                                <ColumnDefinition Width="Auto"/>
+                                            </Grid.ColumnDefinitions>
+                                            <Button x:Name="FocusLessButton" Content="−" Width="28" Padding="0"
+                                                    Style="{StaticResource CompactButton}" Focusable="False"
+                                                    Click="FocusDurationStep_Click" ToolTip="减少 1 分钟"
+                                                    AutomationProperties.Name="减少 1 分钟"/>
+                                            <Slider x:Name="FocusDurationSlider" Grid.Column="1" Margin="7,0"
+                                                    Minimum="1" Maximum="180" Value="30" TickFrequency="1"
+                                                    IsSnapToTickEnabled="True" IsMoveToPointEnabled="True" SmallChange="1"
+                                                    VerticalAlignment="Center" Focusable="False"
+                                                    AutomationProperties.Name="自定义专注分钟数"
+                                                    ToolTip="拖动选择 1–180 分钟，也可用两侧按钮逐分钟微调"/>
+                                            <Button x:Name="FocusMoreButton" Grid.Column="2" Content="+" Width="28" Padding="0"
+                                                    Style="{StaticResource CompactButton}" Focusable="False"
+                                                    Click="FocusDurationStep_Click" ToolTip="增加 1 分钟"
+                                                    AutomationProperties.Name="增加 1 分钟"/>
+                                            <TextBlock x:Name="FocusCustomMinutesText" Grid.Column="3" FontSize="12"
+                                                       VerticalAlignment="Center" HorizontalAlignment="Center"
+                                                       Foreground="{StaticResource SecondaryTextBrush}"/>
+                                            <Button x:Name="FocusCustomStartButton" Grid.Column="4" Content="开始专注" Padding="8,4"
+                                                    Style="{StaticResource CompactButton}" Click="FocusCustomStart_Click"
+                                                    ToolTip="按自定义时长开始一轮专注"/>
+                                        </Grid>
+                                        <Grid Grid.Row="4" Margin="0,6,0,0">
                                             <TextBlock Text="仅本次运行 · 到时在桌面提示" FontSize="10.5"
                                                        VerticalAlignment="Center" Foreground="{StaticResource MutedTextBrush}"/>
                                             <StackPanel Orientation="Horizontal" HorizontalAlignment="Right">

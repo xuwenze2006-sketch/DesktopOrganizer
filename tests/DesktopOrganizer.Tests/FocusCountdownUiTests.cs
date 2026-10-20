@@ -150,6 +150,8 @@ public sealed class FocusCountdownUiTests
     [DataRow("completed", 1d)]
     [DataRow("completed", 2d)]
     [DataRow("break", 1d)]
+    [DataRow("custom", 1d)]
+    [DataRow("overnight", 2d)]
     public void FocusCard_FitsExistingPanelWidthAndAllControlsRemainVisible(string state, double scale)
     {
         var clock = new ManualFocusTimeProvider();
@@ -159,7 +161,13 @@ public sealed class FocusCountdownUiTests
             window.ControlPanel.Visibility = Visibility.Visible;
             Click(window.PanelExpanderButton);
             window.ControlPanelTabs.SelectedItem = window.FocusCommandTab;
-            if (state != "idle") Click(state == "break" ? window.FocusBreakButton : window.Focus25Button);
+            if (state is "custom" or "overnight")
+            {
+                clock.UtcNow = new DateTimeOffset(2026, 10, 20, 15, 50, 0, TimeSpan.Zero);
+                window.FocusDurationSlider.Value = 180;
+                Click(window.FocusCustomStartButton);
+            }
+            else if (state != "idle") Click(state == "break" ? window.FocusBreakButton : window.Focus25Button);
             if (state == "paused") Click(window.FocusPauseButton);
             if (state is "completed" or "break")
             {
@@ -178,10 +186,11 @@ public sealed class FocusCountdownUiTests
             stage.UpdateLayout();
             Assert.AreEqual(438d, panel.ActualWidth, 1,
                 $"visibility={panel.Visibility}; visible={panel.IsVisible}; desired={panel.DesiredSize}; render={panel.RenderSize}; parent={panel.Parent}; expanded={window.ExpandedCommands.Visibility}; margin={panel.Margin}");
-            Assert.IsTrue(panel.ActualHeight <= (state == "idle" ? 286 : 324));
+            Assert.IsTrue(panel.ActualHeight <= (state == "idle" ? 326 : 364));
             foreach (FrameworkElement element in new FrameworkElement[]
                      { window.FocusTimeText, window.FocusHintText, window.FocusRoundsText, window.Focus25Button,
-                       window.Focus45Button, window.FocusBreakButton, window.FocusPauseButton, window.FocusResetButton })
+                       window.Focus45Button, window.FocusBreakButton, window.FocusPauseButton, window.FocusResetButton,
+                       window.FocusCustomControls, window.FocusDurationSlider, window.FocusCustomMinutesText, window.FocusCustomStartButton })
             {
                 Rect bounds = Bounds(element, window.FocusTimerCard);
                 Assert.IsTrue(bounds.Left >= 0 && bounds.Right <= window.FocusTimerCard.ActualWidth + 1, element.Name);
@@ -191,6 +200,15 @@ public sealed class FocusCountdownUiTests
             Rect hint = Bounds(window.FocusHintText, panel);
             Assert.IsTrue(time.Right <= hint.Left);
             Assert.IsTrue(time.Bottom <= Bounds(window.Focus25Button, panel).Top);
+            Assert.IsTrue(window.FocusDurationSlider.ActualWidth >= 100);
+            Assert.IsTrue(Bounds(window.Focus25Button, panel).Bottom <= Bounds(window.FocusCustomControls, panel).Top);
+            Assert.IsTrue(Bounds(window.FocusCustomControls, panel).Bottom <= Bounds(window.FocusPauseButton, panel).Top);
+            if (window.FocusEndTimeText.Visibility == Visibility.Visible)
+            {
+                Rect endTime = Bounds(window.FocusEndTimeText, panel);
+                Assert.IsTrue(endTime.Left >= time.Right && endTime.Right <= panel.ActualWidth);
+                Assert.IsTrue(endTime.Top >= hint.Bottom && endTime.Bottom <= Bounds(window.Focus25Button, panel).Top);
+            }
             foreach (TabItem tab in window.ControlPanelTabs.Items)
             {
                 Assert.IsTrue(tab.ActualWidth >= 70, "五个页签都应保留可点击宽度。");

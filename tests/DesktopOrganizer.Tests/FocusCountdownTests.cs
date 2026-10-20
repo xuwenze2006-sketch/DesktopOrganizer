@@ -83,12 +83,78 @@ public sealed class FocusCountdownTests
         Assert.IsFalse(timer.Start(minutes, isBreak: false));
         Assert.AreEqual(FocusCountdownState.Idle, timer.State);
     }
+
+    [TestMethod]
+    public void EndTime_UsesLocalDateAndMovesAfterPauseWithoutChangingCountdown()
+    {
+        var clock = new ManualFocusTimeProvider { UtcNow = new(2026, 10, 20, 15, 50, 0, TimeSpan.Zero) };
+        var timer = new FocusCountdown(clock);
+        Assert.AreEqual(string.Empty, timer.EndTimeHint);
+        timer.Start(25, isBreak: false);
+        Assert.AreEqual("预计明天 00:15 结束", timer.EndTimeHint);
+        clock.Advance(TimeSpan.FromMinutes(5));
+        timer.PauseOrResume();
+        Assert.AreEqual("20:00", timer.DisplayTime);
+        Assert.AreEqual("继续后重新估算结束时刻", timer.EndTimeHint);
+        clock.Advance(TimeSpan.FromMinutes(20));
+        timer.PauseOrResume();
+        Assert.AreEqual("预计今天 00:35 结束", timer.EndTimeHint);
+        clock.Advance(TimeSpan.FromMinutes(20));
+        timer.Refresh();
+        Assert.AreEqual(string.Empty, timer.EndTimeHint);
+        Assert.AreEqual(1, timer.CompletedFocusRounds);
+    }
+
+    [TestMethod]
+    public void WallClockOrTimezoneChange_OnlyChangesEstimateNotRemainingTime()
+    {
+        var clock = new ManualFocusTimeProvider();
+        var timer = new FocusCountdown(clock);
+        timer.Start(30, isBreak: false);
+        Assert.AreEqual("预计今天 08:30 结束", timer.EndTimeHint);
+        clock.UtcNow = clock.UtcNow.AddHours(1);
+        timer.Refresh();
+        Assert.AreEqual("30:00", timer.DisplayTime);
+        Assert.AreEqual("预计今天 09:30 结束", timer.EndTimeHint);
+        clock.TimeZone = TimeZoneInfo.Utc;
+        Assert.AreEqual("预计今天 01:30 结束", timer.EndTimeHint);
+        clock.Advance(TimeSpan.FromMinutes(1));
+        timer.Refresh();
+        Assert.AreEqual("29:00", timer.DisplayTime);
+        Assert.AreEqual("预计今天 01:30 结束", timer.EndTimeHint);
+    }
+
+    [TestMethod]
+    public void EndTime_AcrossDaylightSavingTransition_UsesTheFutureUtcOffset()
+    {
+        var rule = TimeZoneInfo.AdjustmentRule.CreateAdjustmentRule(new DateTime(2026, 1, 1), new DateTime(2026, 12, 31),
+            TimeSpan.FromHours(1),
+            TimeZoneInfo.TransitionTime.CreateFixedDateRule(new DateTime(1, 1, 1, 2, 0, 0), 3, 1),
+            TimeZoneInfo.TransitionTime.CreateFixedDateRule(new DateTime(1, 1, 1, 2, 0, 0), 11, 1));
+        var clock = new ManualFocusTimeProvider
+        {
+            UtcNow = new(2026, 3, 1, 1, 50, 0, TimeSpan.Zero),
+            TimeZone = TimeZoneInfo.CreateCustomTimeZone("Test-DST", TimeSpan.Zero, "Test-DST", "Standard", "Daylight", [rule])
+        };
+        var timer = new FocusCountdown(clock);
+        timer.Start(25, isBreak: false);
+        Assert.AreEqual("预计今天 03:15 结束", timer.EndTimeHint);
+        Assert.AreEqual("25:00", timer.DisplayTime);
+    }
 }
 
 internal sealed class ManualFocusTimeProvider : TimeProvider
 {
     private long _timestamp;
+    public DateTimeOffset UtcNow { get; set; } = new(2026, 10, 20, 0, 0, 0, TimeSpan.Zero);
+    public TimeZoneInfo TimeZone { get; set; } = TimeZoneInfo.CreateCustomTimeZone("Test-UTC+08", TimeSpan.FromHours(8), "Test-UTC+08", "Test-UTC+08");
+    public override DateTimeOffset GetUtcNow() => UtcNow;
+    public override TimeZoneInfo LocalTimeZone => TimeZone;
     public override long TimestampFrequency => TimeSpan.TicksPerSecond;
     public override long GetTimestamp() => _timestamp;
-    public void Advance(TimeSpan elapsed) => _timestamp += elapsed.Ticks;
+    public void Advance(TimeSpan elapsed)
+    {
+        _timestamp += elapsed.Ticks;
+        UtcNow += elapsed;
+    }
 }

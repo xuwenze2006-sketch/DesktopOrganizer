@@ -85,12 +85,12 @@ namespace DesktopOrganizer
             ScheduleControlPanelAutoCollapse();
         }
 
-        private static bool IsPointerOverButton(DependencyObject? source)
+        private static bool IsPointerOverButton(DependencyObject? source, bool includeSlider = false)
         {
             DependencyObject? current = source;
             while (current != null)
             {
-                if (current is ButtonBase)
+                if (current is ButtonBase || (includeSlider && current is Slider))
                 {
                     return true;
                 }
@@ -134,7 +134,7 @@ namespace DesktopOrganizer
             changedButton == MouseButton.Left &&
             !modifiers.HasFlag(ModifierKeys.Control) &&
             !IsPointerOverIcon(originalSource) &&
-            !IsPointerOverButton(originalSource);
+            !IsPointerOverButton(originalSource, includeSlider: true);
 
         private static bool IsPointerOverIcon(DependencyObject? source)
         {

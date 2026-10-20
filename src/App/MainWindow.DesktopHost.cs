@@ -846,6 +846,14 @@ namespace DesktopOrganizer
                 return IntPtr.Zero;
             }
 
+            if (msg == WM_TIMECHANGE && !_isClosing)
+            {
+                // 系统时间或时区变更后重新估算结束时刻，不改变单调时钟计时。
+                TimeZoneInfo.ClearCachedData();
+                RefreshFocusCountdown();
+                return IntPtr.Zero;
+            }
+
             if (DesktopWindowMessagePolicy.IsGeometryChangeMessage(msg, wParam))
             {
                 if (Interlocked.CompareExchange(ref _displayUpdateQueued, 1, 0) == 0)
