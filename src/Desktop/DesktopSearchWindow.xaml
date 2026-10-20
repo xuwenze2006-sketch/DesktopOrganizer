@@ -24,7 +24,15 @@
             <TextBlock TextWrapping="Wrap">
                 <Run Text="只搜索已加载的桌面项目。 "/>
                 <Hyperlink x:Name="CalculatorExampleLink" Click="CalculatorExample_Click">
-                    <Run Text="试试随手算：= (128 + 36) / 4"/>
+                    <Run Text="试试随手算"/>
+                </Hyperlink>
+                <Run Text=" · "/>
+                <Hyperlink x:Name="DateExampleLink" Click="DateExample_Click">
+                    <Run Text="30 天后是哪天？"/>
+                </Hyperlink>
+                <Run Text=" · "/>
+                <Hyperlink x:Name="DateDifferenceExampleLink" Click="DateDifferenceExample_Click">
+                    <Run Text="算两个日期相差几天"/>
                 </Hyperlink>
             </TextBlock>
         </Border>
@@ -83,7 +91,7 @@
                     <RowDefinition Height="*"/>
                     <RowDefinition Height="Auto"/>
                 </Grid.RowDefinitions>
-                <TextBlock Text="随手算" FontSize="16" FontWeight="SemiBold" Foreground="#FF166534"/>
+                <TextBlock x:Name="CalculatorTitleText" Text="随手算" FontSize="16" FontWeight="SemiBold" Foreground="#FF166534"/>
                 <StackPanel Grid.Row="1" VerticalAlignment="Center" Margin="0,2,0,2">
                     <TextBox x:Name="CalculatorResultText" IsReadOnly="True" MinWidth="0"
                              FontSize="32" FontFamily="Consolas" Foreground="#FF14532D"

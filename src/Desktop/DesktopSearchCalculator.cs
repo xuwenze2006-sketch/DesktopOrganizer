@@ -2,16 +2,22 @@ using System.Globalization;
 
 namespace DesktopOrganizer
 {
-    internal sealed record DesktopCalculation(string? Value, string Hint);
+    internal sealed record DesktopCalculation(string? Value, string Hint, string Title = "随手算");
 
     /// <summary>有长度和嵌套限制的十进制四则运算，不执行脚本或访问外部数据。</summary>
     internal static class DesktopSearchCalculator
     {
-        public static DesktopCalculation Evaluate(string expression)
+        public static DesktopCalculation Evaluate(string expression, DateOnly? today = null)
         {
             if (expression.Length > 160)
             {
-                return new(null, "算式太长，请分成几步计算。");
+                return new(null, "算式太长，请分成几步计算。",
+                    DesktopDateCalculator.HasPrefix(expression) ? DesktopDateCalculator.Title : "随手算");
+            }
+            if (DesktopDateCalculator.HasPrefix(expression))
+            {
+                return DesktopDateCalculator.Evaluate(expression.TrimStart()[2..],
+                    today ?? DateOnly.FromDateTime(DateTime.Today));
             }
             if (string.IsNullOrWhiteSpace(expression))
             {

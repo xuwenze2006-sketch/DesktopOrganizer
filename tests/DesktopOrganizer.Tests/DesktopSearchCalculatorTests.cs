@@ -229,10 +229,95 @@ public sealed class DesktopSearchCalculatorTests
     }
 
     [STATestMethod]
+    public void DateExamples_UseLocalTodayAndOfferEditableExpressions()
+    {
+        var clock = new ManualDateTimeProvider();
+        var copied = new List<string>();
+        var search = CreateSearch(copied.Add, clock);
+        search.DateExampleLink.RaiseEvent(new RoutedEventArgs(Hyperlink.ClickEvent));
+        Assert.AreEqual("= 日期 今天 + 30", search.QueryBox.Text);
+        Assert.AreEqual("2026-11-19", search.CalculatorResultText.Text);
+        StringAssert.Contains(search.CalculatorHintText.Text, "星期四");
+        StringAssert.Contains(search.CalculatorHintText.Text, "2026-10-20");
+        Assert.AreEqual("日期小助手", search.CalculatorTitleText.Text);
+        Assert.IsFalse(search.ViewSelector.IsEnabled);
+        Assert.IsNull(search.ResultsList.SelectedItem);
+        search.CopyCalculationButton.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+        Assert.AreEqual("2026-11-19", copied.Single());
+
+        search.DateDifferenceExampleLink.RaiseEvent(new RoutedEventArgs(Hyperlink.ClickEvent));
+        Assert.AreEqual("= 日期 2026-12-31 - 今天", search.QueryBox.Text);
+        Assert.AreEqual(search.QueryBox.Text.Length, search.QueryBox.CaretIndex);
+        Assert.AreEqual("72", search.CalculatorResultText.Text);
+        StringAssert.Contains(search.CalculatorHintText.Text, "自然日");
+        search.TryExecuteCalculatorShortcut(Key.C, ModifierKeys.Control | ModifierKeys.Shift, false);
+        Assert.AreEqual("72", copied.Last());
+    }
+
+    [STATestMethod]
+    public void DateCopy_AfterLocalMidnight_ReevaluatesTodayBeforeCopying()
+    {
+        var clock = new ManualDateTimeProvider();
+        var copied = new List<string>();
+        var search = CreateSearch(copied.Add, clock);
+        search.QueryBox.Text = "= 日期 今天";
+        Assert.AreEqual("2026-10-20", search.CalculatorResultText.Text);
+        clock.UtcNow = clock.UtcNow.AddDays(1);
+        search.TryExecuteCalculatorShortcut(Key.Enter, ModifierKeys.None, false);
+        Assert.AreEqual("2026-10-21", copied.Single());
+        Assert.AreEqual("2026-10-21", search.CalculatorResultText.Text);
+        Assert.AreEqual("= 日期 今天", search.QueryBox.Text);
+    }
+
+    [STATestMethod]
+    public void InvalidDate_ClearsOldResult_AndSwitchingModesRestoresTheCorrectTitle()
+    {
+        var copied = new List<string>();
+        var search = CreateSearch(copied.Add, new ManualDateTimeProvider());
+        search.QueryBox.Text = "= 日期 2024-02-29";
+        search.TryExecuteCalculatorShortcut(Key.Enter, ModifierKeys.None, false);
+        copied.Clear();
+        search.QueryBox.Text = "= 日期 2023-02-29";
+        Assert.AreEqual("—", search.CalculatorResultText.Text);
+        Assert.IsFalse(search.CopyCalculationButton.IsEnabled);
+        Assert.IsFalse(search.ResultActionPanel.IsEnabled);
+        Assert.AreEqual(Visibility.Collapsed, search.CopyFeedbackText.Visibility);
+        search.CopyCalculationButton.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+        search.TryExecuteCalculatorShortcut(Key.Enter, ModifierKeys.None, false);
+        Assert.IsEmpty(copied);
+
+        search.QueryBox.Text = "= 2026-12-20";
+        Assert.AreEqual("1994", search.CalculatorResultText.Text);
+        Assert.AreEqual("随手算", search.CalculatorTitleText.Text);
+        search.QueryBox.Text = "report";
+        Assert.AreEqual(Visibility.Collapsed, search.CalculatorCard.Visibility);
+        Assert.AreEqual(1, search.ResultsList.Items.Count);
+        Assert.IsTrue(search.ResultActionPanel.IsEnabled);
+    }
+
+    [STATestMethod]
+    public void DateCopy_AfterMidnightOverflow_DoesNotCopyLastValidDate()
+    {
+        var clock = new ManualDateTimeProvider { UtcNow = new DateTimeOffset(9999, 12, 29, 16, 30, 0, TimeSpan.Zero) };
+        var copied = new List<string>();
+        var search = CreateSearch(copied.Add, clock);
+        search.QueryBox.Text = "= 日期 今天 + 1";
+        Assert.AreEqual("9999-12-31", search.CalculatorResultText.Text);
+        clock.UtcNow = clock.UtcNow.AddDays(1);
+        search.TryExecuteCalculatorShortcut(Key.Enter, ModifierKeys.None, false);
+        Assert.IsEmpty(copied);
+        Assert.AreEqual("—", search.CalculatorResultText.Text);
+        Assert.IsFalse(search.CopyCalculationButton.IsEnabled);
+    }
+
+    [STATestMethod]
     [DataRow(760d, 520d, 1d, "= (128 + 36) / 4")]
     [DataRow(620d, 420d, 1d, "= 1 / 3")]
     [DataRow(620d, 420d, 2d, "= 1 / 3")]
     [DataRow(620d, 420d, 1d, "= 1 / 0")]
+    [DataRow(620d, 420d, 1d, "= 日期 2026-10-20 + 30")]
+    [DataRow(620d, 420d, 2d, "= 日期 2026-12-31 - 2026-10-20")]
+    [DataRow(620d, 420d, 1d, "= 日期 9999-12-31 + 1")]
     public void CalculationCard_ResultAndActionsFitMinimumWindow(double width, double height, double scale, string query)
     {
         var search = CreateSearch();
@@ -271,7 +356,7 @@ public sealed class DesktopSearchCalculatorTests
             var encoder = new PngBitmapEncoder();
             encoder.Frames.Add(BitmapFrame.Create(bitmap));
             using var stream = File.Create(Path.Combine(outputDirectory,
-                $"calculator-{width}-{scale}-{(search.CopyCalculationButton.IsEnabled ? "result" : "error")}.png"));
+                $"{(query.Contains("日期") ? "date" : "calculator")}-{width}-{scale}-{(search.CopyCalculationButton.IsEnabled ? "result" : "error")}.png"));
             encoder.Save(stream);
         }
         Assert.IsTrue(result.Bottom <= hint.Top + 1);
@@ -291,7 +376,15 @@ public sealed class DesktopSearchCalculatorTests
         protected override CompositionTarget GetCompositionTargetCore() => null!;
     }
 
-    private static DesktopSearchWindow CreateSearch(Action<string>? writeClipboard = null)
+    private sealed class ManualDateTimeProvider : TimeProvider
+    {
+        public DateTimeOffset UtcNow { get; set; } = new(2026, 10, 19, 16, 30, 0, TimeSpan.Zero);
+        public override DateTimeOffset GetUtcNow() => UtcNow;
+        public override TimeZoneInfo LocalTimeZone { get; } =
+            TimeZoneInfo.CreateCustomTimeZone("Test-UTC+08", TimeSpan.FromHours(8), "Test-UTC+08", "Test-UTC+08");
+    }
+
+    private static DesktopSearchWindow CreateSearch(Action<string>? writeClipboard = null, TimeProvider? timeProvider = null)
     {
         var main = new MainWindow(startQuietly: false);
         var items = (Dictionary<string, string>)typeof(MainWindow)
@@ -299,6 +392,6 @@ public sealed class DesktopSearchCalculatorTests
             .GetValue(main)!;
         items.Clear();
         items["report.txt"] = @"D:\学习资料\report.txt";
-        return new DesktopSearchWindow(main, writeClipboard ?? (_ => { }));
+        return new DesktopSearchWindow(main, writeClipboard ?? (_ => { }), timeProvider);
     }
 }

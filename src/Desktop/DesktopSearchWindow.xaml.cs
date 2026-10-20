@@ -13,6 +13,7 @@ namespace DesktopOrganizer
     {
         private readonly MainWindow _mainWindow;
         private readonly Action<string> _writeClipboardText;
+        private readonly TimeProvider _timeProvider;
         private string? _explicitSelectionDisplayName;
         private bool _isRefreshingResults;
         private bool _isCalculatorMode;
@@ -50,10 +51,12 @@ namespace DesktopOrganizer
             }
         }
 
-        internal DesktopSearchWindow(MainWindow mainWindow, Action<string>? writeClipboardText = null)
+        internal DesktopSearchWindow(MainWindow mainWindow, Action<string>? writeClipboardText = null,
+            TimeProvider? timeProvider = null)
         {
             _mainWindow = mainWindow;
             _writeClipboardText = writeClipboardText ?? Clipboard.SetText;
+            _timeProvider = timeProvider ?? TimeProvider.System;
             InitializeComponent();
             ViewSelector.ItemsSource = new[]
             {
@@ -122,12 +125,7 @@ namespace DesktopOrganizer
                     _isRefreshingResults = false;
                 }
                 _explicitSelectionDisplayName = null;
-                DesktopCalculation calculation = DesktopSearchCalculator.Evaluate(query[1..]);
-                _calculationValue = calculation.Value;
-                CalculatorResultText.Text = calculation.Value ?? "—";
-                CalculatorHintText.Text = calculation.Hint;
-                CopyCalculationButton.IsEnabled = calculation.Value is not null;
-                ResultCountText.Text = "随手算";
+                RefreshCalculation(query[1..]);
                 UpdateResultActionAvailability();
                 return;
             }
@@ -266,9 +264,34 @@ namespace DesktopOrganizer
 
         private void CalculatorExample_Click(object sender, RoutedEventArgs e)
         {
-            QueryBox.Text = "= (128 + 36) / 4";
+            SetExampleQuery("= (128 + 36) / 4");
+        }
+
+        private void DateExample_Click(object sender, RoutedEventArgs e) => SetExampleQuery("= 日期 今天 + 30");
+
+        private void DateDifferenceExample_Click(object sender, RoutedEventArgs e)
+        {
+            int year = _timeProvider.GetLocalNow().Year;
+            SetExampleQuery($"= 日期 {year.ToString("D4", System.Globalization.CultureInfo.InvariantCulture)}-12-31 - 今天");
+        }
+
+        private void SetExampleQuery(string query)
+        {
+            QueryBox.Text = query;
             QueryBox.Focus();
             QueryBox.CaretIndex = QueryBox.Text.Length;
+        }
+
+        private void RefreshCalculation(string expression)
+        {
+            DateOnly today = DateOnly.FromDateTime(_timeProvider.GetLocalNow().DateTime);
+            DesktopCalculation calculation = DesktopSearchCalculator.Evaluate(expression, today);
+            _calculationValue = calculation.Value;
+            CalculatorResultText.Text = calculation.Value ?? "—";
+            CalculatorHintText.Text = calculation.Hint;
+            CalculatorTitleText.Text = calculation.Title;
+            CopyCalculationButton.IsEnabled = calculation.Value is not null;
+            ResultCountText.Text = calculation.Title;
         }
 
         internal bool TryExecuteCalculatorShortcut(Key key, ModifierKeys modifiers, bool isRepeat)
@@ -285,8 +308,11 @@ namespace DesktopOrganizer
 
         private void CopyCalculationResult()
         {
-            if (!_isCalculatorMode || _calculationValue is null) return;
+            if (!_isCalculatorMode) return;
             ClearActionFeedback();
+            // 窗口可能跨午夜停留；复制前重新求值，让“今天”与本机日期一致。
+            RefreshCalculation(QueryBox.Text.TrimStart()[1..]);
+            if (_calculationValue is null) return;
             try
             {
                 _writeClipboardText(_calculationValue);
