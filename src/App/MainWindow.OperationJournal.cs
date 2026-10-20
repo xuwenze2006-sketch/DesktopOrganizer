@@ -442,8 +442,8 @@ namespace DesktopOrganizer
         }
 
         /// <summary>
-        /// 恢复真实移动前项目在全部命名工作区中的位置。返回 true 表示新格式快照
-        /// 已完整处理；currentWorkspaceRestored 仅表示当前根布局也已成功恢复。
+        /// 恢复真实移动前项目在全部命名工作区中的位置。返回 true 表示不应再应用
+        /// 顶部来源快照；currentWorkspaceRestored 仅表示当前根布局也已成功恢复。
         /// </summary>
         private bool RestoreWorkspacePlacementsAfterUndo(
             FileMoveUndoRecord record,
@@ -455,7 +455,9 @@ namespace DesktopOrganizer
             if (snapshot?.WorkspacePlacements == null ||
                 snapshot.WorkspacePlacements.Count == 0)
             {
-                return false;
+                // 未命名来源的顶部快照不能导入当前命名工作区，旧空列表同样适用。
+                return string.IsNullOrWhiteSpace(record.SourceWorkspaceId) &&
+                       !string.IsNullOrWhiteSpace(_appLayout.ActiveWorkspaceId);
             }
 
             foreach (FileOperationWorkspacePlacementSnapshot placement in
@@ -484,9 +486,9 @@ namespace DesktopOrganizer
                 RestoreCurrentWorkspacePlacement(record.DisplayName, activePlacement);
                 currentWorkspaceRestored = true;
             }
-            // 未命名根布局没有 WorkspaceId，继续走兼容路径恢复顶部快照；
-            // 上面的循环仍已恢复所有已命名工作区。
-            return !string.IsNullOrWhiteSpace(snapshot.SourceWorkspaceId);
+            // 只有来源和当前布局都未命名时，才继续用顶部快照恢复根布局。
+            return !string.IsNullOrWhiteSpace(snapshot.SourceWorkspaceId) ||
+                   !string.IsNullOrWhiteSpace(_appLayout.ActiveWorkspaceId);
         }
 
         private void RestoreWorkspacePlacement(

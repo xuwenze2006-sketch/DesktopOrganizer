@@ -1069,10 +1069,10 @@ namespace DesktopOrganizer
             }
             UpdateUndoFileMoveButton();
             RestoreItemMetadataAfterUndo(record);
-            bool newFormatHandled = RestoreWorkspacePlacementsAfterUndo(
+            bool workspaceRestoreHandled = RestoreWorkspacePlacementsAfterUndo(
                 record,
                 out bool currentWorkspaceRestored);
-            if (newFormatHandled)
+            if (workspaceRestoreHandled)
             {
                 return CompleteLayoutRestoreAfterUndo(currentWorkspaceRestored);
             }
