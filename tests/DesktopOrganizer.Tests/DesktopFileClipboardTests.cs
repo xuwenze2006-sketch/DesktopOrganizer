@@ -51,6 +51,81 @@ public sealed class DesktopFileClipboardTests
     }
 
     [STATestMethod]
+    [DataRow("file", false, false)]
+    [DataRow("file", true, true)]
+    [DataRow("folder", false, true)]
+    [DataRow("shell", false, false)]
+    public void IconVisual_MenuIsDeferredUntilOpeningThenReusedWithCurrentState(
+        string kind, bool grouped, bool keyboard)
+    {
+        using var f = new Fixture();
+        string name = kind == "shell" ? "系统项目" : kind == "folder" ? "B" : "A";
+        string path = kind == "shell"
+            ? ShellItemLocation.Encode("::{20D04FE0-3AEA-1069-A2D8-08002B30309D}", true)
+            : kind == "folder" ? f.Folder : f.Source;
+        GroupInfo? group = grouped ? new GroupInfo { Id = "menu-group", Name = "资料" } : null;
+        f.Items["A"] = f.Source;
+        f.Items["B"] = f.Folder;
+        f.Items[name] = path;
+        f.Selected.Add("另一个项目");
+        f.Set("_groupRangeSelectionAnchor", new GroupRangeSelectionAnchor("previous", "另一个项目"));
+        var icon = (FrameworkElement)typeof(MainWindow).GetMethod("CreateIconVisual",
+            BindingFlags.Instance | BindingFlags.NonPublic)!.Invoke(f.Window, [path, name, group])!;
+        FrameworkElement openingSource = keyboard ? icon : (FrameworkElement)((Border)icon).Child;
+        ContextMenuEventArgs Opening() => (ContextMenuEventArgs)Activator.CreateInstance(
+            typeof(ContextMenuEventArgs), BindingFlags.Instance | BindingFlags.NonPublic,
+            binder: null, args: [openingSource, true, keyboard ? -1d : 5d, keyboard ? -1d : 5d], culture: null)!;
+        ContextMenuEventArgs firstOpening = Opening();
+        ContextMenu placeholder = icon.ContextMenu;
+        Assert.IsNotNull(placeholder);
+        Assert.IsTrue(placeholder.HasItems, "首次打开前须有非空占位菜单，交由 WPF 正常定位和打开。");
+        Assert.IsTrue(placeholder.Items.Count <= 1, "创建图标时不应提前构造完整菜单。");
+
+        AppLayoutData layout = f.Field<AppLayoutData>("_appLayout");
+        layout.ItemTags[name] = ["首开"];
+        f.Clipboard.HasFiles = false;
+        openingSource.RaiseEvent(firstOpening);
+        Assert.IsFalse(firstOpening.Handled, "首次菜单沿用 WPF 的普通打开流程。");
+        Assert.AreSame(icon, typeof(ContextMenuEventArgs).GetProperty("TargetElement",
+            BindingFlags.Instance | BindingFlags.NonPublic)!.GetValue(firstOpening));
+        ContextMenu menu = icon.ContextMenu;
+        Assert.AreNotSame(placeholder, menu);
+        MenuItem Paste() => menu.Items.OfType<MenuItem>().Single(item => Equals(item.Tag, "paste-files"));
+        MenuItem Summary() => menu.Items.OfType<MenuItem>().Single(item =>
+            item.Header is string header && header.StartsWith("本地标签：", StringComparison.Ordinal));
+        menu.RaiseEvent(new RoutedEventArgs(ContextMenu.OpenedEvent));
+        Assert.IsTrue(f.Selected.SetEquals([name]));
+        Assert.AreEqual(group?.Id, f.Field<GroupRangeSelectionAnchor?>("_groupRangeSelectionAnchor")?.GroupId);
+        StringAssert.Contains((string)Summary().Header, "首开");
+        Assert.IsFalse(Paste().IsEnabled);
+        Assert.AreEqual(kind == "folder" ? "粘贴到此文件夹" : "粘贴到桌面", Paste().Header);
+        Assert.AreEqual(kind != "shell", menu.Items.OfType<MenuItem>().Any(item => Equals(item.Tag, "copy-files")));
+        Assert.AreEqual(group?.Id, f.Field<string?>("_groupPeekChildMenuGroupId"));
+        menu.RaiseEvent(new RoutedEventArgs(ContextMenu.ClosedEvent));
+        Assert.IsNull(f.Field<string?>("_groupPeekChildMenuGroupId"));
+
+        MenuItem originalSummary = Summary();
+        layout.ItemTags[name] = ["更新"];
+        f.Clipboard.HasFiles = true;
+        string other = name == "A" ? "B" : "A";
+        f.Selected.Add(other);
+        f.Field<HashSet<string>>("_pendingFileOperationPaths").Add(f.Items[other]);
+        openingSource.RaiseEvent(Opening());
+        Assert.AreSame(menu, icon.ContextMenu, "重复打开复用已经创建的菜单。");
+        menu.RaiseEvent(new RoutedEventArgs(ContextMenu.OpenedEvent));
+        Assert.AreSame(originalSummary, Summary());
+        StringAssert.Contains((string)Summary().Header, "更新");
+        Assert.IsTrue(f.Selected.SetEquals([name, other]));
+        Assert.IsTrue(Paste().IsEnabled);
+        MenuItem batchTags = menu.Items.OfType<MenuItem>().Single(item =>
+            Equals(item.Header, "为所选 2 项添加本地标签…"));
+        Assert.AreEqual(Visibility.Visible, batchTags.Visibility);
+        Assert.IsFalse(batchTags.IsEnabled, "缓存菜单每次打开仍须更新忙碌状态。");
+        menu.RaiseEvent(new RoutedEventArgs(ContextMenu.ClosedEvent));
+        Assert.IsNull(f.Field<string?>("_groupPeekChildMenuGroupId"));
+    }
+
+    [STATestMethod]
     public void MissingOrBusySource_DoesNotReplaceClipboard()
     {
         using var f = new Fixture();
@@ -153,7 +228,8 @@ public sealed class DesktopFileClipboardTests
 
     private sealed class FakeClipboard : IDesktopFileClipboard
     {
-        public bool ContainsFiles => true;
+        public bool HasFiles = true;
+        public bool ContainsFiles => HasFiles;
         public uint Sequence => 77;
         public string[] Sources = [];
         public string[]? Copied;

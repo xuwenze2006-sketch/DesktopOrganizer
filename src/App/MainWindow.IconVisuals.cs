@@ -110,13 +110,23 @@ namespace DesktopOrganizer
                 ApplyIconSelectionVisual(displayName, hitTarget, isMouseOver: true);
             hitTarget.MouseLeave += (_, _) =>
                 ApplyIconSelectionVisual(displayName, hitTarget, isMouseOver: false);
-            ContextMenu iconMenu = CreateIconContextMenu(fullPath, displayName, parentGroup);
-            if (parentGroup != null)
+            // 非空占位让首次打开沿用 WPF 的定位流程，完整菜单只在需要时创建。
+            ContextMenu? iconMenu = null;
+            hitTarget.ContextMenu = new ContextMenu { Items = { new Separator() } };
+            hitTarget.ContextMenuOpening += (_, _) =>
             {
-                iconMenu.Opened += (_, _) => NotifyGroupPeekChildMenuOpened(parentGroup.Id);
-                iconMenu.Closed += (_, _) => NotifyGroupPeekChildMenuClosed(parentGroup.Id);
-            }
-            hitTarget.ContextMenu = iconMenu;
+                if (iconMenu != null)
+                {
+                    return;
+                }
+                iconMenu = CreateIconContextMenu(fullPath, displayName, parentGroup);
+                if (parentGroup != null)
+                {
+                    iconMenu.Opened += (_, _) => NotifyGroupPeekChildMenuOpened(parentGroup.Id);
+                    iconMenu.Closed += (_, _) => NotifyGroupPeekChildMenuClosed(parentGroup.Id);
+                }
+                hitTarget.ContextMenu = iconMenu;
+            };
 
             if (Directory.Exists(fullPath) && !fileOperationPending)
             {
