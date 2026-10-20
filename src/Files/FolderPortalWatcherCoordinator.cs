@@ -18,9 +18,13 @@ namespace DesktopOrganizer
 
             public FileSystemWatcher Watcher { get; }
 
-            public Timer? DebounceTimer { get; set; }
+            public ITimer? DebounceTimer { get; set; }
 
             public long NotificationVersion { get; set; }
+
+            public bool HasPendingNotification { get; set; }
+
+            public long LastNotificationTimestamp { get; set; }
 
             public bool NeedsRebind { get; set; }
 
@@ -37,16 +41,19 @@ namespace DesktopOrganizer
             new(StringComparer.OrdinalIgnoreCase);
         private readonly Action<string, long> _refreshRequested;
         private readonly TimeSpan _debounceDelay;
+        private readonly TimeProvider _timeProvider;
         private long _nextNotificationVersion;
         private bool _disposed;
 
         public FolderPortalWatcherCoordinator(
             Action<string, long> refreshRequested,
-            TimeSpan? debounceDelay = null)
+            TimeSpan? debounceDelay = null,
+            TimeProvider? timeProvider = null)
         {
             _refreshRequested = refreshRequested ??
                 throw new ArgumentNullException(nameof(refreshRequested));
             _debounceDelay = debounceDelay ?? TimeSpan.FromMilliseconds(550);
+            _timeProvider = timeProvider ?? TimeProvider.System;
             if (_debounceDelay < TimeSpan.Zero)
             {
                 throw new ArgumentOutOfRangeException(nameof(debounceDelay));
@@ -115,7 +122,7 @@ namespace DesktopOrganizer
             }
 
             var registration = new Registration(normalizedPath, watcher);
-            registration.DebounceTimer = new Timer(
+            registration.DebounceTimer = _timeProvider.CreateTimer(
                 _ => PublishRefresh(portalId, registration),
                 null,
                 Timeout.InfiniteTimeSpan,
@@ -154,10 +161,7 @@ namespace DesktopOrganizer
                     return false;
                 }
 
-                registration.NotificationVersion = NextNotificationVersion();
-                registration.DebounceTimer?.Change(
-                    _debounceDelay,
-                    Timeout.InfiniteTimeSpan);
+                ScheduleRefresh(registration);
                 return true;
             }
         }
@@ -188,6 +192,7 @@ namespace DesktopOrganizer
                     _registrations.TryGetValue(portalId, out Registration? registration))
                 {
                     registration.NotificationVersion = NextNotificationVersion();
+                    registration.HasPendingNotification = false;
                     registration.DebounceTimer?.Change(
                         Timeout.InfiniteTimeSpan,
                         Timeout.InfiniteTimeSpan);
@@ -256,10 +261,21 @@ namespace DesktopOrganizer
             {
                 if (_disposed ||
                     !_registrations.TryGetValue(portalId, out Registration? current) ||
-                    !ReferenceEquals(current, registration))
+                    !ReferenceEquals(current, registration) ||
+                    !registration.HasPendingNotification)
                 {
                     return;
                 }
+                // Change/取消不能撤回已经排队的回调；只允许最新一轮防抖到期后发布一次。
+                TimeSpan remaining = _debounceDelay - _timeProvider.GetElapsedTime(registration.LastNotificationTimestamp);
+                if (remaining > TimeSpan.Zero)
+                {
+                    registration.DebounceTimer?.Change(
+                        remaining < TimeSpan.FromMilliseconds(1) ? TimeSpan.FromMilliseconds(1) : remaining,
+                        Timeout.InfiniteTimeSpan);
+                    return;
+                }
+                registration.HasPendingNotification = false;
                 notificationVersion = registration.NotificationVersion;
             }
 
@@ -284,10 +300,7 @@ namespace DesktopOrganizer
                     return;
                 }
 
-                registration.NotificationVersion = NextNotificationVersion();
-                registration.DebounceTimer?.Change(
-                    _debounceDelay,
-                    Timeout.InfiniteTimeSpan);
+                ScheduleRefresh(registration);
             }
         }
 
@@ -302,9 +315,16 @@ namespace DesktopOrganizer
                 // 保留通知身份：UI 会丢弃已解绑注册的刷新通知。
                 // 成功重读后 TryBind 重新建立监听，不启动无界重试循环。
                 current.NeedsRebind = true;
-                current.NotificationVersion = NextNotificationVersion();
-                current.DebounceTimer?.Change(_debounceDelay, Timeout.InfiniteTimeSpan);
+                ScheduleRefresh(current);
             }
+        }
+
+        private void ScheduleRefresh(Registration registration)
+        {
+            registration.NotificationVersion = NextNotificationVersion();
+            registration.HasPendingNotification = true;
+            registration.LastNotificationTimestamp = _timeProvider.GetTimestamp();
+            registration.DebounceTimer?.Change(_debounceDelay, Timeout.InfiniteTimeSpan);
         }
 
         private long NextNotificationVersion()

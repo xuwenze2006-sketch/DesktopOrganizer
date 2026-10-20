@@ -178,6 +178,88 @@ public sealed class FolderPortalWatcherCoordinatorTests
     }
 
     [TestMethod]
+    [DataRow(false)]
+    [DataRow(true)]
+    public void CancelPending_DropsAlreadyQueuedTimerCallback(bool watcherError)
+    {
+        string root = CreateTestDirectory();
+        try
+        {
+            var notifications = new List<long>();
+            using var coordinator = new FolderPortalWatcherCoordinator(
+                (_, version) => notifications.Add(version), TimeSpan.FromHours(1));
+            Assert.IsTrue(coordinator.TryBind("portal", root));
+            if (watcherError) RaiseError(GetWatcher(coordinator, "portal"));
+            else Assert.IsTrue(coordinator.NotifyChanged("portal"));
+            object registration = GetRegistration(coordinator, "portal");
+
+            coordinator.CancelPending("portal");
+            PublishQueuedCallback(coordinator, "portal", registration);
+
+            Assert.HasCount(0, notifications, "取消后进入的旧计时回调不能复活已取消的刷新。");
+            Assert.IsTrue(coordinator.IsBound("portal"));
+        }
+        finally { DeleteTestDirectory(root); }
+    }
+
+    [TestMethod]
+    [DataRow(false)]
+    [DataRow(true)]
+    public void LateTimerCallback_PreservesNewerDeadlineAndPublishesOnlyOnce(bool cancelBeforeNewEvent)
+    {
+        string root = CreateTestDirectory();
+        try
+        {
+            var notifications = new List<long>();
+            var clock = new ManualWatcherTimeProvider();
+            using var coordinator = new FolderPortalWatcherCoordinator(
+                (_, version) => notifications.Add(version), TimeSpan.FromHours(1), clock);
+            Assert.IsTrue(coordinator.TryBind("portal", root));
+            Assert.IsTrue(coordinator.NotifyChanged("portal"));
+            object registration = GetRegistration(coordinator, "portal");
+            clock.Advance(TimeSpan.FromMinutes(30));
+            if (cancelBeforeNewEvent) coordinator.CancelPending("portal");
+            Assert.IsTrue(coordinator.NotifyChanged("portal"));
+
+            clock.Advance(TimeSpan.FromMinutes(30)); // 旧截止时间，距离新事件仅半小时。
+            PublishQueuedCallback(coordinator, "portal", registration);
+            Assert.HasCount(0, notifications, "旧回调不能提前发布重新排队的刷新。");
+            clock.Advance(TimeSpan.FromMinutes(30));
+            PublishQueuedCallback(coordinator, "portal", registration);
+            PublishQueuedCallback(coordinator, "portal", registration);
+
+            Assert.HasCount(1, notifications, "最新防抖到期后只能发布一次。");
+            Assert.IsTrue(coordinator.IsCurrentNotification("portal", notifications[0]));
+        }
+        finally { DeleteTestDirectory(root); }
+    }
+
+    private static object GetRegistration(FolderPortalWatcherCoordinator coordinator, string id) =>
+        ((IDictionary)typeof(FolderPortalWatcherCoordinator)
+            .GetField("_registrations", BindingFlags.NonPublic | BindingFlags.Instance)!.GetValue(coordinator)!)[id]!;
+
+    // 确定性模拟已在线程池排队、但在取消或重新计划后才进入协调器的回调。
+    private static void PublishQueuedCallback(FolderPortalWatcherCoordinator coordinator, string id, object registration) =>
+        typeof(FolderPortalWatcherCoordinator).GetMethod("PublishRefresh", BindingFlags.NonPublic | BindingFlags.Instance)!
+            .Invoke(coordinator, [id, registration]);
+
+    private static void DeleteTestDirectory(string root)
+    {
+        string parent = Path.GetFullPath(Path.Combine(Path.GetTempPath(), "DesktopOrganizer.Tests")) + Path.DirectorySeparatorChar;
+        string target = Path.GetFullPath(root);
+        Assert.IsTrue(target.StartsWith(parent, StringComparison.OrdinalIgnoreCase));
+        Directory.Delete(target, recursive: true);
+    }
+
+    private sealed class ManualWatcherTimeProvider : TimeProvider
+    {
+        private long _timestamp;
+        public override long TimestampFrequency => TimeSpan.TicksPerSecond;
+        public override long GetTimestamp() => _timestamp;
+        public void Advance(TimeSpan elapsed) => _timestamp += elapsed.Ticks;
+    }
+
+    [TestMethod]
     public async Task CancelPending_InvalidatesAlreadyPublishedNotification()
     {
         string root = CreateTestDirectory();
