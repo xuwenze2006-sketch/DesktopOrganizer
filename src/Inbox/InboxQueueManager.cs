@@ -202,11 +202,7 @@ namespace DesktopOrganizer
                         continue;
                     }
 
-                    string? existingKey = FindActualKey(working, currentName);
-                    if (existingKey != null)
-                    {
-                        working.Remove(existingKey);
-                    }
+                    working.Remove(currentName);
 
                     var entry = new InboxItemInfo
                     {
@@ -735,10 +731,10 @@ namespace DesktopOrganizer
                 return false;
             }
 
+            var secondNames = new HashSet<string>(second.Keys, StringComparer.OrdinalIgnoreCase);
             foreach ((string name, InboxItemInfo firstEntry) in first)
             {
-                string? secondName = FindActualKey(second, name);
-                if (secondName == null ||
+                if (!secondNames.TryGetValue(name, out string? secondName) ||
                     !string.Equals(name, secondName, StringComparison.Ordinal) ||
                     !second.TryGetValue(secondName, out InboxItemInfo? secondEntry) ||
                     secondEntry is null ||
@@ -778,6 +774,19 @@ namespace DesktopOrganizer
             string key,
             out T? value)
         {
+            if (string.IsNullOrWhiteSpace(key))
+            {
+                value = default;
+                return false;
+            }
+
+            if (dictionary.GetType() == typeof(Dictionary<string, T>) &&
+                dictionary is Dictionary<string, T> knownDictionary &&
+                knownDictionary.Comparer == StringComparer.OrdinalIgnoreCase)
+            {
+                return knownDictionary.TryGetValue(key, out value);
+            }
+
             string? actualKey = FindActualKey(dictionary, key);
             if (actualKey != null && dictionary.TryGetValue(actualKey, out value))
             {

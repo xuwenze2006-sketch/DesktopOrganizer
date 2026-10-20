@@ -1,4 +1,6 @@
 using System.Collections;
+using System.Diagnostics;
+using System.Reflection;
 
 namespace DesktopOrganizer.Tests;
 
@@ -10,6 +12,96 @@ public sealed class InboxIdentityReconciliationTests
         ClassificationReliability.Reliable, "测试证据");
 
     public TestContext TestContext { get; set; } = null!;
+
+    [TestMethod]
+    public void SuggestionLookup_DoesNotAllocateAnEnumeratorForEveryKnownDictionaryQuery()
+    {
+        const int count = 1000;
+        var suggestions = new Dictionary<string, InboxClassificationSuggestion>(StringComparer.OrdinalIgnoreCase);
+        string[] queries = Enumerable.Range(0, count).Select(index => $"ITEM{index}").ToArray();
+        for (int index = 0; index < count; index++) suggestions.Add($"Item{index}", Suggestion);
+        var lookup = typeof(InboxQueueManager).GetMethod("TryGetActualEntry", BindingFlags.Static | BindingFlags.NonPublic)!
+            .MakeGenericMethod(typeof(InboxClassificationSuggestion)).CreateDelegate<SuggestionLookup>();
+        for (int warmup = 0; warmup < 3; warmup++)
+            foreach (string query in queries) lookup(suggestions, query, out _);
+
+        long before = GC.GetAllocatedBytesForCurrentThread();
+        long started = Stopwatch.GetTimestamp();
+        bool valid = true;
+        foreach (string query in queries)
+            valid &= lookup(suggestions, query, out InboxClassificationSuggestion? value) && ReferenceEquals(Suggestion, value);
+        TimeSpan elapsed = Stopwatch.GetElapsedTime(started);
+        long bytes = GC.GetAllocatedBytesForCurrentThread() - before;
+        Assert.IsTrue(valid, "忽略大小写的建议查找仍返回对应建议。");
+        TestContext.WriteLine($"1000次建议查找：{elapsed.TotalMilliseconds:F4}ms，{bytes}字节");
+        Assert.IsLessThanOrEqualTo(64_000L, bytes, "已知字典查询不应为每个项目分配一套线性枚举器。");
+    }
+
+    [TestMethod]
+    public void CaseOnlyRename_WithUnchangedTimestampStillUpdatesTheActualQueueKey()
+    {
+        DesktopItemIdentityInfo identity = Identity("id", @"C:\Desktop\Report");
+        var inbox = new Dictionary<string, InboxItemInfo> { ["Report"] = Entry(identity) };
+        InboxReconcileResult result = InboxQueueManager.Reconcile(inbox, false, true, new Dictionary<string, DesktopItemIdentityInfo>(),
+            new Dictionary<string, DesktopItemIdentityInfo> { ["REPORT"] = identity },
+            new Dictionary<string, InboxClassificationSuggestion> { ["REPORT"] = Suggestion }, DateTime.UnixEpoch);
+
+        Assert.IsTrue(result.Changed, "仅键的实际大小写变化也需要提交队列。");
+        Assert.AreEqual("REPORT", inbox.Keys.Single());
+        Assert.AreEqual(DateTime.UnixEpoch, inbox["REPORT"].UpdatedUtc);
+        Assert.AreEqual(InboxReviewState.Deferred, inbox["REPORT"].ReviewState);
+    }
+
+    [TestMethod]
+    public void NewCaseCollidingItems_ReplaceTheActualKeyWithTheLaterItem()
+    {
+        var inbox = new Dictionary<string, InboxItemInfo>();
+        InboxReconcileResult result = InboxQueueManager.Reconcile(inbox, true, true, new Dictionary<string, DesktopItemIdentityInfo>(),
+            new Dictionary<string, DesktopItemIdentityInfo>(StringComparer.Ordinal)
+            {
+                ["Report"] = Identity("first", @"C:\Desktop\Report"),
+                ["REPORT"] = Identity("later", @"C:\Desktop\REPORT")
+            }, new Dictionary<string, InboxClassificationSuggestion>(StringComparer.OrdinalIgnoreCase) { ["Report"] = Suggestion },
+            DateTime.UnixEpoch);
+
+        Assert.AreEqual(2, result.Added);
+        Assert.AreEqual("REPORT", inbox.Keys.Single());
+        Assert.AreEqual("later", inbox["REPORT"].Identity.FileId);
+    }
+
+    [TestMethod]
+    [DataRow(false)]
+    [DataRow(true)]
+    public void CaseSensitiveSuggestions_KeepTheFirstInsensitiveMatch(bool firstMissing)
+    {
+        DesktopItemIdentityInfo identity = Identity("id", @"C:\Desktop\REPORT");
+        var inbox = new Dictionary<string, InboxItemInfo> { ["REPORT"] = Entry(identity) };
+        InboxQueueManager.Reconcile(inbox, false, true, new Dictionary<string, DesktopItemIdentityInfo>(),
+            new Dictionary<string, DesktopItemIdentityInfo> { ["REPORT"] = identity },
+            new Dictionary<string, InboxClassificationSuggestion>(StringComparer.Ordinal)
+            {
+                ["Report"] = firstMissing ? null! : Suggestion,
+                ["REPORT"] = Suggestion with { MatchReason = "后项不应胜出" }
+            }, DateTime.UnixEpoch);
+
+        Assert.AreEqual(firstMissing ? ClassificationReliability.Conservative : ClassificationReliability.Reliable, inbox["REPORT"].Reliability);
+        Assert.AreEqual(firstMissing ? "当前完整扫描未提供分类证据" : "测试证据", inbox["REPORT"].MatchReason);
+        Assert.AreEqual(InboxReviewState.Deferred, inbox["REPORT"].ReviewState);
+    }
+
+    [TestMethod]
+    public void BlankSuggestionKey_DoesNotCreateAQueueEntry()
+    {
+        var inbox = new Dictionary<string, InboxItemInfo>();
+        InboxReconcileResult result = InboxQueueManager.Reconcile(inbox, true, true, new Dictionary<string, DesktopItemIdentityInfo>(),
+            new Dictionary<string, DesktopItemIdentityInfo> { [" "] = Identity("id", @"C:\Desktop\Report") },
+            new Dictionary<string, InboxClassificationSuggestion>(StringComparer.OrdinalIgnoreCase) { [" "] = Suggestion }, DateTime.UnixEpoch);
+        Assert.AreEqual(0, result.Added);
+        Assert.HasCount(0, inbox);
+    }
+
+    private delegate bool SuggestionLookup(IReadOnlyDictionary<string, InboxClassificationSuggestion> dictionary,
+        string key, out InboxClassificationSuggestion? value);
 
     [TestMethod]
     [DataRow(false, false)]
