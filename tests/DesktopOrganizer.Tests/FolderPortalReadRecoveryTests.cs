@@ -1,6 +1,8 @@
 using System.Collections;
 using System.IO;
 using System.Reflection;
+using System.Windows;
+using System.Windows.Controls;
 using System.Windows.Threading;
 
 namespace DesktopOrganizer.Tests;
@@ -41,18 +43,46 @@ public sealed class FolderPortalReadRecoveryTests
         Assert.IsTrue(File.Exists(Path.Combine(fixture.Root, "after.txt")));
     }
 
+    [STATestMethod]
+    [DataRow(false)]
+    [DataRow(true)]
+    public void EnsureVisuals_EditModeChangePreservesSelectedEntry(bool initiallyEditing)
+    {
+        using var fixture = new Fixture();
+        fixture.Layout.IsEditMode = initiallyEditing;
+        Assert.IsTrue(fixture.Coordinator.TryBind(fixture.Portal.Id, fixture.Root));
+        fixture.Read();
+        ListBox previousList = fixture.List;
+        previousList.SelectedIndex = 0;
+        string selectedPath = Path.Combine(fixture.Root, "before.txt");
+        Assert.AreEqual(selectedPath, ((PortalDirectoryEntry)((FrameworkElement)previousList.SelectedItem).Tag).FullPath);
+
+        fixture.Layout.IsEditMode = !initiallyEditing;
+        fixture.EnsureVisuals();
+
+        ListBox replacementList = fixture.List;
+        Assert.AreNotSame(previousList, replacementList, "编辑模式变化应更新入口控件。");
+        Assert.IsNotNull(replacementList.SelectedItem, "目录内容不变时应保留条目选择。");
+        Assert.AreEqual(selectedPath, ((PortalDirectoryEntry)((FrameworkElement)replacementList.SelectedItem).Tag).FullPath);
+        fixture.EnsureVisuals();
+        Assert.AreSame(replacementList, fixture.List, "后续无变化刷新应继续复用入口。");
+        Assert.AreEqual(1, fixture.ReadCount, "仅更改编辑模式不应重读文件夹。");
+    }
+
     private sealed class Fixture : IDisposable
     {
         private const BindingFlags PrivateInstance = BindingFlags.Instance | BindingFlags.NonPublic;
         private int _readCount;
         public string Root { get; } = Path.Combine(Path.GetTempPath(), "DesktopOrganizer.Tests", Guid.NewGuid().ToString("N"));
         public MainWindow Window { get; }
+        public AppLayoutData Layout => Field<AppLayoutData>("_appLayout");
         public FolderPortalInfo Portal { get; }
         public FolderPortalWatcherCoordinator Coordinator { get; }
         public int ReadCount => Volatile.Read(ref _readCount);
         private object State => Field<IDictionary>("_folderPortalRuntimeStates")[Portal.Id]!;
         public PortalReadResult Result => (PortalReadResult)State.GetType().GetProperty("LastSuccessfulResult")!.GetValue(State)!;
         public bool IsStale => (bool)State.GetType().GetProperty("IsStale")!.GetValue(State)!;
+        public ListBox List => (ListBox)State.GetType().GetProperty("CurrentList")!.GetValue(State)!;
         public FileSystemWatcher Watcher
         {
             get
@@ -94,6 +124,7 @@ public sealed class FolderPortalReadRecoveryTests
         private static bool ReadIdentity(string path, out string identity) { identity = "test-root"; return true; }
         private T Field<T>(string name) => (T)typeof(MainWindow).GetField(name, PrivateInstance)!.GetValue(Window)!;
         private void Set(string name, object value) => typeof(MainWindow).GetField(name, PrivateInstance)!.SetValue(Window, value);
+        public void EnsureVisuals() => typeof(MainWindow).GetMethod("EnsureFolderPortalVisuals", PrivateInstance)!.Invoke(Window, null);
 
         public void Read()
         {

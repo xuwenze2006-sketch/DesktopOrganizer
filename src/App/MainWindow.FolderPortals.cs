@@ -97,14 +97,8 @@ namespace DesktopOrganizer
 
                 if (!reusable)
                 {
-                    RemoveFolderPortalVisual(
-                        portal.Id,
-                        cancelRead: false,
-                        removeRuntimeState: false);
-                    visual = CreateFolderPortalVisual(portal, state);
-                    _folderPortalVisuals[portal.Id] = visual;
-                    _folderPortalVisualFingerprints[portal.Id] = fingerprint;
-                    IconCanvas.Children.Add(visual);
+                    RefreshFolderPortalVisual(portal);
+                    visual = _folderPortalVisuals[portal.Id];
                 }
 
                 Canvas.SetLeft(visual, portal.X);
