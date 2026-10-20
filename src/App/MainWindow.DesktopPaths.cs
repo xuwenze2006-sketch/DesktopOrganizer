@@ -14,6 +14,14 @@ namespace DesktopOrganizer
                 .ToArray();
         }
 
+        private bool DesktopWatchersMatchPaths()
+        {
+            string[] wanted = GetDesktopWatcherPaths();
+            return wanted.Length == _watchers.Count &&
+                _watchers.All(watcher => watcher.EnableRaisingEvents &&
+                    wanted.Contains(watcher.Path, StringComparer.OrdinalIgnoreCase));
+        }
+
         // 所有调用均在 UI 线程；迟到的旧扫描不能覆盖新位置或重绑回旧监听器。
         private bool ApplyDesktopPaths(DesktopPathSnapshot paths)
         {
@@ -25,11 +33,7 @@ namespace DesktopOrganizer
             _desktopPaths = paths;
             if (!paths.IsAvailable)
                 _desktopScanUnavailable = true;
-            string[] wanted = GetDesktopWatcherPaths();
-            bool watchersMatch = wanted.Length == _watchers.Count &&
-                _watchers.All(watcher => watcher.EnableRaisingEvents &&
-                    wanted.Contains(watcher.Path, StringComparer.OrdinalIgnoreCase));
-            if (changed || !watchersMatch)
+            if (changed || !DesktopWatchersMatchPaths())
             {
                 StartDesktopWatchers();
                 SetStatusDetails(GetDesktopPathDescription());
@@ -88,8 +92,9 @@ namespace DesktopOrganizer
                 {
                     if (_isClosing || _isSafeModeActive)
                         return;
-                    bool changed = _desktopPaths?.Revision != paths.Revision;
-                    if (ApplyDesktopPaths(paths) && changed)
+                    // 监听曾创建失败时，位置不变也要补读盲区；仅由低频巡检发起，避免扫描自激。
+                    bool refreshNeeded = _desktopPaths?.Revision != paths.Revision || !DesktopWatchersMatchPaths();
+                    if (ApplyDesktopPaths(paths) && refreshNeeded)
                         RequestDesktopRefresh(clearIconCache: false, statusMessage: null);
                 }, DispatcherPriority.Background, _lifetimeCts.Token);
             }

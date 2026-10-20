@@ -311,6 +311,62 @@ public sealed class DesktopPathRefreshTests
     }
 
     [STATestMethod]
+    public void BackgroundProbe_RebindsFailedWatcherAndRecoversChangesWithoutAPathRevision()
+    {
+        using var fixture = new Fixture(safeMode: false);
+        var recorder = new DesktopRefreshPerformanceRecorder();
+        fixture.Window.RefreshPerformanceRecorder = recorder;
+        fixture.Invoke("RequestDesktopRefresh", false, null);
+        Assert.IsTrue(SpinWait.SpinUntil(() => recorder.Samples.Any(sample => sample.Stage == "scan"),
+            TimeSpan.FromSeconds(8)), "首次扫描应已完成，UI 尚未绑定监听。");
+        string missedPath = Path.Combine(fixture.UserA, "before-monitoring.txt");
+        File.WriteAllText(missedPath, "created after enumeration");
+        // 真实目录占用让监听启动失败，不伪造监听列表或路径可用性。
+        using (var directoryLock = (Microsoft.Win32.SafeHandles.SafeFileHandle)typeof(NativeMethods)
+            .GetMethod("CreateFileW", BindingFlags.Static | BindingFlags.NonPublic)!.Invoke(null,
+                [fixture.UserA, 1u, 0u, IntPtr.Zero, 3u, 0x02000000u, IntPtr.Zero])!)
+        {
+            Assert.IsFalse(directoryLock.IsInvalid);
+            Assert.IsTrue(Directory.Exists(fixture.UserA));
+            fixture.WaitForRefreshIdle();
+            Assert.IsTrue(fixture.Field<bool>("_desktopSnapshotInitialized"));
+            Assert.IsFalse(fixture.Field<bool>("_desktopScanUnavailable"));
+            CollectionAssert.AreEqual(new[] { fixture.Common }, fixture.Watchers.Select(w => w.Path).ToArray());
+            Assert.AreEqual(0, fixture.Field<int>("_watcherRestartQueued"));
+            Assert.AreEqual(0, fixture.Field<int>("_incompleteScanRetryQueued"));
+            Assert.IsFalse(fixture.Items.ContainsKey("before-monitoring.txt"));
+        }
+        long revision = fixture.Resolver.Current.Revision;
+
+        fixture.Probe();
+        fixture.WaitForRefreshIdle();
+
+        Assert.AreEqual(revision, fixture.Resolver.Current.Revision, "目录位置和可用性没有变化。");
+        Assert.HasCount(2, fixture.Watchers);
+        Assert.IsTrue(fixture.Items.ContainsKey("before-monitoring.txt"), "补建监听后必须读取此前错过的变化。");
+        Assert.IsTrue(fixture.Field<Dictionary<string, System.Windows.FrameworkElement>>("_freeIconVisuals")
+            .ContainsKey("before-monitoring.txt"));
+        File.WriteAllText(Path.Combine(fixture.UserA, "after-rebind.txt"), "new watcher event");
+        fixture.WaitForItem("after-rebind.txt");
+    }
+
+    [STATestMethod]
+    public void BackgroundProbe_HealthyUnchangedWatchersDoNotScanOrRebind()
+    {
+        using var fixture = new Fixture(safeMode: false);
+        fixture.Refresh();
+        FileSystemWatcher[] watchers = fixture.Watchers.ToArray();
+        var recorder = new DesktopRefreshPerformanceRecorder();
+        fixture.Window.RefreshPerformanceRecorder = recorder;
+
+        fixture.Probe();
+        fixture.WaitForRefreshIdle();
+
+        CollectionAssert.AreEqual(watchers, fixture.Watchers.ToArray());
+        Assert.IsEmpty(recorder.Samples, "健康监听的相同路径巡检不能额外扫描桌面。");
+    }
+
+    [STATestMethod]
     public void WatcherError_RecoversChangesBetweenScanAndRebindingThenReceivesNewEvents()
     {
         using var fixture = new Fixture(safeMode: false);
