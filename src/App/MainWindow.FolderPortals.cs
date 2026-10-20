@@ -307,7 +307,7 @@ namespace DesktopOrganizer
             {
                 statusMessage = state.LastSuccessfulResult == null
                     ? "正在读取文件夹内容…"
-                    : "正在手动刷新；当前仍显示上次成功内容…";
+                    : "正在刷新；当前仍显示上次成功内容…";
             }
             else if (!string.IsNullOrWhiteSpace(state.ErrorMessage))
             {
@@ -455,10 +455,10 @@ namespace DesktopOrganizer
             body.Children.Add(list);
 
             string footerText = state.LastSuccessfulResult == null
-                ? "未读取 · 不监控 · 不自动重试"
+                ? "未读取 · F5 刷新"
                 : $"{entries.Count} 项" +
                   (state.LastSuccessfulResult.IsTruncated ? "（仅显示前 500 项）" : string.Empty) +
-                  " · 不监控 · 不自动重试";
+                  " · F5 刷新";
             var footer = new TextBlock
             {
                 Text = footerText,
