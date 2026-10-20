@@ -325,6 +325,13 @@ namespace DesktopOrganizer
                         WriteLayoutJsonAtomically(json);
                         TryDeletePendingExitLayout();
                     }
+                    catch (Exception exception) when (
+                        _isClosing && exception is IOException or UnauthorizedAccessException)
+                    {
+                        // 已取得写锁仍可能无法替换被占用的主文件；退出前保全最终布局。
+                        WritePendingExitLayout(json);
+                        _diagnostics.Log($"LAYOUT exit save failed ({exception.GetType().Name}); recovery snapshot created");
+                    }
                     finally
                     {
                         _layoutWriteGate.Release();
