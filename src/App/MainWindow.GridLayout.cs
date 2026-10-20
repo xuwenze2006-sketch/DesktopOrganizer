@@ -50,9 +50,17 @@ namespace DesktopOrganizer
                 return (0, iconNames.Count);
             }
 
+            bool positionsChanged = false;
             foreach ((string name, IconPosition position) in plan)
             {
+                positionsChanged |= !PositionsEqual(_appLayout.FreeIcons[name], position);
                 _appLayout.FreeIcons[name] = position;
+            }
+            if (positionsChanged)
+            {
+                // 撤销只恢复分组，旧分组位置可能遮住对齐后移动的自由图标。
+                _lastSmartLayoutSnapshot = null;
+                UndoSmartLayoutButton.IsEnabled = false;
             }
 
             return (plan.Count, 0);
@@ -72,6 +80,11 @@ namespace DesktopOrganizer
                 return;
             }
 
+            if (!PositionsEqual(position, alignedPosition))
+            {
+                _lastSmartLayoutSnapshot = null;
+                UndoSmartLayoutButton.IsEnabled = false;
+            }
             _appLayout.FreeIcons[name] = alignedPosition;
             RebuildDesktopIconsAndSaveLayout();
             StatusText.Text = $"“{name}”已对齐到网格";

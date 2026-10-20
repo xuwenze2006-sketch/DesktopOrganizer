@@ -1196,6 +1196,121 @@ public sealed class SmartLayoutUndoTests
     }
 
     [STATestMethod]
+    [DataRow("all")]
+    [DataRow("single")]
+    [DataRow("enable-snap")]
+    public void GridAlignment_MovedIconInvalidatesUndoBeforeOldGroupCanCoverIt(string entry)
+    {
+        MainWindow window = PrepareGridAlignmentUndo(out GroupInfo group, out AppLayoutData layout);
+        try
+        {
+            var oldGroupBounds = new Rect(560, 135, 190, 134);
+            group.X = oldGroupBounds.X;
+            group.Y = oldGroupBounds.Y;
+            group.Width = oldGroupBounds.Width;
+            group.Height = oldGroupBounds.Height;
+            layout.FreeIcons["Align.txt"] = new IconPosition { X = 560, Y = 30 };
+            Assert.IsFalse(oldGroupBounds.IntersectsWith(new Rect(560, 30, 90, 90)));
+            CaptureSmartLayoutSnapshot(window);
+            window.UndoSmartLayoutButton.IsEnabled = true;
+            group.X = 20;
+            group.Y = 400;
+
+            InvokeGridAlignment(window, entry);
+
+            IconPosition aligned = layout.FreeIcons["Align.txt"];
+            Assert.AreEqual(560, aligned.X, 0.001);
+            Assert.AreEqual(70, aligned.Y, 0.001);
+            Assert.IsTrue(oldGroupBounds.IntersectsWith(new Rect(aligned.X, aligned.Y, 90, 90)));
+            Assert.IsNull(GetRawField(window, "_lastSmartLayoutSnapshot"));
+            Assert.IsFalse(window.UndoSmartLayoutButton.IsEnabled);
+            InvokePrivateMethod(window, "UndoSmartLayoutButton_Click", window.UndoSmartLayoutButton, new RoutedEventArgs());
+            Assert.AreEqual(20, group.X, 0.001);
+            Assert.AreEqual(400, group.Y, 0.001);
+        }
+        finally { DisposeGridAlignmentWindow(window); }
+    }
+
+    [STATestMethod]
+    [DataRow("all", false)]
+    [DataRow("single", false)]
+    [DataRow("all", true)]
+    [DataRow("single", true)]
+    public void GridAlignment_UnchangedOrUnavailablePositionPreservesUndo(string entry, bool blocked)
+    {
+        MainWindow window = PrepareGridAlignmentUndo(out GroupInfo group, out AppLayoutData layout);
+        try
+        {
+            group.X = group.Y = 0;
+            group.Width = blocked ? 1200 : 190;
+            group.Height = blocked ? 800 : 134;
+            var original = new IconPosition { X = 560, Y = blocked ? 30 : 70 };
+            layout.FreeIcons["Align.txt"] = original;
+            object snapshot = CaptureSmartLayoutSnapshot(window);
+            window.UndoSmartLayoutButton.IsEnabled = true;
+
+            InvokeGridAlignment(window, entry);
+
+            Assert.AreEqual(original.X, layout.FreeIcons["Align.txt"].X, 0.001);
+            Assert.AreEqual(original.Y, layout.FreeIcons["Align.txt"].Y, 0.001);
+            Assert.AreSame(snapshot, GetRawField(window, "_lastSmartLayoutSnapshot"));
+            Assert.IsTrue(window.UndoSmartLayoutButton.IsEnabled);
+        }
+        finally { DisposeGridAlignmentWindow(window); }
+    }
+
+    [STATestMethod]
+    public void GridAlignment_EmptyBatchPreservesUndo()
+    {
+        MainWindow window = PrepareGridAlignmentUndo(out _, out _);
+        try
+        {
+            object snapshot = CaptureSmartLayoutSnapshot(window);
+            window.UndoSmartLayoutButton.IsEnabled = true;
+
+            var result = ((int AlignedCount, int SkippedCount))InvokePrivateMethod(window, "ApplyGridAlignmentToFreeIcons")!;
+
+            Assert.AreEqual((0, 0), result);
+            Assert.AreSame(snapshot, GetRawField(window, "_lastSmartLayoutSnapshot"));
+            Assert.IsTrue(window.UndoSmartLayoutButton.IsEnabled);
+        }
+        finally { DisposeGridAlignmentWindow(window); }
+    }
+
+    private static MainWindow PrepareGridAlignmentUndo(out GroupInfo group, out AppLayoutData layout)
+    {
+        var window = new MainWindow(false, backgroundLayoutWriter: _ => { });
+        group = PrepareAutoFitGroup(window);
+        group.IsSizeLocked = true;
+        layout = GetField<AppLayoutData>(window, "_appLayout");
+        layout.SnapToGrid = false;
+        layout.RecycleBinWidget.IsVisible = false;
+        layout.FreeIcons.Clear();
+        GetField<Dictionary<string, string>>(window, "_desktopItems")["Align.txt"] = @"C:\Desktop\Align.txt";
+        return window;
+    }
+
+    private static void InvokeGridAlignment(MainWindow window, string entry)
+    {
+        if (entry == "single") InvokePrivateMethod(window, "AlignSingleIconToGrid", "Align.txt");
+        else if (entry == "enable-snap")
+        {
+            window.SnapToGridToggle.IsChecked = true;
+            InvokePrivateMethod(window, "SnapToGridToggle_Click", window.SnapToGridToggle, new RoutedEventArgs());
+        }
+        else InvokePrivateMethod(window, "AlignFreeIconsToGrid", true);
+    }
+
+    private static void DisposeGridAlignmentWindow(MainWindow window)
+    {
+        SetField(window, "_isClosing", true);
+        GetField<DispatcherTimer>(window, "_layoutSaveTimer").Stop();
+        GetField<CancellationTokenSource>(window, "_lifetimeCts").Cancel();
+        GetField<FileOperationService>(window, "_fileOperationService").Dispose();
+        GetField<ShellIconLoadService>(window, "_shellIconLoadService").Dispose();
+    }
+
+    [STATestMethod]
     public void CommitFreeIconDrop_FreeIconMovedIntoSnapshotGroupPositionInvalidatesUndo()
     {
         var window = new MainWindow(startQuietly: false);
