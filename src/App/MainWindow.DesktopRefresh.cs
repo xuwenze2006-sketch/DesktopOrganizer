@@ -595,6 +595,7 @@ namespace DesktopOrganizer
             AppendFingerprintPart(builder, group.Id);
             AppendFingerprintPart(builder, group.Name);
             AppendFingerprintPart(builder, group.AutoCategoryKey ?? string.Empty);
+            AppendFingerprintPart(builder, group.UserRuleId ?? string.Empty);
             builder.Append('|').Append(group.Width.ToString("R", System.Globalization.CultureInfo.InvariantCulture));
             builder.Append('|').Append(group.Height.ToString("R", System.Globalization.CultureInfo.InvariantCulture));
             builder.Append('|').Append(group.IsCollapsed ? '1' : '0');

@@ -111,15 +111,21 @@ namespace DesktopOrganizer
 
             if (group != null)
             {
-                List<string> orderedNames = GetSortedGroupItemNames(group, _desktopItems).ToList();
-                int index = orderedNames.FindIndex(name =>
-                    name.Equals(displayName, StringComparison.OrdinalIgnoreCase));
-                double offset = GetGroupSearchVerticalOffset(group, index);
+                string groupId = group.Id;
                 _ = Dispatcher.BeginInvoke(DispatcherPriority.Loaded, new Action(() =>
                 {
-                    if (_groupItemPanels.TryGetValue(group.Id, out VirtualizingGroupPanel? panel))
+                    if (_isClosing || !_selectedItemNames.Contains(displayName) ||
+                        !_groupItemPanels.TryGetValue(groupId, out VirtualizingGroupPanel? panel)) return;
+                    GroupInfo? currentGroup = _appLayout.Groups.FirstOrDefault(candidate =>
+                        candidate.Id.Equals(groupId, StringComparison.OrdinalIgnoreCase));
+                    if (currentGroup == null) return;
+                    // 使用滚动时的实际面板顺序，避免重复排序/读取磁盘，也不把旧行号应用到新面板。
+                    IReadOnlyList<string> orderedNames = panel.GetItemNamesSnapshot();
+                    for (int index = 0; index < orderedNames.Count; index++)
                     {
-                        panel.SetVerticalOffset(offset);
+                        if (!orderedNames[index].Equals(displayName, StringComparison.OrdinalIgnoreCase)) continue;
+                        panel.SetVerticalOffset(GetGroupSearchVerticalOffset(currentGroup, index));
+                        break;
                     }
                 }));
             }

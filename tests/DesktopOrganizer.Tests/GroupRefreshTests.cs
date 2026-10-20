@@ -2,6 +2,7 @@ using System.IO;
 using System.Reflection;
 using System.Windows;
 using System.Windows.Controls;
+using System.Windows.Media;
 using System.Windows.Threading;
 
 namespace DesktopOrganizer.Tests;
@@ -153,6 +154,100 @@ public sealed class GroupRefreshTests
         // 单次排序需要项目/键/索引缓冲；预算留出余量，但不容纳第二次完整排序。
         Assert.IsLessThan(32_000L, nameBytes - customBytes,
             "同一轮稳定刷新应共享一次排序结果，不重复分配整组的排序缓冲。");
+    }
+
+    [STATestMethod]
+    public void DeleteRule_RefreshesGroupBadgeAndTooltipWithoutRemovingItems()
+    {
+        using var fixture = new Fixture();
+        var rule = new UserOrganizationRuleInfo { Id = "test-rule", Name = "资料规则", Extensions = [".txt"] };
+        fixture.Layout.UserRules.Add(rule);
+        fixture.Layout.IsEditMode = true;
+        fixture.Group.Width = 320;
+        fixture.Group.UserRuleId = rule.Id;
+        fixture.AddItem("notes.txt", Path.Combine(fixture.Root, "notes.txt"));
+        fixture.Rebuild();
+        Assert.IsTrue(TextBlocks(fixture.Visual).Any(text => text.Text == "用户规则"));
+
+        Assert.IsTrue(fixture.Window.TryDeleteUserRule(rule.Id, out string error), error);
+
+        TextBlock[] labels = TextBlocks(fixture.Visual).ToArray();
+        CollectionAssert.Contains(labels.Select(text => text.Text).ToArray(), "分类");
+        TextBlock badge = labels.Single(text => text.Text == "分类");
+        StringAssert.Contains((string)badge.ToolTip, "虚拟分类");
+        Assert.IsFalse(TextBlocks(fixture.Visual).Any(text =>
+            text.Text == "用户规则" || ((string?)text.ToolTip)?.Contains("用户规则") == true));
+        Assert.IsNull(fixture.Group.UserRuleId);
+        CollectionAssert.AreEqual(new[] { "notes.txt" }, fixture.Panel.GetItemNamesSnapshot().ToArray());
+        FrameworkElement visual = fixture.Visual;
+        fixture.Rebuild();
+        Assert.AreSame(visual, fixture.Visual, "规则删除后的稳定刷新仍应复用视觉。");
+    }
+
+    [STATestMethod]
+    [DataRow(false)]
+    [DataRow(true)]
+    public void SearchLocate_UsesPanelOrderAfterAnInterveningRefresh(bool compact)
+    {
+        using var fixture = new Fixture(new DesktopItemTypeLookup(_ => false, _ => false));
+        fixture.Layout.CompactGroupLayout = compact;
+        fixture.Group.Width = 352;
+        fixture.Group.Height = 220;
+        fixture.Group.IsCollapsed = false;
+        fixture.Group.SortMode = GroupSortMode.Custom;
+        fixture.Field<Dictionary<string, System.Windows.Media.Imaging.BitmapSource?>>("_iconCache")["ext:.txt"] = null;
+        for (int index = 0; index < 100; index++)
+        {
+            string name = $"Item{index:D3}.txt";
+            fixture.AddItem(name, Path.Combine(fixture.Root, name));
+        }
+        const string target = "Item099.txt";
+        Assert.IsTrue(fixture.Window.LocateDesktopSearchResult(target));
+
+        // 搜索定位已排队但尚未滚动；模拟此前到达的刷新改变了当前面板顺序。
+        fixture.Group.ItemNames.Reverse();
+        fixture.Rebuild();
+        fixture.Panel.Measure(new Size(320, 120));
+        fixture.Panel.Arrange(new Rect(0, 0, 320, 120));
+        fixture.Panel.SetVerticalOffset(500);
+        fixture.Window.Dispatcher.Invoke(DispatcherPriority.ApplicationIdle, new Action(() => { }));
+
+        Assert.AreEqual(target, fixture.Panel.GetItemNamesSnapshot()[0]);
+        Assert.AreEqual(0d, fixture.Panel.VerticalOffset, 0.001,
+            "应按当前面板把目标第一行滚入视野，不能把旧行号应用到新面板。");
+    }
+
+    [STATestMethod]
+    public void SearchLocate_ReusesTheRebuiltTypeSortWithoutAdditionalTypeQueries()
+    {
+        int queries = 0;
+        using var fixture = new Fixture(new DesktopItemTypeLookup(_ => { queries++; return false; }, _ => false));
+        fixture.Group.IsCollapsed = false;
+        fixture.Group.SortMode = GroupSortMode.Type;
+        for (int index = 0; index < 1000; index++)
+        {
+            string name = $"Item{index:D4}.txt";
+            fixture.AddItem(name, Path.Combine(fixture.Root, name));
+        }
+        fixture.Rebuild();
+        queries = 0;
+        fixture.Rebuild();
+        int rebuildQueries = queries;
+
+        queries = 0;
+        Assert.IsTrue(fixture.Window.LocateDesktopSearchResult("Item0999.txt"));
+        fixture.Window.Dispatcher.Invoke(DispatcherPriority.Loaded, new Action(() => { }));
+
+        TestContext.WriteLine($"1000 项类型排序分组：稳定重建 {rebuildQueries} 次查询，搜索定位 {queries} 次查询。");
+        Assert.AreEqual(rebuildQueries, queries, "搜索定位应复用重建后的项目顺序，不再额外查询一次整组类型。");
+    }
+
+    private static IEnumerable<TextBlock> TextBlocks(DependencyObject root)
+    {
+        if (root is TextBlock text) yield return text;
+        for (int index = 0; index < VisualTreeHelper.GetChildrenCount(root); index++)
+            foreach (TextBlock child in TextBlocks(VisualTreeHelper.GetChild(root, index)))
+                yield return child;
     }
 
     private static long AllocatedBytesPerRefresh(Fixture fixture)
