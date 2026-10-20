@@ -73,6 +73,7 @@ internal sealed class FocusCountdown(TimeProvider? timeProvider = null)
 
     public void Reset()
     {
+        Refresh();
         State = FocusCountdownState.Idle;
         IsBreak = false;
         Duration = Remaining = TimeSpan.FromMinutes(25);

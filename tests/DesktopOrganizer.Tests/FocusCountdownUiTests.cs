@@ -47,6 +47,30 @@ public sealed class FocusCountdownUiTests
     }
 
     [STATestMethod]
+    public void EndingAfterDeadlineBeforeTimerTick_PreservesCompletedRoundAndRestoresControls()
+    {
+        var clock = new ManualFocusTimeProvider();
+        var window = new MainWindow(false, focusTimeProvider: clock);
+        try
+        {
+            Click(window.Focus25Button);
+            clock.Advance(TimeSpan.FromMinutes(25));
+
+            Click(window.FocusResetButton);
+
+            Assert.AreEqual("本次已完成 1 轮专注", window.FocusRoundsText.Text);
+            Assert.AreEqual("25:00", window.FocusTimeText.Text);
+            Assert.AreEqual(Visibility.Collapsed, window.FocusStatusButton.Visibility);
+            Assert.IsTrue(window.FocusPresets.IsEnabled);
+            Assert.IsTrue(window.FocusCustomControls.IsEnabled);
+            Assert.IsFalse(window.FocusResetButton.IsEnabled);
+            Assert.IsFalse(GetTimer(window).IsEnabled);
+            Assert.IsFalse((bool)typeof(MainWindow).GetField("_layoutDirty", BindingFlags.Instance | BindingFlags.NonPublic)!.GetValue(window)!);
+        }
+        finally { window.DisposeFocusCountdown(); }
+    }
+
+    [STATestMethod]
     public void HiddenOrCollapsedPanel_DoesNotStopOrReopenOnCompletion()
     {
         var clock = new ManualFocusTimeProvider();

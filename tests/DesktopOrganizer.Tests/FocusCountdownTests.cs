@@ -74,6 +74,46 @@ public sealed class FocusCountdownTests
     }
 
     [TestMethod]
+    [DataRow(59, false, 0)]
+    [DataRow(60, false, 1)]
+    [DataRow(180, false, 1)]
+    [DataRow(60, true, 0)]
+    public void ResetBeforeNextRefresh_CountsElapsedFocusOnlyOnce(int elapsedSeconds, bool isBreak, int completedRounds)
+    {
+        var clock = new ManualFocusTimeProvider();
+        var timer = new FocusCountdown(clock);
+        timer.Start(1, isBreak);
+        clock.Advance(TimeSpan.FromSeconds(elapsedSeconds));
+
+        timer.Reset();
+
+        Assert.AreEqual(completedRounds, timer.CompletedFocusRounds);
+        Assert.AreEqual(FocusCountdownState.Idle, timer.State);
+        Assert.AreEqual(TimeSpan.FromMinutes(25), timer.Remaining);
+        Assert.IsFalse(timer.IsBreak);
+        clock.Advance(TimeSpan.FromHours(1));
+        timer.Refresh();
+        timer.Reset();
+        Assert.AreEqual(completedRounds, timer.CompletedFocusRounds, "结束后的刷新或重复结束不能再次计入轮数。");
+    }
+
+    [TestMethod]
+    public void ResetWhilePaused_DoesNotCountTimeSpentPaused()
+    {
+        var clock = new ManualFocusTimeProvider();
+        var timer = new FocusCountdown(clock);
+        timer.Start(1, isBreak: false);
+        clock.Advance(TimeSpan.FromSeconds(30));
+        timer.PauseOrResume();
+        clock.Advance(TimeSpan.FromHours(1));
+
+        timer.Reset();
+
+        Assert.AreEqual(0, timer.CompletedFocusRounds);
+        Assert.AreEqual(FocusCountdownState.Idle, timer.State);
+    }
+
+    [TestMethod]
     [DataRow(0)]
     [DataRow(-1)]
     [DataRow(181)]
