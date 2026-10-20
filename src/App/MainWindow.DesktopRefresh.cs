@@ -849,6 +849,8 @@ namespace DesktopOrganizer
                     if (!_isClosing && !_isSafeModeActive)
                     {
                         StartDesktopWatchers();
+                        // 补上旧扫描完成后、监听重新启用前没有收到事件的文件变化。
+                        RequestDesktopRefresh(clearIconCache: false, statusMessage: null);
                     }
                 }, DispatcherPriority.Background, _lifetimeCts.Token);
             }

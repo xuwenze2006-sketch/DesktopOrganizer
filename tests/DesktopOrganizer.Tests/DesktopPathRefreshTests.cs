@@ -310,6 +310,36 @@ public sealed class DesktopPathRefreshTests
         Assert.AreEqual(Path.Combine(fixture.UserB, "watcher.txt"), fixture.Items["watcher.txt"]);
     }
 
+    [STATestMethod]
+    public void WatcherError_RecoversChangesBetweenScanAndRebindingThenReceivesNewEvents()
+    {
+        using var fixture = new Fixture(safeMode: false);
+        fixture.Refresh();
+        fixture.Invoke("CancelScheduledDesktopRefresh");
+        FileSystemWatcher previousWatcher = fixture.Watchers.Single(watcher => watcher.Path == fixture.UserA);
+        foreach (FileSystemWatcher watcher in fixture.Watchers) watcher.EnableRaisingEvents = false;
+        var recorder = new DesktopRefreshPerformanceRecorder();
+        fixture.Window.RefreshPerformanceRecorder = recorder;
+        // Windows 的非取消监听错误会先停用事件，再通知应用错误。
+        fixture.Invoke("DesktopWatcher_Error", previousWatcher,
+            new ErrorEventArgs(new System.ComponentModel.Win32Exception(5)));
+        Assert.IsTrue(SpinWait.SpinUntil(() => recorder.Samples.Any(sample => sample.Stage == "scan"),
+            TimeSpan.FromSeconds(8)), "恢复扫描应已完成，UI 尚未开始重绑监听。");
+        string gapPath = Path.Combine(fixture.UserA, "during-gap.txt");
+        File.WriteAllText(gapPath, "created after enumeration, before monitoring resumed");
+        Assert.IsFalse(previousWatcher.EnableRaisingEvents);
+        Assert.IsFalse(fixture.Items.ContainsKey("during-gap.txt"));
+
+        fixture.WaitForWatcherRecovery();
+
+        Assert.IsTrue(fixture.Items.ContainsKey("during-gap.txt"), "监听恢复后必须补上盲区中的文件变化。");
+        Assert.IsTrue(fixture.Field<Dictionary<string, System.Windows.FrameworkElement>>("_freeIconVisuals")
+            .ContainsKey("during-gap.txt"));
+        Assert.AreNotSame(previousWatcher, fixture.Watchers.Single(watcher => watcher.Path == fixture.UserA));
+        File.WriteAllText(Path.Combine(fixture.UserA, "after-recovery.txt"), "new watcher event");
+        fixture.WaitForItem("after-recovery.txt");
+    }
+
     internal sealed record ScanResult(
         Dictionary<string, string> Items,
         bool Complete,
@@ -390,6 +420,12 @@ public sealed class DesktopPathRefreshTests
             PumpUntil(() => Field<int>("_refreshWorkerRunning") == 0 &&
                 Field<int>("_refreshRequested") == 0, "基础同步刷新尚未结束。");
         }
+
+        public void WaitForWatcherRecovery() => PumpUntil(() =>
+            Field<int>("_watcherRestartQueued") == 0 &&
+            Field<CancellationTokenSource?>("_refreshDebounceCts") == null &&
+            Field<int>("_refreshWorkerRunning") == 0 && Field<int>("_refreshRequested") == 0,
+            "监听恢复及其刷新尚未结束。");
 
         public ScanResult Scan()
         {
@@ -496,7 +532,8 @@ public sealed class DesktopPathRefreshTests
             Field<FolderPortalWatcherCoordinator>("_folderPortalWatcherCoordinator").Dispose();
             PumpUntil(() => _refreshes.All(task => task.IsCompleted) &&
                 Field<int>("_refreshWorkerRunning") == 0 && Field<int>("_layoutWriterRunning") == 0 &&
-                Field<int>("_incompleteScanRetryQueued") == 0 && Field<int>("_desktopPathCheckRunning") == 0,
+                Field<int>("_incompleteScanRetryQueued") == 0 && Field<int>("_desktopPathCheckRunning") == 0 &&
+                Field<int>("_watcherRestartQueued") == 0,
                 "fixture 后台任务尚未退出，不能删除测试目录。");
             Field<CancellationTokenSource>("_lifetimeCts").Dispose();
             Field<SemaphoreSlim>("_layoutWriteGate").Dispose();
