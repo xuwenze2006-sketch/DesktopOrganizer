@@ -1,3 +1,4 @@
+using System.Diagnostics;
 using Microsoft.VisualStudio.TestTools.UnitTesting;
 
 namespace DesktopOrganizer.Tests;
@@ -6,6 +7,83 @@ namespace DesktopOrganizer.Tests;
 public sealed class GridCellPlacementTests
 {
     public TestContext TestContext { get; set; } = null!;
+
+    [TestMethod]
+    [DataRow(false)]
+    [DataRow(true)]
+    public void RefreshPlan_FullGridPreservesAllOverflowResults(bool initiallyFull)
+    {
+        GridPlacementRequest[] requests = Enumerable.Range(0, 1000)
+            .Select(index => new GridPlacementRequest($"item-{index}", 20, 10)).ToArray();
+        GridCell[] persisted = Enumerable.Range(0, initiallyFull ? 231 : 230)
+            .Select(index => new GridCell(index % 21, index / 21)).ToArray();
+        for (int warmup = 0; warmup < 3; warmup++)
+            GridRefreshPlacementPlanner.Plan(21, 11, requests, persisted, (_, _) => true);
+
+        long before = GC.GetAllocatedBytesForCurrentThread();
+        long started = Stopwatch.GetTimestamp();
+        Dictionary<string, GridCell?> result = GridRefreshPlacementPlanner.Plan(
+            21, 11, requests, persisted, (_, _) => true);
+        TimeSpan elapsed = Stopwatch.GetElapsedTime(started);
+        long bytes = GC.GetAllocatedBytesForCurrentThread() - before;
+
+        Assert.HasCount(1000, result);
+        Assert.AreEqual(initiallyFull ? null : new GridCell(20, 10), result["item-0"]);
+        Assert.IsTrue(requests.Skip(initiallyFull ? 0 : 1).All(request => result[request.Key] is null));
+        TestContext.WriteLine($"1000次请求，初始已满={initiallyFull}：{elapsed.TotalMilliseconds:F4}ms，{bytes}字节");
+    }
+
+    [TestMethod]
+    public void RefreshPlan_OutOfRangeAndDuplicateReservationsDoNotHideTheLastCell()
+    {
+        Dictionary<string, GridCell?> result = GridRefreshPlacementPlanner.Plan(2, 1,
+            [new("first", 0, 0), new("overflow", 0, 0)],
+            [new(-1, 0), new(2, 0), new(0, -1), new(0, 1), new(0, 0), new(0, 0)],
+            (_, _) => true);
+
+        Assert.AreEqual(new GridCell(1, 0), result["first"]);
+        Assert.IsNull(result["overflow"]);
+    }
+
+    [TestMethod]
+    [DataRow(false)]
+    [DataRow(true)]
+    public void RefreshPlan_DuplicateKeysPreserveSearchOrderAndComparer(bool initiallyFull)
+    {
+        int checks = 0;
+        ArgumentException exception = Assert.ThrowsExactly<ArgumentException>(() =>
+            GridRefreshPlacementPlanner.Plan(2, 1, [new("item", 0, 0), new("ITEM", 0, 0)],
+                initiallyFull ? [new(0, 0), new(1, 0)] : [], (_, _) => { checks++; return true; },
+                StringComparer.OrdinalIgnoreCase));
+        Assert.AreEqual("newItemRequests", exception.ParamName);
+        Assert.AreEqual(initiallyFull ? 0 : 2, checks);
+    }
+
+    [TestMethod]
+    public void RefreshPlan_UnreservedBlockedCellCanBecomeAvailableForTheNextRequest()
+    {
+        int checks = 0;
+        Dictionary<string, GridCell?> result = GridRefreshPlacementPlanner.Plan(1, 1,
+            [new("blocked", 0, 0), new("available", 0, 0), new("overflow", 0, 0)], [], (_, _) => ++checks > 1);
+
+        Assert.IsNull(result["blocked"]);
+        Assert.AreEqual(new GridCell(0, 0), result["available"]);
+        Assert.IsNull(result["overflow"]);
+        Assert.AreEqual(2, checks);
+    }
+
+    [TestMethod]
+    [DataRow(-2, -3, false)]
+    [DataRow(65536, 65536, true)]
+    public void RefreshPlan_DimensionsPreserveEmptyAndLargeCapacity(int columns, int rows, bool expectedCell)
+    {
+        int checks = 0;
+        Dictionary<string, GridCell?> result = GridRefreshPlacementPlanner.Plan(columns, rows,
+            [new("item", 0, 0)], [], (_, _) => { checks++; return true; });
+
+        Assert.AreEqual(expectedCell ? new GridCell(0, 0) : null, result["item"]);
+        Assert.AreEqual(expectedCell ? 1 : 0, checks);
+    }
 
     [TestMethod]
     [DataRow(40, 30, 40, 30)]

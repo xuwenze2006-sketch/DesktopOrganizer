@@ -121,16 +121,26 @@ namespace DesktopOrganizer
             var reserved = new HashSet<GridCell>(persistedCells);
             var placements = new Dictionary<string, GridCell?>(
                 keyComparer ?? EqualityComparer<string>.Default);
+            long remainingCells = columns > 0 && rows > 0 ? (long)columns * rows : 0;
+            foreach (GridCell cell in reserved)
+            {
+                if (cell.Column >= 0 && cell.Column < columns && cell.Row >= 0 && cell.Row < rows)
+                {
+                    remainingCells--;
+                }
+            }
+
             foreach (GridPlacementRequest request in newItemRequests)
             {
-                GridCell? available = GridCellSearch.FindNearest(
+                // 全部格子已被保留时，后续溢出项目不再逐项扫描整张网格。
+                GridCell? available = remainingCells > 0 ? GridCellSearch.FindNearest(
                     columns,
                     rows,
                     request.PreferredColumn,
                     request.PreferredRow,
                     (column, row) =>
                         !reserved.Contains(new GridCell(column, row)) &&
-                        isAvailable(column, row));
+                        isAvailable(column, row)) : null;
                 if (!placements.TryAdd(request.Key, available))
                 {
                     throw new ArgumentException(
@@ -141,6 +151,7 @@ namespace DesktopOrganizer
                 if (available.HasValue)
                 {
                     reserved.Add(available.Value);
+                    remainingCells--;
                 }
             }
 
