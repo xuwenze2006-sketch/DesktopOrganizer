@@ -355,7 +355,7 @@ namespace DesktopOrganizer
             snapshot.AutoClassificationOriginalPositions = NormalizePositions(
                 snapshot.AutoClassificationOriginalPositions);
             snapshot.FolderPortals = FolderPortalLayoutPolicy.Normalize(
-                snapshot.FolderPortals.Select(FolderPortalLayoutPolicy.Clone));
+                snapshot.FolderPortals.OfType<FolderPortalInfo>().Select(FolderPortalLayoutPolicy.Clone));
 
             var groupIds = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
             var groups = new List<GroupInfo>();

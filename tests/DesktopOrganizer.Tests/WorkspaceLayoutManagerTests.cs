@@ -214,6 +214,25 @@ public sealed class WorkspaceLayoutManagerTests
     }
 
     [TestMethod]
+    public void Normalize_WorkspaceWithNullPortalKeepsOtherSavedLayoutAndCanActivate()
+    {
+        var layout = CreateLayout("one.txt", 10);
+        WorkspaceProfileInfo workspace = WorkspaceLayoutManager.CreateAndActivate(layout, "工作", DateTime.UnixEpoch);
+        workspace.Layout.FolderPortals.Insert(0, null!);
+        layout = JsonSerializer.Deserialize<AppLayoutData>(JsonSerializer.Serialize(layout))!;
+        layout.ActiveWorkspaceId = null;
+        layout.FreeIcons.Clear();
+
+        WorkspaceLayoutManager.Normalize(layout);
+        Assert.IsTrue(WorkspaceLayoutManager.TryActivate(layout, workspace.Id, DateTime.UnixEpoch.AddMinutes(1)));
+
+        Assert.HasCount(1, layout.FolderPortals);
+        Assert.AreEqual("工作", layout.Workspaces[0].Name);
+        Assert.AreEqual(10d, layout.FreeIcons["one.txt"].X);
+        Assert.AreEqual("one.txt", layout.Groups[0].ItemNames[0]);
+    }
+
+    [TestMethod]
     public void RemoveItemFromSnapshots_RemovesStalePhysicalItemEverywhere()
     {
         var layout = CreateLayout("one.txt", 10);
