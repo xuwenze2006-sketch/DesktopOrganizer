@@ -50,6 +50,8 @@ public partial class MainWindow
     {
         if (_isClosing || HasPendingFileOperations) return;
         List<string>? reservation = null;
+        string? completionMessage = null;
+        bool refreshDesktop = false;
         try
         {
             if (!_desktopFileClipboard.ContainsFiles)
@@ -76,19 +78,24 @@ public partial class MainWindow
             }, _lifetimeCts.Token);
             if (!_isClosing)
             {
-                StatusText.Text = "已交由 Windows 处理粘贴；重名或权限问题请按系统提示选择";
-                RequestDesktopRefresh(clearIconCache: false, statusMessage: null);
+                completionMessage = "已交由 Windows 处理粘贴；重名或权限问题请按系统提示选择";
+                refreshDesktop = true;
             }
         }
         catch (OperationCanceledException) when (_isClosing) { }
         catch (Exception exception)
         {
-            if (!_isClosing) StatusText.Text = "粘贴未完成：" + exception.Message;
+            if (!_isClosing) completionMessage = "粘贴未完成：" + exception.Message;
         }
         finally
         {
             if (reservation is { Count: > 0 }) ReleaseFileOperation(reservation);
         }
+
+        if (_isClosing || Dispatcher.HasShutdownStarted) return;
+        if (reservation is { Count: > 0 }) RebuildDesktopIcons();
+        if (completionMessage != null) StatusText.Text = completionMessage;
+        if (refreshDesktop) RequestDesktopRefresh(clearIconCache: false, statusMessage: null);
     }
 
     private bool PasteFilesFromKeyboard()

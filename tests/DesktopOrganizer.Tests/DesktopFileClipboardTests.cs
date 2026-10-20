@@ -2,6 +2,8 @@ using System.IO;
 using System.Reflection;
 using System.Windows;
 using System.Windows.Controls;
+using System.Windows.Input;
+using System.Windows.Media.Imaging;
 using System.Windows.Threading;
 
 namespace DesktopOrganizer.Tests;
@@ -95,6 +97,47 @@ public sealed class DesktopFileClipboardTests
     }
 
     [STATestMethod]
+    [DataRow(false, false)]
+    [DataRow(true, false)]
+    [DataRow(false, true)]
+    [DataRow(true, true)]
+    public void PasteCompletion_RestoresBusySourceAndTargetWithoutFileChanges(bool fail, bool groupedSource)
+    {
+        using var f = new Fixture();
+        f.Clipboard.Fail = fail;
+        f.Synchronize();
+        f.Clipboard.Sources = [f.Source];
+        if (groupedSource)
+            f.Field<AppLayoutData>("_appLayout").Groups.Add(new GroupInfo { Name = "资料", ItemNames = ["source.txt"] });
+        bool sawBusySource = false, sawBusyTarget = false;
+        f.Clipboard.DuringPaste = () => f.Window.Dispatcher.Invoke(() =>
+        {
+            f.Rebuild();
+            var visuals = f.Field<Dictionary<string, FrameworkElement>>("_allIconVisuals");
+            sawBusySource = !visuals["source.txt"].IsHitTestVisible && visuals["source.txt"].Opacity == 0.52;
+            sawBusyTarget = !visuals["folder"].IsHitTestVisible && visuals["folder"].Opacity == 0.52;
+        });
+
+        f.Paste(f.Folder);
+
+        Assert.IsTrue(sawBusySource, "粘贴期间重建的源图标应暂时标为忙碌。" + f.Window.StatusText.Text);
+        Assert.IsTrue(sawBusyTarget, "目标文件夹也应暂时标为忙碌。");
+        Assert.IsEmpty(f.Field<HashSet<string>>("_pendingFileOperationPaths"));
+        Assert.AreEqual(0, f.Field<int>("_fileOperationCount"));
+        f.Measure();
+        foreach (string name in new[] { "source.txt", "folder" })
+        {
+            FrameworkElement visual = f.Field<Dictionary<string, FrameworkElement>>("_allIconVisuals")[name];
+            Assert.IsTrue(visual.IsHitTestVisible, $"粘贴结束后“{name}”必须恢复交互。");
+            Assert.AreEqual(1d, visual.Opacity);
+            Assert.AreSame(Cursors.Hand, visual.Cursor);
+        }
+        Assert.AreEqual(f.Source, f.Items["source.txt"]);
+        Assert.AreEqual(f.Folder, f.Items["folder"]);
+        StringAssert.Contains(f.Window.StatusText.Text, fail ? "粘贴未完成：模拟 Shell 失败" : "已交由 Windows 处理粘贴");
+    }
+
+    [STATestMethod]
     public void Paste_DuplicatePendingCommandIsIgnored_AndTextEditorsKeepTheirShortcuts()
     {
         using var f = new Fixture();
@@ -116,6 +159,7 @@ public sealed class DesktopFileClipboardTests
         public string[]? Copied;
         public string? PastedTo;
         public bool Fail;
+        public Action? DuringPaste;
         public uint ExpectedSequence;
         public int ThreadId;
         public ApartmentState Apartment;
@@ -125,6 +169,7 @@ public sealed class DesktopFileClipboardTests
         {
             PastedTo = targetFolder; ExpectedSequence = expectedSequence;
             ThreadId = Environment.CurrentManagedThreadId; Apartment = Thread.CurrentThread.GetApartmentState();
+            DuringPaste?.Invoke();
             if (Fail) throw new IOException("模拟 Shell 失败");
         }
     }
@@ -142,16 +187,41 @@ public sealed class DesktopFileClipboardTests
         public Fixture()
         {
             Directory.CreateDirectory(_root);
-            Source = Path.Combine(_root, "source.txt"); File.WriteAllText(Source, "clipboard test");
-            Folder = Directory.CreateDirectory(Path.Combine(_root, "folder")).FullName;
             Target = Directory.CreateDirectory(Path.Combine(_root, "redirected-desktop")).FullName;
+            Source = Path.Combine(Target, "source.txt"); File.WriteAllText(Source, "clipboard test");
+            Folder = Directory.CreateDirectory(Path.Combine(Target, "folder")).FullName;
+            string common = Directory.CreateDirectory(Path.Combine(_root, "common")).FullName;
             Clipboard.Sources = [Source, Folder];
-            Window = new MainWindow(false, desktopFileClipboard: Clipboard);
-            Set("_isSafeModeActive", true); // 不触发真实桌面扫描。
-            Set("_desktopPaths", new DesktopPathSnapshot(new(Target, Target, true, null), new(Folder, Folder, true, null), 1));
+            var resolver = new DesktopPathResolver(folder =>
+                folder == Environment.SpecialFolder.DesktopDirectory ? Target : common);
+            Window = new MainWindow(false, backgroundLayoutWriter: _ => { }, desktopPathResolver: resolver,
+                desktopFileClipboard: Clipboard);
+            Field<ShellIconLoadService>("_shellIconLoadService").Dispose();
+            Set("_shellIconLoadService", new ShellIconLoadService((_, _) => null));
+            Set("_isSafeModeActive", true);
+            Set("_desktopSnapshotInitialized", true);
+            Set("_desktopPaths", resolver.Refresh());
+            Field<AppLayoutData>("_appLayout").RecycleBinWidget.IsVisible = false;
+            Dictionary<string, BitmapSource?> cache = Field<Dictionary<string, BitmapSource?>>("_iconCache");
+            cache["ext:.txt"] = null;
+            cache["folder:" + Folder] = null;
+            AppDiagnostics diagnostics = Field<AppDiagnostics>("_diagnostics");
+            typeof(AppDiagnostics).GetField("_logDirectory", BindingFlags.Instance | BindingFlags.NonPublic)!.SetValue(diagnostics, _root);
+            typeof(AppDiagnostics).GetField("_logPath", BindingFlags.Instance | BindingFlags.NonPublic)!.SetValue(diagnostics, Path.Combine(_root, "diagnostics.log"));
         }
         public T Field<T>(string name) => (T)typeof(MainWindow).GetField(name, BindingFlags.Instance | BindingFlags.NonPublic)!.GetValue(Window)!;
         public void Set(string name, object value) => typeof(MainWindow).GetField(name, BindingFlags.Instance | BindingFlags.NonPublic)!.SetValue(Window, value);
+        public void Rebuild()
+        {
+            typeof(MainWindow).GetMethod("RebuildDesktopIcons", BindingFlags.Instance | BindingFlags.NonPublic)!
+                .Invoke(Window, [null, false]);
+            Measure();
+        }
+        public void Measure()
+        {
+            Window.IconCanvas.Measure(new Size(1200, 800));
+            Window.IconCanvas.Arrange(new Rect(0, 0, 1200, 800));
+        }
         public void Paste(string? path = null)
         {
             var previous = SynchronizationContext.Current;
@@ -159,20 +229,36 @@ public sealed class DesktopFileClipboardTests
             try
             {
                 Task task = Window.PasteDesktopFilesAsync(path);
-                var frame = new DispatcherFrame();
-                var timeout = DateTime.UtcNow.AddSeconds(5);
-                var timer = new DispatcherTimer { Interval = TimeSpan.FromMilliseconds(10) };
-                timer.Tick += (_, _) => { if (task.IsCompleted || DateTime.UtcNow > timeout) frame.Continue = false; };
-                timer.Start(); try { if (!task.IsCompleted) Dispatcher.PushFrame(frame); } finally { timer.Stop(); }
-                Assert.IsTrue(task.IsCompleted); task.GetAwaiter().GetResult();
+                PumpUntil(() => task.IsCompleted);
+                task.GetAwaiter().GetResult();
+                PumpUntil(() => Field<int>("_refreshWorkerRunning") == 0 && Field<int>("_refreshRequested") == 0);
             }
             finally { SynchronizationContext.SetSynchronizationContext(previous); }
+        }
+        public void Synchronize()
+        {
+            Task task = (Task)typeof(MainWindow).GetMethod("RefreshDesktopSnapshotAsync", BindingFlags.Instance | BindingFlags.NonPublic)!
+                .Invoke(Window, [false, null])!;
+            PumpUntil(() => task.IsCompleted);
+            task.GetAwaiter().GetResult();
+        }
+        private static void PumpUntil(Func<bool> completed)
+        {
+            if (completed()) return;
+            var frame = new DispatcherFrame();
+            var timeout = DateTime.UtcNow.AddSeconds(5);
+            var timer = new DispatcherTimer { Interval = TimeSpan.FromMilliseconds(10) };
+            timer.Tick += (_, _) => { if (completed() || DateTime.UtcNow > timeout) frame.Continue = false; };
+            timer.Start(); try { Dispatcher.PushFrame(frame); } finally { timer.Stop(); }
+            Assert.IsTrue(completed(), "测试后台任务未在预期时间内结束。");
         }
         public void Dispose()
         {
             Set("_isClosing", true);
+            Field<DispatcherTimer>("_layoutSaveTimer").Stop();
             Field<FileOperationService>("_fileOperationService").Dispose();
             Field<CancellationTokenSource>("_lifetimeCts").Cancel();
+            Field<ShellIconLoadService>("_shellIconLoadService").Dispose();
             // 仅删除当前测试创建的 GUID 临时目录。
             Directory.Delete(_root, true);
         }
