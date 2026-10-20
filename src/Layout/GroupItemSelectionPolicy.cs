@@ -125,6 +125,14 @@ namespace DesktopOrganizer
             ArgumentNullException.ThrowIfNull(selectedItemNames);
             ArgumentNullException.ThrowIfNull(plan);
 
+            if (selectedItemNames is HashSet<string> hashedSelection &&
+                hashedSelection.Comparer == StringComparer.OrdinalIgnoreCase)
+            {
+                int previousCount = hashedSelection.Count;
+                hashedSelection.UnionWith(plan.ItemNames);
+                return hashedSelection.Count - previousCount;
+            }
+
             int changedCount = 0;
             foreach (string name in plan.ItemNames)
             {

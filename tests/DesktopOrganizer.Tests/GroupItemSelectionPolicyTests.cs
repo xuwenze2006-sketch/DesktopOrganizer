@@ -1,4 +1,5 @@
 using Microsoft.VisualStudio.TestTools.UnitTesting;
+using System.Collections;
 using System.Windows;
 using System.Windows.Controls;
 using System.Windows.Input;
@@ -248,6 +249,27 @@ public sealed class GroupItemSelectionPolicyTests
     }
 
     [TestMethod]
+    public void ApplyRangePlan_LargeCaseInsensitiveSelectionAvoidsRepeatedScans()
+    {
+        var selected = new EnumerationCountingSelection { "ITEM0000.TXT", "Outside" };
+        string[] names = Enumerable.Range(0, 1000).Select(index => $"item{index:D4}.txt").ToArray();
+        var plan = new GroupRangeSelectionPlan([.. names, "ITEM0001.TXT", "item0000.txt"], UsedAnchor: true);
+
+        int firstChangedCount = GroupRangeSelectionPolicy.Apply((ISet<string>)selected, plan);
+        int secondChangedCount = GroupRangeSelectionPolicy.Apply((ISet<string>)selected, plan);
+
+        Assert.AreEqual(999, firstChangedCount);
+        Assert.AreEqual(0, secondChangedCount);
+        Assert.AreEqual(1001, selected.Count);
+        Assert.IsTrue(selected.IsSupersetOf(names));
+        Assert.IsTrue(selected.Contains("Outside"));
+        Assert.IsTrue(selected.TryGetValue("item0000.txt", out string? originalName));
+        Assert.AreEqual("ITEM0000.TXT", originalName);
+        Assert.IsLessThanOrEqualTo(2, selected.EnumerationCount,
+            "两次范围合并最多各遍历一次已有选择，不能对每个条目重复扫描整个集合。");
+    }
+
+    [TestMethod]
     [DataRow(ModifierKeys.Shift, 1, true)]
     [DataRow(ModifierKeys.None, 1, false)]
     [DataRow(ModifierKeys.Control | ModifierKeys.Shift, 1, false)]
@@ -350,5 +372,19 @@ public sealed class GroupItemSelectionPolicyTests
         Assert.AreEqual(
             expected,
             MainWindow.GetToggleAllGroupsMenuHeader(collapse));
+    }
+
+    private sealed class EnumerationCountingSelection : HashSet<string>, IEnumerable<string>
+    {
+        public int EnumerationCount { get; private set; }
+        public EnumerationCountingSelection() : base(StringComparer.OrdinalIgnoreCase) { }
+
+        IEnumerator<string> IEnumerable<string>.GetEnumerator()
+        {
+            EnumerationCount++;
+            return base.GetEnumerator();
+        }
+
+        IEnumerator IEnumerable.GetEnumerator() => ((IEnumerable<string>)this).GetEnumerator();
     }
 }
