@@ -292,7 +292,7 @@ namespace DesktopOrganizer
             registration.Container.Visibility = isOpen ? Visibility.Visible : Visibility.Collapsed;
             if (!isOpen) return;
             Rect work = GetMonitorForItemRect(GetGroupBounds(group)).WorkArea;
-            int rows = Math.Clamp((int)Math.Ceiling(registration.ItemsPanel.GetItemNamesSnapshot().Count /
+            int rows = Math.Clamp((int)Math.Ceiling(registration.ItemsPanel.ItemCount /
                 (double)GetDesiredGroupColumnCount(group)), 1, LightDesktopLayoutPolicy.Rows(DesktopZoneRole.Other));
             Thickness margin = registration.ItemsPanel.Margin;
             Thickness padding = registration.ItemsPanel.ScrollOwner?.Padding ?? new Thickness(0);

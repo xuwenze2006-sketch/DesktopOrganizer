@@ -9,6 +9,23 @@ namespace DesktopOrganizer.Tests;
 public sealed class VirtualizingGroupPanelTests
 {
     [STATestMethod]
+    [DataRow(0)]
+    [DataRow(1000)]
+    public void ItemCount_IncludesUnrealizedItemsAndSurvivesRelease(int itemCount)
+    {
+        VirtualizingGroupPanel panel = CreatePanel(itemCount, out _);
+        Assert.AreEqual(itemCount, panel.ItemCount);
+        Assert.HasCount(0, panel.Children);
+
+        panel.Measure(new Size(300, 80));
+        panel.Arrange(new Rect(0, 0, 300, 80));
+        Assert.AreEqual(itemCount, panel.ItemCount);
+        panel.ReleaseRealizedContainers();
+        Assert.AreEqual(itemCount, panel.ItemCount);
+        Assert.HasCount(0, panel.Children);
+    }
+
+    [STATestMethod]
     public void UpdateLayoutMetrics_ReflowsExistingIconsAndUpdatesScrollExtent()
     {
         VirtualizingGroupPanel panel = CreatePanel(12, out var visuals, out var recycled);
@@ -79,6 +96,7 @@ public sealed class VirtualizingGroupPanelTests
             new Point(10_000, 10_000));
 
         Assert.IsTrue(panel.DetachForDrag(visuals["item-0"]));
+        Assert.AreEqual(8, panel.ItemCount, "拖动仅取出控件，完整项目数量仍包含拖动源。");
         int boundaryAfterDetach = panel.CalculateInsertionBoundary(
             new Point(10_000, 10_000));
 

@@ -16,6 +16,36 @@ public sealed class LightDesktopLayoutTests
     public TestContext TestContext { get; set; } = null!;
 
     [STATestMethod]
+    [DataRow(12)]
+    [DataRow(1000)]
+    public void DrawerReposition_DoesNotAllocateTheCompleteItemNameList(int itemCount)
+    {
+        using var f = new Fixture(arrange: false);
+        GroupInfo group = f.Group("文档");
+        for (int index = group.ItemNames.Count; index < itemCount; index++) f.AddItem(group, $"额外文档{index}.txt");
+        f.Invoke("ArrangeGroupsSmartly");
+        f.Invoke("RebuildDesktopIcons");
+        f.Invoke("OpenLightDesktopDrawer", group);
+        f.Measure();
+        f.Field<DispatcherTimer>("_layoutSaveTimer").Stop();
+        object registration = f.Field<System.Collections.IDictionary>("_groupPeekVisuals")[group.Id]!;
+        MethodInfo reposition = typeof(MainWindow).GetMethod("ApplyLightDesktopDrawerPresentation",
+            BindingFlags.NonPublic | BindingFlags.Instance)!;
+        object[] arguments = [registration, true];
+        for (int warmup = 0; warmup < 20; warmup++) reposition.Invoke(f.Window, arguments);
+
+        const int iterations = 100;
+        long before = GC.GetAllocatedBytesForCurrentThread();
+        for (int iteration = 0; iteration < iterations; iteration++) reposition.Invoke(f.Window, arguments);
+        long bytes = (GC.GetAllocatedBytesForCurrentThread() - before) / iterations;
+
+        TestContext.WriteLine($"{itemCount} 项抽屉重复定位：{bytes} 字节/次。");
+        Assert.IsLessThan(2048L, bytes, "滚动定位只需要项目数量，不应分配完整名称数组。");
+        Assert.IsTrue(f.Visual(group).IsVisible);
+        Assert.AreEqual(itemCount, group.ItemNames.Count);
+    }
+
+    [STATestMethod]
     [DataRow(0, 250_000L)]
     [DataRow(20, 1_500_000L)]
     public void StableEntryRefresh_ReusesContentWithinAllocationBudget(int extraEntries, long budget)
