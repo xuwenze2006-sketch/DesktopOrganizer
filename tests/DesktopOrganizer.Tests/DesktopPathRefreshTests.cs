@@ -311,6 +311,62 @@ public sealed class DesktopPathRefreshTests
     }
 
     [STATestMethod]
+    [DataRow(false, false)]
+    [DataRow(true, false)]
+    [DataRow(false, true)]
+    [DataRow(true, true)]
+    public void InboxAcceptance_ReplacesRuleAssignmentButProtectsManualAssignment(bool acceptAll, bool manuallyAssigned)
+    {
+        using var fixture = new Fixture();
+        fixture.Refresh();
+        const string name = "rule.txt";
+        string path = Path.Combine(fixture.UserA, name);
+        File.WriteAllText(path, "keep real file");
+        fixture.Refresh();
+        InboxItemInfo suggestion = fixture.Layout.InboxItems[name];
+        Assert.AreEqual(ClassificationReliability.Reliable, suggestion.Reliability);
+        string categoryKey = suggestion.SuggestedCategoryKey;
+
+        var editor = new UserRuleEditorData(null, "文档规则", ".txt", string.Empty,
+            UserRuleItemKindFilter.File, null, null, false,
+            OrganizationRuleActionKind.AddToVirtualGroup, "规则分组");
+        Assert.IsTrue(fixture.Window.TrySaveUserRule(editor, out string ruleId, out string error), error);
+        Assert.IsTrue(fixture.Window.TryBuildUserRulePreview(ruleId, out UserRulePreviewView? preview, out error), error);
+        Assert.IsNotNull(preview);
+        Assert.AreEqual(1, preview.MatchCount);
+        Assert.IsTrue(fixture.Window.ConfirmUserRulePreview(ruleId, out error), error);
+        Assert.IsTrue(fixture.Window.TryExecuteUserRuleOnce(ruleId, preview, out error), error);
+        GroupInfo ruleGroup = fixture.Layout.Groups.Single(group => group.UserRuleId == ruleId);
+        CollectionAssert.AreEqual(new[] { name }, ruleGroup.ItemNames);
+        Assert.AreEqual(UserRuleLifecycle.TrialApplied, fixture.Layout.UserRules.Single().Lifecycle);
+        Assert.IsTrue(fixture.Layout.InboxItems.ContainsKey(name));
+        if (manuallyAssigned) ruleGroup.ManuallyAssignedItemNames.Add(name);
+        string before = JsonSerializer.Serialize(fixture.Layout);
+
+        bool accepted = acceptAll
+            ? fixture.Window.TryAcceptPendingReliableInboxSuggestions(out string message)
+            : fixture.Window.TryAcceptInboxSuggestion(name, out message);
+
+        Assert.AreEqual(!manuallyAssigned, accepted, message);
+        Assert.AreEqual("keep real file", File.ReadAllText(path));
+        Assert.AreEqual(manuallyAssigned, fixture.Layout.InboxItems.ContainsKey(name));
+        GroupInfo owner = fixture.Layout.Groups.Single(group =>
+            group.ItemNames.Contains(name, StringComparer.OrdinalIgnoreCase));
+        if (manuallyAssigned)
+        {
+            Assert.AreSame(ruleGroup, owner);
+            Assert.AreEqual(before, JsonSerializer.Serialize(fixture.Layout), "手工保护不能消费队列或改变布局。");
+        }
+        else
+        {
+            Assert.IsTrue(owner.IsAutoCategory, "接受成功后应实际进入建议分类，不能被旧规则归属夺回。");
+            Assert.AreEqual(categoryKey, owner.AutoCategoryKey);
+            Assert.IsEmpty(ruleGroup.ItemNames);
+            Assert.IsFalse(fixture.Layout.FreeIcons.ContainsKey(name));
+        }
+    }
+
+    [STATestMethod]
     [DataRow(false)]
     [DataRow(true)]
     public void AutoClassification_ConfirmedPreviewDoesNotDiscardChangesDuringConfirmation(bool waitForWatcher)

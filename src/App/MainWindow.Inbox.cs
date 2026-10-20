@@ -369,7 +369,8 @@ namespace DesktopOrganizer
                     ClonePosition(position);
             }
 
-            foreach (GroupInfo candidate in _appLayout.Groups.Where(group => group.IsAutoCategory))
+            foreach (GroupInfo candidate in _appLayout.Groups.Where(group =>
+                         group.IsAutoCategory || !string.IsNullOrWhiteSpace(group.UserRuleId)))
             {
                 candidate.ItemNames.RemoveAll(name =>
                     name.Equals(plan.DisplayName, StringComparison.OrdinalIgnoreCase));
