@@ -893,6 +893,7 @@ namespace DesktopOrganizer
                 return;
             }
 
+            RebuildDesktopIcons();
             if (operation.Kind == UndoMoveCompletionKind.DestinationMissing)
             {
                 if (_fileMoveHistory.First?.Value == record)

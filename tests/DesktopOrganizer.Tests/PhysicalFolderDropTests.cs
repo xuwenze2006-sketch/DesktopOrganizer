@@ -326,14 +326,73 @@ public sealed class PhysicalFolderDropTests
         Assert.AreEqual(originalAutoPosition.Y, autoPositionAfterUndo.Y);
     }
 
+    [STATestMethod]
+    [DataRow(false)]
+    [DataRow(true)]
+    public void Undo_FailedAfterRefreshRestoresReplacementIconInteraction(bool destinationReplaced)
+    {
+        using var fixture = new CompletionFixture();
+        fixture.PrepareFreeDragWithNeighborPreview();
+        fixture.Complete((_, _, _, _, _) => MessageBoxResult.OK);
+        fixture.PumpUntil(() => fixture.Field<int>("_fileOperationCount") == 0 &&
+            fixture.Field<int>("_refreshWorkerRunning") == 0);
+        string destination = Path.Combine(fixture.TargetPath, CompletionFixture.SourceName);
+        File.Move(destination, destination + ".original");
+        if (destinationReplaced) File.WriteAllText(destination, "replacement destination");
+        File.WriteAllText(fixture.SourcePath, "replacement source");
+
+        using var entered = new ManualResetEventSlim();
+        using var release = new ManualResetEventSlim();
+        Task<int> barrier = fixture.Field<FileOperationService>("_fileOperationService")
+            .Enqueue<int>(token => { entered.Set(); release.Wait(token); return 0; });
+        string layoutBefore = string.Empty;
+        try
+        {
+            Assert.IsTrue(entered.Wait(TimeSpan.FromSeconds(5)));
+            Assert.IsTrue((bool)fixture.Invoke("QueueUndoLastFileMove")!);
+            fixture.Synchronize();
+            FrameworkElement busy = fixture.Field<Dictionary<string, FrameworkElement>>("_freeIconVisuals")[CompletionFixture.SourceName];
+            Assert.IsFalse(busy.IsHitTestVisible);
+            Assert.AreEqual(0.52, busy.Opacity);
+            fixture.Field<HashSet<string>>("_selectedItemNames").Add(CompletionFixture.SourceName);
+            // 排除之前的待保存任务，仅核对稳定布局的失败收尾是否额外请求保存。
+            fixture.Field<DispatcherTimer>("_layoutSaveTimer").Stop();
+            typeof(MainWindow).GetField("_layoutDirty", BindingFlags.NonPublic | BindingFlags.Instance)!.SetValue(fixture.Window, false);
+            layoutBefore = fixture.LayoutJson;
+        }
+        finally
+        {
+            release.Set();
+            fixture.PumpUntil(() => barrier.IsCompleted && fixture.Field<int>("_fileOperationCount") == 0);
+        }
+
+        FrameworkElement completed = fixture.Field<Dictionary<string, FrameworkElement>>("_freeIconVisuals")[CompletionFixture.SourceName];
+        fixture.Synchronize();
+        Assert.AreSame(completed, fixture.Field<Dictionary<string, FrameworkElement>>("_freeIconVisuals")[CompletionFixture.SourceName],
+            "普通同步遇到未变化快照会复用图标，不能依赖它恢复忙碌状态。");
+        Assert.IsTrue(completed.IsHitTestVisible, "撤销失败释放预留后，新文件图标必须恢复点击。");
+        Assert.AreEqual(1.0, completed.Opacity);
+        StringAssert.Contains(fixture.Window.StatusText.Text, destinationReplaced ? "已被替换" : "已不存在");
+        Assert.IsTrue(fixture.Field<HashSet<string>>("_selectedItemNames").Contains(CompletionFixture.SourceName));
+        Assert.HasCount(0, fixture.Field<HashSet<string>>("_pendingFileOperationPaths"));
+        Assert.AreEqual(layoutBefore, fixture.LayoutJson);
+        Assert.IsFalse(fixture.Field<bool>("_layoutDirty"));
+        Assert.IsFalse(fixture.Field<DispatcherTimer>("_layoutSaveTimer").IsEnabled);
+        Assert.AreEqual("replacement source", File.ReadAllText(fixture.SourcePath));
+        Assert.AreEqual("source content", File.ReadAllText(destination + ".original"));
+        if (destinationReplaced) Assert.AreEqual("replacement destination", File.ReadAllText(destination));
+        else Assert.IsFalse(File.Exists(destination));
+    }
+
     private sealed class CompletionFixture : IDisposable
     {
         private const BindingFlags PrivateInstance = BindingFlags.NonPublic | BindingFlags.Instance;
         public const string SourceName = "source.txt";
         public const string NeighborName = "neighbor.txt";
         public string Root { get; } = Path.Combine(TestProjectFiles.Root, "artifacts", "physical-folder-drop", Guid.NewGuid().ToString("N"));
-        public string SourcePath => Path.Combine(Root, SourceName);
-        public string TargetPath => Path.Combine(Root, "target");
+        public string DesktopPath => Path.Combine(Root, "desktop");
+        public string SourcePath => Path.Combine(DesktopPath, SourceName);
+        public string TargetPath => Path.Combine(DesktopPath, "target");
         public string JournalPath => Path.Combine(Root, "operation-journal.json");
         public MainWindow Window { get; }
         public AppLayoutData Layout => Field<AppLayoutData>("_appLayout");
@@ -350,7 +409,7 @@ public sealed class PhysicalFolderDropTests
             Directory.CreateDirectory(Root);
             Directory.CreateDirectory(TargetPath);
             File.WriteAllText(SourcePath, "source content");
-            Window = new MainWindow(false, _ => Interlocked.Increment(ref BackgroundWrites), new DesktopPathResolver(_ => Root));
+            Window = new MainWindow(false, _ => Interlocked.Increment(ref BackgroundWrites), new DesktopPathResolver(_ => DesktopPath));
             _previousSynchronizationContext = SynchronizationContext.Current;
             SynchronizationContext.SetSynchronizationContext(new DispatcherSynchronizationContext(Window.Dispatcher));
             Set("_desktopSnapshotInitialized", true);
@@ -386,7 +445,7 @@ public sealed class PhysicalFolderDropTests
 
         public void PrepareFreeDragWithNeighborPreview()
         {
-            string neighborPath = Path.Combine(Root, NeighborName);
+            string neighborPath = Path.Combine(DesktopPath, NeighborName);
             File.WriteAllText(neighborPath, "neighbor content");
             Field<Dictionary<string, string>>("_desktopItems")[NeighborName] = neighborPath;
             Layout.FreeIcons[SourceName] = new IconPosition { X = 40, Y = 50 };
@@ -412,7 +471,7 @@ public sealed class PhysicalFolderDropTests
             Layout.Groups.Add(_group);
             foreach (string name in _group.ItemNames.Where(name => name != SourceName))
             {
-                string path = Path.Combine(Root, name);
+                string path = Path.Combine(DesktopPath, name);
                 File.WriteAllText(path, name);
                 Field<Dictionary<string, string>>("_desktopItems")[name] = path;
             }
@@ -544,6 +603,13 @@ public sealed class PhysicalFolderDropTests
             MethodInfo? method = typeof(MainWindow).GetMethod("CompleteIconDrop", PrivateInstance);
             Assert.IsNotNull(method, "MouseUp 和测试应共同执行最终命中、确认与布局保存的完整完成路径。");
             method.Invoke(Window, [new Point(610, 490), confirm]);
+        }
+
+        public void Synchronize()
+        {
+            Task task = (Task)Invoke("RefreshDesktopSnapshotAsync", false, null!)!;
+            PumpUntil(() => task.IsCompleted);
+            task.GetAwaiter().GetResult();
         }
 
         public void PumpUntil(Func<bool> completed)
