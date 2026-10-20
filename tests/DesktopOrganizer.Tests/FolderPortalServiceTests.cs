@@ -92,6 +92,21 @@ public sealed class FolderPortalServiceTests
     }
 
     [TestMethod]
+    public void LayoutPolicy_RejectedDuplicateIdentityDoesNotReserveAnotherRoot()
+    {
+        string firstRoot = Path.Combine(Path.GetTempPath(), "portal-first-root");
+        string secondRoot = Path.Combine(Path.GetTempPath(), "portal-second-root");
+        var first = CreatePortal(firstRoot, "first-identity");
+        var duplicate = CreatePortal(secondRoot, "first-identity");
+        var valid = CreatePortal(secondRoot, "second-identity");
+
+        List<FolderPortalInfo> normalized = FolderPortalLayoutPolicy.Normalize([first, duplicate, valid]);
+
+        CollectionAssert.AreEqual(new[] { first, valid }, normalized);
+        Assert.HasCount(2, FolderPortalLayoutPolicy.Normalize(normalized), "重复规范化不能再丢失有效入口。");
+    }
+
+    [TestMethod]
     public void TryResolveRelativePath_RejectsRootedAndParentTraversalPaths()
     {
         string root = Path.Combine(Path.GetTempPath(), "portal-root");

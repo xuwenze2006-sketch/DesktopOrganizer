@@ -60,10 +60,13 @@ namespace DesktopOrganizer
                 }
 
                 string normalizedIdentity = portal.RootIdentity.Trim();
-                if (!roots.Add(root) || !rootIdentities.Add(normalizedIdentity))
+                if (roots.Contains(root) || rootIdentities.Contains(normalizedIdentity))
                 {
                     continue;
                 }
+                // 只登记真正接受的入口，避免被拒绝的重复身份占用其他有效路径。
+                roots.Add(root);
+                rootIdentities.Add(normalizedIdentity);
 
                 portal.Id = portal.Id?.Trim() ?? string.Empty;
                 while (string.IsNullOrWhiteSpace(portal.Id) || !ids.Add(portal.Id))
