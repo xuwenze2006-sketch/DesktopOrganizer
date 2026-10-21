@@ -1156,7 +1156,7 @@
                                             <RowDefinition Height="Auto"/>
                                         </Grid.RowDefinitions>
                                         <Grid>
-                                            <TextBlock Text="专注一下" FontWeight="SemiBold" Foreground="#FF4D6F53"/>
+                                            <TextBlock x:Name="FocusPhaseText" Text="专注一下" FontWeight="SemiBold" Foreground="#FF4D6F53"/>
                                             <TextBlock x:Name="FocusRoundsText" HorizontalAlignment="Right"
                                                        FontSize="11" Foreground="{StaticResource SecondaryTextBrush}"/>
                                         </Grid>
@@ -1186,6 +1186,16 @@
                                             <Button x:Name="FocusBreakButton" Content="休息 5 分钟"
                                                     Style="{StaticResource CompactButton}" Click="FocusPreset_Click"/>
                                         </UniformGrid>
+                                        <Grid x:Name="FocusRoundDetails" Grid.Row="2" Margin="0,6,0,4" Visibility="Collapsed">
+                                            <Grid.ColumnDefinitions>
+                                                <ColumnDefinition Width="*"/>
+                                                <ColumnDefinition Width="Auto"/>
+                                            </Grid.ColumnDefinitions>
+                                            <TextBlock x:Name="FocusRoundText" FontSize="12" FontWeight="SemiBold"
+                                                       Foreground="#FF4D6F53"/>
+                                            <TextBlock x:Name="FocusElapsedText" Grid.Column="1" FontSize="11.5"
+                                                       Foreground="{StaticResource SecondaryTextBrush}"/>
+                                        </Grid>
                                         <Grid x:Name="FocusCustomControls" Grid.Row="3" Margin="0,6,0,0">
                                             <Grid.ColumnDefinitions>
                                                 <ColumnDefinition Width="Auto"/>
@@ -1215,13 +1225,33 @@
                                                     Style="{StaticResource CompactButton}" Click="FocusCustomStart_Click"
                                                     ToolTip="按自定义时长开始一轮专注"/>
                                         </Grid>
+                                        <TextBlock x:Name="FocusActivityHint" Grid.Row="3" Margin="0,6,0,0" Visibility="Collapsed"
+                                                   FontSize="10.5" Foreground="{StaticResource MutedTextBrush}"/>
+                                        <Grid x:Name="FocusCompletionActions" Grid.Row="3" Margin="0,6,0,0" Visibility="Collapsed">
+                                            <Grid.ColumnDefinitions>
+                                                <ColumnDefinition Width="*"/>
+                                                <ColumnDefinition Width="*"/>
+                                            </Grid.ColumnDefinitions>
+                                            <Button x:Name="FocusNextBreakButton" Content="休息 5 分钟" Margin="0,0,6,0"
+                                                    Style="{StaticResource CompactButton}" Click="FocusNextBreak_Click"
+                                                    ToolTip="开始 5 分钟休息；休息不计入专注时长"/>
+                                            <Button x:Name="FocusNextFocusButton" Grid.Column="1" Content="再专注 25 分钟"
+                                                    Style="{StaticResource CompactButton}" Click="FocusNextFocus_Click"
+                                                    Background="#FFF5F7F2" BorderBrush="#FFB7CBB8" Foreground="#FF4D6F53"
+                                                    ToolTip="按按钮所示时长开始一轮专注；不会自动开始"/>
+                                        </Grid>
                                         <Grid Grid.Row="4" Margin="0,6,0,0">
-                                            <TextBlock Text="仅本次运行 · 到时在桌面提示" FontSize="10.5"
-                                                       VerticalAlignment="Center" Foreground="{StaticResource MutedTextBrush}"/>
-                                            <StackPanel Orientation="Horizontal" HorizontalAlignment="Right">
-                                                <Button x:Name="FocusPauseButton" Content="暂停" MinWidth="54"
+                                            <Grid.ColumnDefinitions>
+                                                <ColumnDefinition Width="*"/>
+                                                <ColumnDefinition Width="Auto"/>
+                                            </Grid.ColumnDefinitions>
+                                            <TextBlock x:Name="FocusTotalText" FontSize="10.5" TextTrimming="CharacterEllipsis"
+                                                       VerticalAlignment="Center" Foreground="{StaticResource SecondaryTextBrush}"
+                                                       ToolTip="仅统计本次运行；暂停和休息不计入，提前结束保留已专注时间"/>
+                                            <StackPanel Grid.Column="1" Orientation="Horizontal" HorizontalAlignment="Right">
+                                                <Button x:Name="FocusPauseButton" Content="暂停计时" MinWidth="72"
                                                         Style="{StaticResource CompactButton}" Click="FocusPause_Click"/>
-                                                <Button x:Name="FocusResetButton" Content="结束" MinWidth="54" Margin="4,0,0,0"
+                                                <Button x:Name="FocusResetButton" Content="结束本轮" MinWidth="66" Margin="4,0,0,0"
                                                         Style="{StaticResource CompactButton}" Click="FocusReset_Click"/>
                                             </StackPanel>
                                         </Grid>

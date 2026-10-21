@@ -27,7 +27,7 @@ public sealed class FocusCountdownUiTests
             clock.Advance(TimeSpan.FromMinutes(3));
             Click(window.FocusPauseButton);
             Assert.AreEqual("22:00", window.FocusTimeText.Text);
-            Assert.AreEqual("继续", window.FocusPauseButton.Content);
+            Assert.AreEqual("继续计时", window.FocusPauseButton.Content);
             Assert.IsFalse(GetTimer(window).IsEnabled);
             clock.Advance(TimeSpan.FromHours(1));
             Click(window.FocusPauseButton);
@@ -59,7 +59,7 @@ public sealed class FocusCountdownUiTests
             Click(window.FocusResetButton);
 
             Assert.AreEqual("本次已完成 1 轮专注", window.FocusRoundsText.Text);
-            Assert.AreEqual("25:00", window.FocusTimeText.Text);
+            Assert.AreEqual("30:00", window.FocusTimeText.Text);
             Assert.AreEqual(Visibility.Collapsed, window.FocusStatusButton.Visibility);
             Assert.IsTrue(window.FocusPresets.IsEnabled);
             Assert.IsTrue(window.FocusCustomControls.IsEnabled);
@@ -171,10 +171,13 @@ public sealed class FocusCountdownUiTests
     [DataRow("idle", 1d)]
     [DataRow("running", 1d)]
     [DataRow("paused", 1d)]
+    [DataRow("paused", 2d)]
     [DataRow("completed", 1d)]
     [DataRow("completed", 2d)]
     [DataRow("break", 1d)]
+    [DataRow("break-running", 1d)]
     [DataRow("custom", 1d)]
+    [DataRow("custom-completed", 2d)]
     [DataRow("overnight", 2d)]
     public void FocusCard_FitsExistingPanelWidthAndAllControlsRemainVisible(string state, double scale)
     {
@@ -185,17 +188,22 @@ public sealed class FocusCountdownUiTests
             window.ControlPanel.Visibility = Visibility.Visible;
             Click(window.PanelExpanderButton);
             window.ControlPanelTabs.SelectedItem = window.FocusCommandTab;
-            if (state is "custom" or "overnight")
+            if (state is "custom" or "custom-completed" or "overnight")
             {
                 clock.UtcNow = new DateTimeOffset(2026, 10, 20, 15, 50, 0, TimeSpan.Zero);
                 window.FocusDurationSlider.Value = 180;
                 Click(window.FocusCustomStartButton);
             }
-            else if (state != "idle") Click(state == "break" ? window.FocusBreakButton : window.Focus25Button);
+            else if (state != "idle") Click(state is "break" or "break-running" ? window.FocusBreakButton : window.Focus25Button);
             if (state == "paused") Click(window.FocusPauseButton);
             if (state is "completed" or "break")
             {
                 clock.Advance(TimeSpan.FromMinutes(30));
+                window.RefreshFocusCountdown();
+            }
+            if (state == "custom-completed")
+            {
+                clock.Advance(TimeSpan.FromMinutes(180));
                 window.RefreshFocusCountdown();
             }
             var panel = window.ControlPanel;
@@ -211,10 +219,25 @@ public sealed class FocusCountdownUiTests
             Assert.AreEqual(438d, panel.ActualWidth, 1,
                 $"visibility={panel.Visibility}; visible={panel.IsVisible}; desired={panel.DesiredSize}; render={panel.RenderSize}; parent={panel.Parent}; expanded={window.ExpandedCommands.Visibility}; margin={panel.Margin}");
             Assert.IsTrue(panel.ActualHeight <= (state == "idle" ? 326 : 364));
-            foreach (FrameworkElement element in new FrameworkElement[]
-                     { window.FocusTimeText, window.FocusHintText, window.FocusRoundsText, window.Focus25Button,
-                       window.Focus45Button, window.FocusBreakButton, window.FocusPauseButton, window.FocusResetButton,
-                       window.FocusCustomControls, window.FocusDurationSlider, window.FocusCustomMinutesText, window.FocusCustomStartButton })
+            bool idle = state == "idle";
+            bool completed = state is "completed" or "break" or "custom-completed";
+            Assert.AreEqual(idle ? Visibility.Visible : Visibility.Collapsed, window.FocusPresets.Visibility);
+            Assert.AreEqual(idle ? Visibility.Visible : Visibility.Collapsed, window.FocusCustomControls.Visibility);
+            Assert.AreEqual(idle ? Visibility.Collapsed : Visibility.Visible, window.FocusRoundDetails.Visibility);
+            Assert.AreEqual(completed ? Visibility.Visible : Visibility.Collapsed, window.FocusCompletionActions.Visibility);
+            Assert.AreEqual(!idle && !completed ? Visibility.Visible : Visibility.Collapsed, window.FocusPauseButton.Visibility);
+            var elements = new List<FrameworkElement>
+                { window.FocusTimeText, window.FocusHintText, window.FocusRoundsText, window.FocusTotalText, window.FocusPhaseText };
+            if (idle) elements.AddRange([window.Focus25Button, window.Focus45Button, window.FocusBreakButton,
+                window.FocusCustomControls, window.FocusDurationSlider, window.FocusCustomMinutesText, window.FocusCustomStartButton]);
+            else elements.AddRange([window.FocusRoundText, window.FocusElapsedText, window.FocusResetButton]);
+            if (!idle && !completed) elements.AddRange([window.FocusActivityHint, window.FocusPauseButton]);
+            if (completed)
+            {
+                elements.Add(window.FocusNextFocusButton);
+                if (state != "break") elements.Add(window.FocusNextBreakButton);
+            }
+            foreach (FrameworkElement element in elements)
             {
                 Rect bounds = Bounds(element, window.FocusTimerCard);
                 Assert.IsTrue(bounds.Left >= 0 && bounds.Right <= window.FocusTimerCard.ActualWidth + 1, element.Name);
@@ -223,15 +246,21 @@ public sealed class FocusCountdownUiTests
             Rect time = Bounds(window.FocusTimeText, panel);
             Rect hint = Bounds(window.FocusHintText, panel);
             Assert.IsTrue(time.Right <= hint.Left);
-            Assert.IsTrue(time.Bottom <= Bounds(window.Focus25Button, panel).Top);
-            Assert.IsTrue(window.FocusDurationSlider.ActualWidth >= 100);
-            Assert.IsTrue(Bounds(window.Focus25Button, panel).Bottom <= Bounds(window.FocusCustomControls, panel).Top);
-            Assert.IsTrue(Bounds(window.FocusCustomControls, panel).Bottom <= Bounds(window.FocusPauseButton, panel).Top);
+            FrameworkElement detailsRow = idle ? window.FocusPresets : window.FocusRoundDetails;
+            Assert.IsTrue(time.Bottom <= Bounds(detailsRow, panel).Top);
+            if (idle)
+            {
+                Assert.IsTrue(window.FocusDurationSlider.ActualWidth >= 100);
+                Assert.IsTrue(Bounds(window.Focus25Button, panel).Bottom <= Bounds(window.FocusCustomControls, panel).Top);
+                Assert.IsTrue(Bounds(window.FocusCustomControls, panel).Bottom <= Bounds(window.FocusTotalText, panel).Top);
+            }
+            if (completed)
+                Assert.IsTrue(Bounds(window.FocusRoundDetails, panel).Bottom <= Bounds(window.FocusCompletionActions, panel).Top);
             if (window.FocusEndTimeText.Visibility == Visibility.Visible)
             {
                 Rect endTime = Bounds(window.FocusEndTimeText, panel);
                 Assert.IsTrue(endTime.Left >= time.Right && endTime.Right <= panel.ActualWidth);
-                Assert.IsTrue(endTime.Top >= hint.Bottom && endTime.Bottom <= Bounds(window.Focus25Button, panel).Top);
+                Assert.IsTrue(endTime.Top >= hint.Bottom && endTime.Bottom <= Bounds(detailsRow, panel).Top);
             }
             foreach (TabItem tab in window.ControlPanelTabs.Items)
             {

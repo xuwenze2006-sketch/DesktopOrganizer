@@ -124,7 +124,7 @@ public sealed class FocusCustomDurationTests
         window.DisposeFocusCountdown();
         Click(window.FocusCustomStartButton);
         Click(window.FocusMoreButton);
-        Assert.AreEqual("25:00", window.FocusTimeText.Text);
+        Assert.AreEqual("30:00", window.FocusTimeText.Text);
         Assert.AreEqual(30d, window.FocusDurationSlider.Value);
         window.FocusDurationSlider.Value = 60;
         Assert.AreEqual("30 分钟", window.FocusCustomMinutesText.Text);

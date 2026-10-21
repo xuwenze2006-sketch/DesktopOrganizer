@@ -16,6 +16,7 @@ internal sealed class FocusCountdown(TimeProvider? timeProvider = null)
     public TimeSpan Duration { get; private set; } = TimeSpan.FromMinutes(25);
     public TimeSpan Remaining { get; private set; } = TimeSpan.FromMinutes(25);
     public int CompletedFocusRounds { get; private set; }
+    public TimeSpan FocusedTime { get; private set; }
     public string EndTimeHint
     {
         get
@@ -56,7 +57,9 @@ internal sealed class FocusCountdown(TimeProvider? timeProvider = null)
     {
         if (State != FocusCountdownState.Running) return;
         TimeSpan elapsed = _clock.GetElapsedTime(_startedAt, _clock.GetTimestamp());
-        Remaining = elapsed >= _remainingAtStart ? TimeSpan.Zero : _remainingAtStart - elapsed;
+        TimeSpan remaining = elapsed >= _remainingAtStart ? TimeSpan.Zero : _remainingAtStart - elapsed;
+        if (!IsBreak) FocusedTime += Remaining - remaining;
+        Remaining = remaining;
         if (Remaining == TimeSpan.Zero)
         {
             State = FocusCountdownState.Completed;
