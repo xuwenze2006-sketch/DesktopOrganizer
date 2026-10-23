@@ -40,6 +40,7 @@ namespace DesktopOrganizer
             public ListBox? CurrentList { get; set; }
             public string? PendingSelectionPath { get; set; }
             public string? PendingSelectionRelativePath { get; set; }
+            public FolderPortalNavigationHistory NavigationHistory { get; } = new();
         }
 
         /// <summary>
@@ -159,20 +160,7 @@ namespace DesktopOrganizer
             };
             pathPanel.Children.Add(rootPathText);
 
-            string breadcrumbRelative = state.LastSuccessfulResult?.CurrentRelativePath ??
-                                        portal.CurrentRelativePath;
-            var breadcrumb = new TextBlock
-            {
-                Text = FormatFolderPortalBreadcrumb(breadcrumbRelative),
-                Foreground = WarmPaperTheme.SecondaryTextBrush,
-                FontSize = 11,
-                Margin = new Thickness(0, 2, 0, 0),
-                TextTrimming = TextTrimming.CharacterEllipsis,
-                ToolTip = string.IsNullOrWhiteSpace(breadcrumbRelative)
-                    ? portal.RootPath
-                    : Path.Combine(portal.RootPath, breadcrumbRelative)
-            };
-            pathPanel.Children.Add(breadcrumb);
+            pathPanel.Children.Add(CreateFolderPortalNavigation(portal, state));
             Grid.SetRow(pathPanel, 1);
             rootGrid.Children.Add(pathPanel);
 
@@ -241,7 +229,7 @@ namespace DesktopOrganizer
                 Margin = new Thickness(0, 0, 8, 0)
             };
             buttons.Children.Add(CreateFolderPortalHeaderButton(
-                "←",
+                "↑",
                 "返回上一级（只读，Alt+↑ 或 Backspace）",
                 (_, _) => NavigateFolderPortalUp(portal)));
             buttons.Children.Add(CreateFolderPortalHeaderButton(
@@ -348,7 +336,7 @@ namespace DesktopOrganizer
                 AllowDrop = false,
                 Focusable = true,
                 HorizontalContentAlignment = HorizontalAlignment.Stretch,
-                ToolTip = "方向键选择；Enter 打开或进入；Shift+Enter 在资源管理器中显示；Ctrl+C 复制路径；Alt+↑ 或 Backspace 返回上一级；Alt+Home 返回根目录；F5 手动刷新"
+                ToolTip = "方向键选择；Enter 打开或进入；Shift+Enter 在资源管理器中显示；Ctrl+C 复制路径；Alt+←/→ 后退/前进；Alt+↑ 或 Backspace 返回上一级；Alt+Home 返回根目录；F5 手动刷新"
             };
             state.CurrentList = list;
             ScrollViewer.SetCanContentScroll(list, true);
@@ -362,6 +350,14 @@ namespace DesktopOrganizer
                 Key actualKey = ResolveFolderPortalKeyboardKey(
                     eventArgs.Key,
                     eventArgs.SystemKey);
+                int historyDirection = GetFolderPortalHistoryDirectionFromKeyboard(
+                    actualKey, Keyboard.Modifiers, eventArgs.IsRepeat);
+                if (historyDirection != 0)
+                {
+                    eventArgs.Handled = true;
+                    NavigateFolderPortalHistory(portal, historyDirection);
+                    return;
+                }
                 if (ShouldRefreshFolderPortalFromKeyboard(
                         actualKey,
                         Keyboard.Modifiers,
@@ -719,7 +715,14 @@ namespace DesktopOrganizer
         private void QueueFolderPortalRead(
             FolderPortalInfo portal,
             string? requestedRelativePath,
-            string? preferredSelectionPath = null)
+            string? preferredSelectionPath = null) =>
+            StartFolderPortalRead(portal, requestedRelativePath, preferredSelectionPath, historyTarget: null);
+
+        private void StartFolderPortalRead(
+            FolderPortalInfo portal,
+            string? requestedRelativePath,
+            string? preferredSelectionPath,
+            FolderPortalNavigationHistory.Visit? historyTarget)
         {
             if (!_appLayout.FolderPortals.Any(current => ReferenceEquals(current, portal)))
             {
@@ -742,6 +745,7 @@ namespace DesktopOrganizer
                 _folderPortalRuntimeStates[portal.Id] = state;
             }
 
+            RememberFolderPortalVisitSelection(state);
             string requestedPath = string.IsNullOrWhiteSpace(requestedRelativePath) ? string.Empty : requestedRelativePath;
             if (!ShouldPreserveFolderPortalPendingSelection(
                     state.PendingSelectionPath,
@@ -766,7 +770,7 @@ namespace DesktopOrganizer
             var cts = CancellationTokenSource.CreateLinkedTokenSource(_lifetimeCts.Token);
             _folderPortalReadCts[portal.Id] = cts;
             RefreshFolderPortalVisual(portal);
-            _ = ReadFolderPortalAsync(portal, snapshot, state, generation, cts);
+            _ = ReadFolderPortalAsync(portal, snapshot, state, generation, cts, historyTarget);
         }
 
         private async Task ReadFolderPortalAsync(
@@ -774,7 +778,8 @@ namespace DesktopOrganizer
             FolderPortalInfo snapshot,
             FolderPortalRuntimeState state,
             int generation,
-            CancellationTokenSource cts)
+            CancellationTokenSource cts,
+            FolderPortalNavigationHistory.Visit? historyTarget)
         {
             PortalReadResult result;
             try
@@ -823,6 +828,14 @@ namespace DesktopOrganizer
             state.IsLoading = false;
             if (result.Success)
             {
+                RememberFolderPortalVisitSelection(state);
+                state.NavigationHistory.RecordSuccess(result.CurrentRelativePath, historyTarget);
+                if (historyTarget != null)
+                {
+                    // 失败时仍显示旧目录，只有成功后才能应用回访目标的选择。
+                    state.PendingSelectionPath = historyTarget.SelectedEntryPath;
+                    state.PendingSelectionRelativePath = result.CurrentRelativePath;
+                }
                 bool pathChanged = !string.Equals(
                     portal.CurrentRelativePath,
                     result.CurrentRelativePath,
@@ -1131,6 +1144,9 @@ namespace DesktopOrganizer
 
         private void ToggleFolderPortalCollapsed(FolderPortalInfo portal)
         {
+            // 也记录主动清空的选择，防止展开时恢复过时访问记录。
+            if (_folderPortalRuntimeStates.TryGetValue(portal.Id, out FolderPortalRuntimeState? state))
+                RememberFolderPortalVisitSelection(state);
             portal.IsCollapsed = !portal.IsCollapsed;
             Point clamped = ClampRectToUsableDesktop(
                 portal.X,
@@ -1153,8 +1169,16 @@ namespace DesktopOrganizer
                 return;
             }
 
-            string? selectedEntryPath =
-                GetSelectedFolderPortalEntryPath(state.CurrentList);
+            bool waitingForSelectionDirectory = state.IsLoading &&
+                !string.Equals(
+                    state.PendingSelectionRelativePath,
+                    state.LastSuccessfulResult?.CurrentRelativePath,
+                    StringComparison.OrdinalIgnoreCase);
+            // 收起时没有列表。失败或刷新取代导航后才回取当前访问，不能提前覆盖目标选择。
+            string? selectedEntryPath = state.CurrentList == null && !waitingForSelectionDirectory
+                ? state.NavigationHistory.RecallSelection(
+                    state.LastSuccessfulResult?.CurrentRelativePath ?? portal.CurrentRelativePath)
+                : GetSelectedFolderPortalEntryPath(state.CurrentList);
             if (portal.IsCollapsed &&
                 !string.IsNullOrWhiteSpace(selectedEntryPath) &&
                 string.IsNullOrWhiteSpace(state.PendingSelectionPath))
@@ -1182,11 +1206,6 @@ namespace DesktopOrganizer
                 ReferenceEquals(currentState, state);
             ListBox? replacementList = state.CurrentList;
             // 同目录刷新仍显示缓存内容，可立即恢复并消费选择，避免稍后覆盖用户新选项。
-            bool waitingForSelectionDirectory = state.IsLoading &&
-                !string.Equals(
-                    state.PendingSelectionRelativePath,
-                    state.LastSuccessfulResult?.CurrentRelativePath,
-                    StringComparison.OrdinalIgnoreCase);
             string? preferredSelectionPath = waitingForSelectionDirectory
                 ? null
                 : state.PendingSelectionPath;

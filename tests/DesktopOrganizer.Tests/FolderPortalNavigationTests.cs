@@ -1,0 +1,434 @@
+using System.Collections;
+using System.IO;
+using System.Reflection;
+using System.Windows;
+using System.Windows.Controls;
+using System.Windows.Input;
+using System.Windows.Media;
+using System.Windows.Threading;
+
+namespace DesktopOrganizer.Tests;
+
+[TestClass]
+public sealed class FolderPortalNavigationTests
+{
+    [STATestMethod]
+    public void BackAndForward_RestoreSelectionForEachSuccessfulVisit()
+    {
+        using var fixture = new Fixture();
+        fixture.Read("");
+        fixture.Select("A");
+        fixture.Read("A");
+        fixture.Select(@"A\one.txt");
+        fixture.Click("FolderPortalBackButton");
+        Assert.AreEqual("", fixture.Portal.CurrentRelativePath);
+        Assert.AreEqual(fixture.PathOf("A"), fixture.SelectedPath);
+        Assert.IsFalse(fixture.Button("FolderPortalBackButton").IsEnabled);
+        fixture.Click("FolderPortalForwardButton");
+        Assert.AreEqual("A", fixture.Portal.CurrentRelativePath);
+        Assert.AreEqual(fixture.PathOf(@"A\one.txt"), fixture.SelectedPath);
+    }
+
+    [STATestMethod]
+    public void RefreshAndFailedBranch_KeepForwardUntilNewVisitSucceeds()
+    {
+        using var fixture = new Fixture();
+        fixture.Read("");
+        fixture.Read("A");
+        fixture.Click("FolderPortalBackButton");
+        fixture.Read("");
+        Assert.IsTrue(fixture.Button("FolderPortalForwardButton").IsEnabled);
+        fixture.FailRead = true;
+        fixture.Read("B");
+        Assert.AreEqual("", fixture.Portal.CurrentRelativePath);
+        Assert.IsTrue(fixture.Button("FolderPortalForwardButton").IsEnabled);
+        fixture.FailRead = false;
+        fixture.Read("B");
+        Assert.IsFalse(fixture.Button("FolderPortalForwardButton").IsEnabled);
+        fixture.Click("FolderPortalBackButton");
+        Assert.AreEqual("", fixture.Portal.CurrentRelativePath);
+    }
+
+    [STATestMethod]
+    public void FailedBack_DoesNotMoveHistoryOrReplaceVisibleSelection()
+    {
+        using var fixture = new Fixture();
+        fixture.Read("A");
+        fixture.Select(@"A\Nested");
+        fixture.Read("");
+        fixture.Select("B");
+        fixture.FailRead = true;
+        fixture.Click("FolderPortalBackButton");
+        Assert.AreEqual("", fixture.Portal.CurrentRelativePath);
+        Assert.AreEqual(fixture.PathOf("B"), fixture.SelectedPath);
+        Assert.IsTrue(fixture.Button("FolderPortalBackButton").IsEnabled);
+        Assert.IsFalse(fixture.Button("FolderPortalForwardButton").IsEnabled);
+        fixture.FailRead = false;
+        fixture.Click("FolderPortalBackButton");
+        Assert.AreEqual(fixture.PathOf(@"A\Nested"), fixture.SelectedPath);
+    }
+
+    [STATestMethod]
+    [DataRow(false)]
+    [DataRow(true)]
+    public void BackWhileCollapsed_RestoresVisitSelectionAfterExpanding(bool collapseDuringRead)
+    {
+        using var fixture = new Fixture();
+        fixture.Read("A");
+        fixture.Select(@"A\two.txt");
+        fixture.Read("");
+        fixture.Select("B");
+        if (!collapseDuringRead) fixture.Invoke("ToggleFolderPortalCollapsed", fixture.Portal);
+        fixture.Click("FolderPortalBackButton", collapseDuringRead
+            ? () => fixture.Invoke("ToggleFolderPortalCollapsed", fixture.Portal) : null);
+        fixture.Invoke("ToggleFolderPortalCollapsed", fixture.Portal);
+        Assert.AreEqual(fixture.PathOf(@"A\two.txt"), fixture.SelectedPath);
+        fixture.Select(@"A\one.txt");
+        fixture.Read("A");
+        Assert.AreEqual(fixture.PathOf(@"A\one.txt"), fixture.SelectedPath);
+    }
+
+    [STATestMethod]
+    [DataRow("FailedHistory")]
+    [DataRow("FailedAncestor")]
+    [DataRow("HistoryCanceledByRefresh")]
+    public void CollapsedNavigationNotCompleted_PreservesCurrentSelection(string scenario)
+    {
+        using var fixture = new Fixture();
+        fixture.Read("");
+        fixture.Read("A");
+        fixture.Select(@"A\one.txt");
+        fixture.Invoke("ToggleFolderPortalCollapsed", fixture.Portal);
+        fixture.FailRead = scenario != "HistoryCanceledByRefresh";
+        if (scenario == "FailedAncestor")
+            fixture.CompleteRead(() => ((MenuItem)fixture.Button("FolderPortalBreadcrumbButton").ContextMenu.Items[0])
+                .RaiseEvent(new RoutedEventArgs(MenuItem.ClickEvent)));
+        else
+            fixture.Click("FolderPortalBackButton", scenario == "HistoryCanceledByRefresh" ? () =>
+            {
+                fixture.WaitForReadStarted();
+                fixture.Invoke("QueueFolderPortalRead", fixture.Portal, "A", null);
+            } : null);
+        Assert.AreEqual("A", fixture.Portal.CurrentRelativePath);
+        Assert.IsTrue(fixture.Button("FolderPortalBackButton").IsEnabled);
+        Assert.IsFalse(fixture.Button("FolderPortalForwardButton").IsEnabled);
+        fixture.Invoke("ToggleFolderPortalCollapsed", fixture.Portal);
+        Assert.AreEqual(fixture.PathOf(@"A\one.txt"), fixture.SelectedPath);
+    }
+
+    [STATestMethod]
+    public void DeliberatelyClearedSelection_DoesNotReturnAfterCollapse()
+    {
+        using var fixture = new Fixture();
+        fixture.Read("A");
+        fixture.Select(@"A\one.txt");
+        fixture.Read("A");
+        fixture.List.SelectedItem = null;
+        fixture.Invoke("ToggleFolderPortalCollapsed", fixture.Portal);
+        fixture.Invoke("ToggleFolderPortalCollapsed", fixture.Portal);
+        Assert.IsNull(fixture.SelectedPath);
+    }
+
+    [STATestMethod]
+    public void BackToDeletedSelection_DoesNotPickAnotherEntry()
+    {
+        using var fixture = new Fixture();
+        fixture.Read("A");
+        fixture.Select(@"A\one.txt");
+        fixture.Read("");
+        File.Delete(fixture.PathOf(@"A\one.txt"));
+        fixture.Click("FolderPortalBackButton");
+        Assert.AreEqual("A", fixture.Portal.CurrentRelativePath);
+        Assert.IsNull(fixture.SelectedPath);
+    }
+
+    [STATestMethod]
+    public void RefreshCancelsPendingBack_WithoutCommittingHistoryOrTargetSelection()
+    {
+        using var fixture = new Fixture();
+        fixture.Read("A");
+        fixture.Select(@"A\one.txt");
+        fixture.Read("");
+        fixture.Select("B");
+        fixture.Click("FolderPortalBackButton", () =>
+        {
+            fixture.WaitForReadStarted();
+            Assert.IsFalse(fixture.Button("FolderPortalBackButton").IsEnabled);
+            fixture.Invoke("QueueFolderPortalRead", fixture.Portal, "", null);
+        });
+        Assert.AreEqual("", fixture.Portal.CurrentRelativePath);
+        Assert.AreEqual(fixture.PathOf("B"), fixture.SelectedPath);
+        Assert.IsFalse(fixture.Button("FolderPortalForwardButton").IsEnabled);
+        fixture.Click("FolderPortalBackButton");
+        Assert.AreEqual("A", fixture.Portal.CurrentRelativePath);
+    }
+
+    [STATestMethod]
+    public void SelectionChangedDuringBack_IsRememberedForForward()
+    {
+        using var fixture = new Fixture();
+        fixture.Read("");
+        fixture.Read("A");
+        fixture.Select(@"A\one.txt");
+        fixture.Click("FolderPortalBackButton", () => fixture.Select(@"A\two.txt"));
+        fixture.Click("FolderPortalForwardButton");
+        Assert.AreEqual(fixture.PathOf(@"A\two.txt"), fixture.SelectedPath);
+    }
+
+    [STATestMethod]
+    public void AncestorMenu_JumpsDirectlyAndSelectsBranchBeingLeft()
+    {
+        using var fixture = new Fixture();
+        fixture.Read(@"A\Nested");
+        MenuItem[] menu = fixture.Button("FolderPortalBreadcrumbButton").ContextMenu.Items.Cast<MenuItem>().ToArray();
+        CollectionAssert.AreEqual(new[] { "", "A", @"A\Nested" }, menu.Select(item => (string)item.Tag).ToArray());
+        Assert.IsFalse(menu[^1].IsEnabled);
+        fixture.CompleteRead(() => menu[1].RaiseEvent(new RoutedEventArgs(MenuItem.ClickEvent)));
+        Assert.AreEqual("A", fixture.Portal.CurrentRelativePath);
+        Assert.AreEqual(fixture.PathOf(@"A\Nested"), fixture.SelectedPath);
+        fixture.CompleteRead(() => ((MenuItem)fixture.Button("FolderPortalBreadcrumbButton").ContextMenu.Items[0])
+            .RaiseEvent(new RoutedEventArgs(MenuItem.ClickEvent)));
+        Assert.AreEqual("", fixture.Portal.CurrentRelativePath);
+        Assert.AreEqual(fixture.PathOf("A"), fixture.SelectedPath);
+        fixture.Click("FolderPortalBackButton");
+        Assert.AreEqual("A", fixture.Portal.CurrentRelativePath);
+    }
+
+    [STATestMethod]
+    public void RootConfigurationReplacement_ClearsOldNavigationHistory()
+    {
+        using var fixture = new Fixture();
+        fixture.Read("");
+        fixture.Read("A");
+        fixture.Portal.RootPath = fixture.PathOf("B");
+        Assert.IsTrue(FileOperationIdentityGuard.TryCapture(fixture.Portal.RootPath, out string identity));
+        fixture.Portal.RootIdentity = identity;
+        fixture.Portal.CurrentRelativePath = "";
+        fixture.CompleteRead(() => fixture.Invoke("EnsureFolderPortalVisuals"));
+        Assert.IsFalse(fixture.Button("FolderPortalBackButton").IsEnabled);
+        Assert.IsFalse(fixture.Button("FolderPortalForwardButton").IsEnabled);
+    }
+
+    [STATestMethod]
+    public void WorkspaceRuntimeReset_DropsHistoryEvenWhenPortalConfigurationIsReused()
+    {
+        using var fixture = new Fixture();
+        fixture.Read("");
+        fixture.Read("A");
+        fixture.Invoke("CancelAllPortalReads", true);
+        fixture.CompleteRead(() => fixture.Invoke("EnsureFolderPortalVisuals"));
+        Assert.AreEqual("A", fixture.Portal.CurrentRelativePath);
+        Assert.IsFalse(fixture.Button("FolderPortalBackButton").IsEnabled);
+    }
+
+    [STATestMethod]
+    public void WatcherBindingFollowupAndRefresh_DoNotDuplicateVisitsOrClearForward()
+    {
+        using var fixture = new Fixture();
+        fixture.Set("_isSafeModeActive", false);
+        fixture.Read("");
+        fixture.Read("A");
+        fixture.Click("FolderPortalBackButton");
+        Assert.AreEqual("", fixture.Portal.CurrentRelativePath);
+        Assert.IsFalse(fixture.Button("FolderPortalBackButton").IsEnabled);
+        Assert.IsTrue(fixture.Button("FolderPortalForwardButton").IsEnabled);
+        fixture.Read("");
+        fixture.Click("FolderPortalForwardButton");
+        Assert.AreEqual("A", fixture.Portal.CurrentRelativePath);
+        Assert.IsFalse(fixture.Button("FolderPortalForwardButton").IsEnabled);
+    }
+
+    [STATestMethod]
+    [DataRow(false)]
+    [DataRow(true)]
+    public void MinimumWidth_LongPathKeepsNavigationWithinCard(bool collapsed)
+    {
+        using var fixture = new Fixture();
+        string relative = @"  long_parent_folder_with_underscores\long_child_folder_name";
+        Directory.CreateDirectory(fixture.PathOf(relative));
+        fixture.Portal.Width = 300;
+        fixture.Portal.Height = 220;
+        fixture.Portal.IsCollapsed = collapsed;
+        fixture.Read(relative);
+        fixture.Visual.Measure(new Size(300, 220));
+        fixture.Visual.Arrange(new Rect(0, 0, 300, collapsed ? 112 : 220));
+        fixture.Visual.UpdateLayout();
+        foreach (string name in new[] { "FolderPortalBackButton", "FolderPortalForwardButton", "FolderPortalBreadcrumbButton" })
+        {
+            Button button = fixture.Button(name);
+            Rect bounds = button.TransformToAncestor(fixture.Visual).TransformBounds(new Rect(button.RenderSize));
+            Assert.IsTrue(bounds.Width >= 25 && bounds.Height >= 25);
+            Assert.IsTrue(new Rect(fixture.Visual.RenderSize).Contains(bounds), $"{name}: {bounds}");
+        }
+    }
+
+    [TestMethod]
+    public void History_IsBoundedAndRevisitsUseVisitIdentity()
+    {
+        var history = new FolderPortalNavigationHistory();
+        history.RecordSuccess("A");
+        history.RememberSelection("A", @"C:\Root\A\one.txt");
+        history.RecordSuccess("B");
+        history.RecordSuccess("A");
+        var b = history.GetTarget(-1)!;
+        history.RecordSuccess("B", b);
+        var firstA = history.GetTarget(-1)!;
+        Assert.AreEqual(@"C:\Root\A\one.txt", firstA.SelectedEntryPath);
+        history.RecordSuccess("A", firstA);
+        Assert.IsNull(history.GetTarget(-1));
+        Assert.AreSame(b, history.GetTarget(1));
+
+        for (int i = 0; i < 60; i++) history.RecordSuccess($"Directory{i}");
+        int backCount = 0;
+        string? oldest = null;
+        while (history.GetTarget(-1) is { } target)
+        {
+            oldest = target.RelativePath;
+            history.RecordSuccess(target.RelativePath, target);
+            backCount++;
+        }
+        Assert.AreEqual(FolderPortalNavigationHistory.MaximumVisits - 1, backCount);
+        Assert.AreEqual("Directory10", oldest);
+    }
+
+    [TestMethod]
+    public void Ancestors_PreserveDirectoryWhitespaceAndNormalizeSeparators()
+    {
+        CollectionAssert.AreEqual(new[] { "", "  A", @"  A\B_C" },
+            MainWindow.GetFolderPortalAncestorPaths("  A/B_C").ToArray());
+    }
+
+    [TestMethod]
+    [DataRow(Key.Left, ModifierKeys.Alt, false, -1)]
+    [DataRow(Key.Right, ModifierKeys.Alt, false, 1)]
+    [DataRow(Key.Left, ModifierKeys.Alt, true, 0)]
+    [DataRow(Key.Left, ModifierKeys.None, false, 0)]
+    [DataRow(Key.Right, ModifierKeys.Alt | ModifierKeys.Control, false, 0)]
+    [DataRow(Key.Up, ModifierKeys.Alt, false, 0)]
+    public void HistoryKeyboard_UsesExactShortcutAndIgnoresRepeat(Key key, ModifierKeys modifiers, bool repeat, int expected)
+    {
+        Assert.AreEqual(expected, MainWindow.GetFolderPortalHistoryDirectionFromKeyboard(
+            MainWindow.ResolveFolderPortalKeyboardKey(Key.System, key), modifiers, repeat));
+    }
+
+    private sealed class Fixture : IDisposable
+    {
+        private const BindingFlags PrivateInstance = BindingFlags.Instance | BindingFlags.NonPublic;
+        private ManualResetEventSlim? _readGate;
+        private readonly ManualResetEventSlim _readEntered = new(false);
+        public string Root { get; } = Path.Combine(Path.GetTempPath(), "DesktopOrganizer.Tests", Guid.NewGuid().ToString("N"));
+        public MainWindow Window { get; }
+        public FolderPortalInfo Portal { get; }
+        public bool FailRead { get; set; }
+        private object State => Field<IDictionary>("_folderPortalRuntimeStates")[Portal.Id]!;
+        public ListBox List => (ListBox)State.GetType().GetProperty("CurrentList")!.GetValue(State)!;
+        public string? SelectedPath => ((List.SelectedItem as FrameworkElement)?.Tag as PortalDirectoryEntry)?.FullPath;
+        public FrameworkElement Visual => (FrameworkElement)Field<IDictionary>("_folderPortalVisuals")[Portal.Id]!;
+
+        public Fixture()
+        {
+            Directory.CreateDirectory(PathOf(@"A\Nested"));
+            Directory.CreateDirectory(PathOf("B"));
+            File.WriteAllText(PathOf(@"A\one.txt"), "one");
+            File.WriteAllText(PathOf(@"A\two.txt"), "two");
+            Assert.IsTrue(FileOperationIdentityGuard.TryCapture(Root, out string identity));
+            Window = new MainWindow(false, backgroundLayoutWriter: _ => { });
+            Set("_layoutWriteProtected", true);
+            Set("_isSafeModeActive", true);
+            Field<ShellIconLoadService>("_shellIconLoadService").Dispose();
+            Set("_shellIconLoadService", new ShellIconLoadService((_, _) => null));
+            Portal = new FolderPortalInfo { Id = "navigation-test", RootPath = Root, RootIdentity = identity };
+            Field<AppLayoutData>("_appLayout").FolderPortals.Add(Portal);
+            Set("_folderPortalService", new FolderPortalService(
+                FileOperationIdentityGuard.TryCapture, Directory.Exists, Enumerate, File.GetAttributes, File.GetLastWriteTimeUtc));
+        }
+
+        private IEnumerable<string> Enumerate(string directory)
+        {
+            if (_readGate is { } gate)
+            {
+                _readEntered.Set();
+                if (!gate.Wait(TimeSpan.FromSeconds(5))) throw new TimeoutException("读取门未释放。");
+            }
+            if (FailRead) throw new IOException("isolated failure");
+            return Directory.GetFileSystemEntries(directory);
+        }
+
+        public string PathOf(string relative) => Path.Combine(Root, relative);
+        public void WaitForReadStarted() => Assert.IsTrue(_readEntered.Wait(TimeSpan.FromSeconds(5)));
+        public T Field<T>(string name) => (T)typeof(MainWindow).GetField(name, PrivateInstance)!.GetValue(Window)!;
+        public void Set(string name, object value) => typeof(MainWindow).GetField(name, PrivateInstance)!.SetValue(Window, value);
+        public void Invoke(string name, params object?[] args) => typeof(MainWindow).GetMethod(name, PrivateInstance)!.Invoke(Window, args);
+        public void Read(string relative, Action? afterQueued = null) => CompleteRead(() => Invoke("QueueFolderPortalRead", Portal, relative, null), afterQueued);
+        public void Click(string name, Action? afterQueued = null) => CompleteRead(() => Button(name).RaiseEvent(new RoutedEventArgs(System.Windows.Controls.Button.ClickEvent)), afterQueued);
+        public Button Button(string name)
+        {
+            Button? button = Descendants(Visual).OfType<Button>().FirstOrDefault(candidate => candidate.Name == name);
+            Assert.IsNotNull(button, $"缺少可用的目录回访入口：{name}");
+            return button;
+        }
+
+        public void Select(string relative) => List.SelectedItem = List.Items.Cast<FrameworkElement>()
+            .First(item => (item.Tag as PortalDirectoryEntry)?.FullPath == PathOf(relative));
+
+        public void CompleteRead(Action startRead, Action? afterQueued = null)
+        {
+            SynchronizationContext? previous = SynchronizationContext.Current;
+            SynchronizationContext.SetSynchronizationContext(new DispatcherSynchronizationContext(Window.Dispatcher));
+            _readGate = afterQueued == null ? null : new ManualResetEventSlim(false);
+            _readEntered.Reset();
+            try
+            {
+                startRead();
+                try { afterQueued?.Invoke(); }
+                finally
+                {
+                    _readGate?.Set();
+                    PumpUntil(() => Field<IDictionary>("_folderPortalReadCts").Count == 0 &&
+                        !(bool)State.GetType().GetProperty("IsLoading")!.GetValue(State)!);
+                }
+            }
+            finally
+            {
+                _readGate?.Dispose();
+                _readGate = null;
+                SynchronizationContext.SetSynchronizationContext(previous);
+            }
+        }
+
+        private static IEnumerable<DependencyObject> Descendants(DependencyObject root)
+        {
+            yield return root;
+            for (int i = 0; i < VisualTreeHelper.GetChildrenCount(root); i++)
+                foreach (DependencyObject child in Descendants(VisualTreeHelper.GetChild(root, i))) yield return child;
+        }
+
+        private static void PumpUntil(Func<bool> completed)
+        {
+            if (completed()) return;
+            var frame = new DispatcherFrame();
+            DateTime deadline = DateTime.UtcNow.AddSeconds(5);
+            var timer = new DispatcherTimer { Interval = TimeSpan.FromMilliseconds(10) };
+            timer.Tick += (_, _) => { if (completed() || DateTime.UtcNow > deadline) frame.Continue = false; };
+            timer.Start();
+            try { Dispatcher.PushFrame(frame); }
+            finally { timer.Stop(); }
+            Assert.IsTrue(completed(), "入口读取未结束。");
+        }
+
+        public void Dispose()
+        {
+            Set("_isClosing", true);
+            Field<CancellationTokenSource>("_lifetimeCts").Cancel();
+            Field<FolderPortalWatcherCoordinator>("_folderPortalWatcherCoordinator").Dispose();
+            PumpUntil(() => Field<IDictionary>("_folderPortalReadCts").Count == 0);
+            Field<DispatcherTimer>("_layoutSaveTimer").Stop();
+            Field<FileOperationService>("_fileOperationService").Dispose();
+            Field<ShellIconLoadService>("_shellIconLoadService").Dispose();
+            _readEntered.Dispose();
+            string parent = Path.GetFullPath(Path.Combine(Path.GetTempPath(), "DesktopOrganizer.Tests")) + Path.DirectorySeparatorChar;
+            Assert.IsTrue(Path.GetFullPath(Root).StartsWith(parent, StringComparison.OrdinalIgnoreCase));
+            Directory.Delete(Root, recursive: true);
+        }
+    }
+}
