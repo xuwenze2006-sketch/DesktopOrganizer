@@ -215,22 +215,25 @@ namespace DesktopOrganizer
         private void RecoverStaleInteractionState()
         {
             ReleaseStaleButtonCapture();
+            RecoverStaleInteractionStateCore(Mouse.Captured, Mouse.LeftButton);
+        }
 
+        private void RecoverStaleInteractionStateCore(IInputElement? captured, MouseButtonState leftButton)
+        {
             if (!IsUserInteractionActive())
             {
                 return;
             }
 
-            IInputElement? captured = Mouse.Captured;
-            bool hasExpectedCapture =
+            bool hasExpectedCapture = captured != null && (
                 ReferenceEquals(captured, DesktopPet) ||
                 ReferenceEquals(captured, ControlPanelDragHandle) ||
                 ReferenceEquals(captured, RecycleBinWidgetDragHandle) ||
                 ReferenceEquals(captured, _folderPortalDragCaptureElement) ||
                 ReferenceEquals(captured, _groupDragCaptureElement) ||
-                ReferenceEquals(captured, _draggedElement);
+                ReferenceEquals(captured, _draggedElement));
 
-            if (Mouse.LeftButton == MouseButtonState.Pressed &&
+            if (leftButton == MouseButtonState.Pressed &&
                 (hasExpectedCapture || _pendingIconDragElement != null))
             {
                 return;
