@@ -21,7 +21,8 @@
 
         <Border Padding="12" CornerRadius="8" Background="#FFF0F7FF"
                 BorderBrush="#FF9CC8F2" BorderThickness="1">
-            <TextBlock TextWrapping="Wrap">
+            <Grid>
+            <TextBlock x:Name="SearchHelpText" TextWrapping="Wrap">
                 <Run Text="只搜索已加载的桌面项目。 "/>
                 <Hyperlink x:Name="CalculatorExampleLink" Click="CalculatorExample_Click">
                     <Run Text="试试随手算"/>
@@ -35,12 +36,19 @@
                     <Run Text="算两个日期相差几天"/>
                 </Hyperlink>
             </TextBlock>
+            <DockPanel x:Name="ActiveFilterPanel" Visibility="Collapsed">
+                <Button x:Name="ClearFiltersButton" DockPanel.Dock="Right" Content="清除筛选" Margin="12,0,0,0"
+                        Click="ClearFilters_Click" ToolTip="仅清除类型、分组和标签；保留关键词与智能视图"/>
+                <TextBlock x:Name="ActiveFilterText" VerticalAlignment="Center" TextTrimming="CharacterEllipsis"/>
+            </DockPanel>
+            </Grid>
         </Border>
 
         <Grid Grid.Row="1" Margin="0,12,0,10">
             <Grid.ColumnDefinitions>
                 <ColumnDefinition Width="*"/>
                 <ColumnDefinition Width="170"/>
+                <ColumnDefinition Width="Auto"/>
             </Grid.ColumnDefinitions>
             <TextBox x:Name="QueryBox" Height="34" Padding="9,5"
                      VerticalContentAlignment="Center"
@@ -49,6 +57,31 @@
                      ToolTip="以 = 开头随手计算，Enter 复制结果；搜索时上下方向键选择，Enter 定位并返回桌面；Ctrl+Enter 打开；Shift+Enter 在资源管理器中显示；Ctrl+Shift+C 复制所选路径或计算结果；Ctrl+F 全选查询文本"/>
             <ComboBox x:Name="ViewSelector" Grid.Column="1" Margin="10,0,0,0"
                       DisplayMemberPath="Name" SelectionChanged="ViewSelector_SelectionChanged"/>
+            <Button x:Name="FilterButton" Grid.Column="2" Margin="8,0,0,0" MinWidth="74" Content="筛选"
+                    Click="Filters_Click" ToolTip="按类型、分组和完整标签组合筛选"/>
+            <Popup x:Name="FilterPopup" PlacementTarget="{Binding ElementName=FilterButton}" Placement="Bottom"
+                   StaysOpen="False" Focusable="False" Opened="FilterPopup_Opened">
+                <Border x:Name="FilterPopupContent" Width="320" Padding="14" BorderThickness="1" BorderBrush="#FF9CC8F2"
+                        Background="#FFF8FAFC" PreviewKeyDown="FilterPopup_PreviewKeyDown">
+                    <StackPanel>
+                        <TextBlock Text="组合筛选" FontSize="15" FontWeight="SemiBold"/>
+                        <TextBlock Text="条件共同生效；选项数量为全桌面数量。" TextWrapping="Wrap" Foreground="#FF64748B" Margin="0,4,0,8"/>
+                        <Label Content="类型" Target="{Binding ElementName=TypeFilterSelector}" Padding="0,4"/>
+                        <ComboBox x:Name="TypeFilterSelector" DisplayMemberPath="Display" SelectedValuePath="Value" MinHeight="28"
+                                  MaxDropDownHeight="240" SelectionChanged="FilterSelector_SelectionChanged"/>
+                        <Label Content="分组" Target="{Binding ElementName=GroupFilterSelector}" Padding="0,8,0,4"/>
+                        <ComboBox x:Name="GroupFilterSelector" DisplayMemberPath="Display" SelectedValuePath="Value" MinHeight="28"
+                                  MaxDropDownHeight="240" SelectionChanged="FilterSelector_SelectionChanged"/>
+                        <Label Content="标签" Target="{Binding ElementName=TagFilterSelector}" Padding="0,8,0,4"/>
+                        <ComboBox x:Name="TagFilterSelector" DisplayMemberPath="Display" SelectedValuePath="Value" MinHeight="28"
+                                  MaxDropDownHeight="240" SelectionChanged="FilterSelector_SelectionChanged"/>
+                        <StackPanel Orientation="Horizontal" HorizontalAlignment="Right" Margin="0,14,0,0">
+                            <Button x:Name="ClearPopupFiltersButton" Content="清除筛选" Click="ClearFilters_Click" Margin="0,0,8,0"/>
+                            <Button Content="完成" MinWidth="64" Click="CloseFilters_Click"/>
+                        </StackPanel>
+                    </StackPanel>
+                </Border>
+            </Popup>
         </Grid>
 
         <Border x:Name="LocateFeedbackCard" Grid.Row="2" Visibility="Collapsed"

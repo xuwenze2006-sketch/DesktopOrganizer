@@ -55,16 +55,16 @@ namespace DesktopOrganizer
 
         internal DesktopSearchPage SearchLoadedDesktopPage(string? text, DesktopSmartView view, int limit)
         {
-            DesktopSearchIndex index = _desktopSearchIndexCache.GetOrBuild(
-                _desktopItems,
-                _desktopCategories,
-                _appLayout);
+            DesktopSearchIndex index = GetLoadedDesktopSearchIndex();
             return index.SearchPage(new DesktopSearchRequest(
                 text,
                 view,
                 DateTimeOffset.UtcNow,
                 Limit: limit));
         }
+
+        internal DesktopSearchIndex GetLoadedDesktopSearchIndex() =>
+            _desktopSearchIndexCache.GetOrBuild(_desktopItems, _desktopCategories, _appLayout);
 
         internal bool LocateDesktopSearchResult(string displayName) =>
             LocateDesktopSearchResult(displayName, out _);

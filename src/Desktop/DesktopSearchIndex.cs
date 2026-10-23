@@ -24,7 +24,20 @@ namespace DesktopOrganizer
         DesktopSmartView View,
         DateTimeOffset UtcNow,
         int Limit = 50,
-        TimeSpan? RecentWindow = null);
+        TimeSpan? RecentWindow = null,
+        DesktopSearchFilters? Filters = null);
+
+    internal sealed record DesktopSearchFilters(string? TypeKey = null, string? GroupId = null, string? Tag = null)
+    {
+        public bool IsActive => TypeKey is not null || GroupId is not null || Tag is not null;
+    }
+
+    internal sealed record DesktopSearchFilterOption(string Value, string Name, int Count);
+
+    internal sealed record DesktopSearchFilterOptions(
+        IReadOnlyList<DesktopSearchFilterOption> Types,
+        IReadOnlyList<DesktopSearchFilterOption> Groups,
+        IReadOnlyList<DesktopSearchFilterOption> Tags);
 
     internal sealed record DesktopSearchResult(
         string DisplayName,
@@ -51,6 +64,7 @@ namespace DesktopOrganizer
     {
         private static readonly TimeSpan DefaultRecentWindow = TimeSpan.FromDays(7);
         private readonly IReadOnlyList<IndexedDesktopItem> _items;
+        private DesktopSearchFilterOptions? _filterOptions;
 
         private DesktopSearchIndex(IReadOnlyList<IndexedDesktopItem> items)
         {
@@ -119,6 +133,44 @@ namespace DesktopOrganizer
 
         public IReadOnlyList<DesktopSearchResult> Search(DesktopSearchRequest request) => SearchPage(request).Items;
 
+        public DesktopSearchFilterOptions GetFilterOptions()
+        {
+            // 按完整不可变快照生成一次；数量不受文本、智能视图或50项显示上限影响。
+            if (_filterOptions is not null) return _filterOptions;
+            var types = _items.GroupBy(item => item.TypeKey, StringComparer.OrdinalIgnoreCase)
+                .Select(group => new DesktopSearchFilterOption(group.Key,
+                    string.IsNullOrWhiteSpace(group.First().TypeDisplayName) ? "未识别类型" : group.First().TypeDisplayName,
+                    group.Count()));
+            var groups = _items.SelectMany(item => item.Groups).GroupBy(group => group.Id, StringComparer.OrdinalIgnoreCase)
+                .Select(group => new DesktopSearchFilterOption(group.Key,
+                    string.IsNullOrWhiteSpace(group.First().Name) ? "未命名分组" : group.First().Name, group.Count())).ToArray();
+            var tags = _items.SelectMany(item => item.Tags).GroupBy(tag => tag, StringComparer.OrdinalIgnoreCase)
+                .Select(group => new DesktopSearchFilterOption(group.Key, group.Key, group.Count()));
+            return _filterOptions = new DesktopSearchFilterOptions(SortOptions(types), SortOptions(DistinguishGroups(groups)), SortOptions(tags));
+        }
+
+        private static IEnumerable<DesktopSearchFilterOption> DistinguishGroups(DesktopSearchFilterOption[] options)
+        {
+            // 先保留所有原名，避免自动编号与另一个合法分组原名相撞。
+            var usedNames = options.Select(option => option.Name).ToHashSet(StringComparer.OrdinalIgnoreCase);
+            foreach (var sameName in options.GroupBy(option => option.Name, StringComparer.OrdinalIgnoreCase))
+            {
+                if (sameName.Count() == 1) { yield return sameName.First(); continue; }
+                int suffix = 1;
+                foreach (var option in sameName.OrderBy(option => option.Value, StringComparer.OrdinalIgnoreCase)
+                             .ThenBy(option => option.Value, StringComparer.Ordinal))
+                {
+                    string name;
+                    do { name = $"{option.Name}（分组 {suffix++}）"; } while (!usedNames.Add(name));
+                    yield return option with { Name = name };
+                }
+            }
+        }
+
+        private static IReadOnlyList<DesktopSearchFilterOption> SortOptions(IEnumerable<DesktopSearchFilterOption> options) =>
+            Array.AsReadOnly(options.OrderBy(option => option.Name, StringComparer.OrdinalIgnoreCase)
+                .ThenBy(option => option.Name, StringComparer.Ordinal).ThenBy(option => option.Value, StringComparer.Ordinal).ToArray());
+
         public DesktopSearchPage SearchPage(DesktopSearchRequest request)
         {
             ArgumentNullException.ThrowIfNull(request);
@@ -145,14 +197,14 @@ namespace DesktopOrganizer
             if (tokens.Count == 0)
             {
                 var results = new List<DesktopSearchResult>(limit);
-                if (request.View == DesktopSmartView.All)
+                if (request.View == DesktopSmartView.All && request.Filters?.IsActive != true)
                 {
                     for (int index = 0; index < limit; index++) results.Add(_items[index].ToResult());
                     return new DesktopSearchPage(results, _items.Count);
                 }
                 foreach (IndexedDesktopItem item in _items)
                 {
-                    if (!MatchesView(item, request.View, recentThreshold, utcNow)) continue;
+                    if (!MatchesView(item, request.View, recentThreshold, utcNow) || !MatchesFilters(item, request.Filters)) continue;
                     totalMatches++;
                     if (results.Count < limit) results.Add(item.ToResult());
                 }
@@ -165,7 +217,7 @@ namespace DesktopOrganizer
             for (int index = 0; index < _items.Count; index++)
             {
                 IndexedDesktopItem item = _items[index];
-                if (!MatchesView(item, request.View, recentThreshold, utcNow) ||
+                if (!MatchesView(item, request.View, recentThreshold, utcNow) || !MatchesFilters(item, request.Filters) ||
                     !TryScore(item, tokens, out int score)) continue;
                 totalMatches++;
                 if (best.Count < limit) best.Enqueue(index, (score, -index));
@@ -316,6 +368,26 @@ namespace DesktopOrganizer
                     utcNow),
                 _ => throw new ArgumentOutOfRangeException(nameof(view), view, "未知的智能视图。")
             };
+        }
+
+        private static bool MatchesFilters(IndexedDesktopItem item, DesktopSearchFilters? filters)
+        {
+            if (filters is null) return true;
+            if (filters.TypeKey is not null && !item.TypeKey.Equals(filters.TypeKey, StringComparison.OrdinalIgnoreCase)) return false;
+            if (filters.GroupId is not null)
+            {
+                bool found = false;
+                for (int index = 0; index < item.Groups.Count; index++)
+                    if (item.Groups[index].Id.Equals(filters.GroupId, StringComparison.OrdinalIgnoreCase)) { found = true; break; }
+                if (!found) return false;
+            }
+            if (filters.Tag is not null)
+            {
+                for (int index = 0; index < item.Tags.Count; index++)
+                    if (item.Tags[index].Equals(filters.Tag, StringComparison.OrdinalIgnoreCase)) return true;
+                return false;
+            }
+            return true;
         }
 
         private static bool IsRecent(

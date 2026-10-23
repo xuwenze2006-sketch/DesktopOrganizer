@@ -82,6 +82,11 @@ namespace DesktopOrganizer
 
         private void DesktopSearchWindow_PreviewKeyDown(object sender, KeyEventArgs e)
         {
+            if (TryDismissFilters(e.Key))
+            {
+                e.Handled = true;
+                return;
+            }
             if (TryExecuteCalculatorShortcut(e.Key, Keyboard.Modifiers, e.IsRepeat))
             {
                 e.Handled = true;
@@ -126,8 +131,12 @@ namespace DesktopOrganizer
             ViewSelector.IsEnabled = !_isCalculatorMode;
             _calculationValue = null;
             CopyCalculationButton.IsEnabled = false;
+            FilterButton.IsEnabled = !_isCalculatorMode;
             if (_isCalculatorMode)
             {
+                FilterPopup.IsOpen = false;
+                ActiveFilterPanel.Visibility = Visibility.Collapsed;
+                SearchHelpText.Visibility = Visibility.Visible;
                 _isRefreshingResults = true;
                 try
                 {
@@ -150,7 +159,11 @@ namespace DesktopOrganizer
 
             DesktopSmartView view = (ViewSelector.SelectedItem as SmartViewChoice)?.View ??
                                     DesktopSmartView.All;
-            DesktopSearchPage page = _mainWindow.SearchLoadedDesktopPage(QueryBox.Text, view, _resultLimit);
+            DesktopSearchIndex indexSnapshot = _mainWindow.GetLoadedDesktopSearchIndex();
+            RefreshFilterChoices(indexSnapshot.GetFilterOptions());
+            UpdateFilterSummary();
+            DesktopSearchPage page = indexSnapshot.SearchPage(new DesktopSearchRequest(
+                QueryBox.Text, view, DateTimeOffset.UtcNow, _resultLimit, Filters: SelectedFilters));
             List<SearchListItem> items = page.Items
                 .Select(result => new SearchListItem(result))
                 .ToList();
