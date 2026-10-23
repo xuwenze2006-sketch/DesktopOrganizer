@@ -84,6 +84,104 @@ public sealed class InboxActionIdentityTests
         }
     }
 
+    [STATestMethod]
+    public void BatchAccept_StaleRowPreservesReplacementAndRefreshesDisplayedIdentity()
+    {
+        using var fixture = new Fixture();
+        Assert.AreEqual(OriginalIdentity, fixture.Row(ItemName).ExpectedIdentity.FileId);
+        fixture.ReplaceOriginalItem();
+        string before = JsonSerializer.Serialize(fixture.Layout);
+
+        ClickAcceptAll(fixture.Window);
+
+        Assert.AreEqual(before, JsonSerializer.Serialize(fixture.Layout),
+            "旧列表上的批量接受不得消费或归组后来出现的同名文件。");
+        Assert.IsFalse(fixture.Field<bool>("_layoutDirty"));
+        Assert.AreEqual(InboxReviewState.Pending, fixture.Layout.InboxItems[ItemName].ReviewState);
+        Assert.AreEqual(ReplacementIdentity, fixture.Row(ItemName).ExpectedIdentity.FileId,
+            "拒绝旧身份后应显示新身份，供下一次显式操作确认。");
+        Assert.IsFalse(string.IsNullOrWhiteSpace(fixture.Window.StatusText.Text));
+    }
+
+    [STATestMethod]
+    public void BatchAccept_MixedRowsAppliesOnlyCurrentVisibleReliableUnprotectedItems()
+    {
+        using var fixture = new Fixture();
+        const string ready = "ready.txt";
+        const string uncertain = "uncertain.txt";
+        const string protectedName = "protected.txt";
+        const string deferred = "later.txt";
+        const string unseen = "arrived.txt";
+        fixture.AddInboxItem(ready, "volume:ready");
+        fixture.AddInboxItem(uncertain, "volume:uncertain").Reliability = ClassificationReliability.Conservative;
+        fixture.AddInboxItem(protectedName, "volume:protected");
+        fixture.AddInboxItem(deferred, "volume:deferred").ReviewState = InboxReviewState.Deferred;
+        GroupInfo manual = fixture.Layout.Groups.Single(group => group.Id == "manual");
+        manual.ItemNames.Add(protectedName);
+        manual.ManuallyAssignedItemNames.Add(protectedName);
+        fixture.Layout.FreeIcons.Remove(protectedName);
+        fixture.RefreshRows();
+        Assert.AreEqual(OriginalIdentity, fixture.Row(ItemName).ExpectedIdentity.FileId);
+
+        fixture.ReplaceOriginalItem();
+        fixture.AddInboxItem(unseen, "volume:arrived");
+        Assert.IsFalse(fixture.Window.InboxList.Items.Cast<InboxListItemView>()
+            .Any(row => row.DisplayName == unseen), "新项目尚未出现在用户看到的旧列表中。");
+        string[] survivors = [ItemName, uncertain, protectedName, deferred, unseen];
+        var beforeEntries = survivors.ToDictionary(name => name,
+            name => JsonSerializer.Serialize(fixture.Layout.InboxItems[name]));
+
+        ClickAcceptAll(fixture.Window);
+
+        CollectionAssert.AreEquivalent(survivors, fixture.Layout.InboxItems.Keys.ToArray());
+        foreach (string name in survivors)
+        {
+            Assert.AreEqual(beforeEntries[name], JsonSerializer.Serialize(fixture.Layout.InboxItems[name]), name);
+            CollectionAssert.AreEqual(new[] { "已保存" }, fixture.Layout.ItemTags[name], name);
+        }
+        GroupInfo target = fixture.Layout.Groups.Single(group => group.Id == "documents");
+        CollectionAssert.AreEqual(new[] { ready }, target.ItemNames);
+        CollectionAssert.AreEqual(new[] { protectedName }, manual.ItemNames);
+        CollectionAssert.AreEqual(new[] { protectedName }, manual.ManuallyAssignedItemNames);
+        CollectionAssert.AreEquivalent(new[] { ItemName, uncertain, deferred, unseen }, fixture.Layout.FreeIcons.Keys.ToArray());
+        CollectionAssert.AreEqual(new[] { ready }, fixture.Layout.ItemLastMovedUtcTicks.Keys.ToArray());
+        Assert.IsTrue(fixture.Field<bool>("_layoutDirty"));
+        Assert.AreEqual(ReplacementIdentity, fixture.Row(ItemName).ExpectedIdentity.FileId);
+        Assert.AreEqual("volume:arrived", fixture.Row(unseen).ExpectedIdentity.FileId);
+    }
+
+    [STATestMethod]
+    public void BatchAccept_AfterStaleRowsRefreshSecondClickAcceptsReplacement()
+    {
+        using var fixture = new Fixture();
+        fixture.ReplaceOriginalItem();
+
+        ClickAcceptAll(fixture.Window);
+
+        Assert.IsTrue(fixture.Layout.InboxItems.ContainsKey(ItemName),
+            "首次操作仅刷新旧行，替换项须等待用户再次确认。");
+        Assert.AreEqual(ReplacementIdentity, fixture.Row(ItemName).ExpectedIdentity.FileId);
+
+        ClickAcceptAll(fixture.Window);
+
+        Assert.IsFalse(fixture.Layout.InboxItems.ContainsKey(ItemName));
+        Assert.IsFalse(fixture.Layout.FreeIcons.ContainsKey(ItemName));
+        CollectionAssert.AreEqual(new[] { ItemName },
+            fixture.Layout.Groups.Single(group => group.Id == "documents").ItemNames);
+        Assert.AreEqual(ReplacementIdentity, fixture.Layout.ItemIdentities[ItemName].FileId);
+        CollectionAssert.AreEqual(new[] { "已保存" }, fixture.Layout.ItemTags[ItemName]);
+        Assert.IsTrue(fixture.Layout.ItemLastMovedUtcTicks.ContainsKey(ItemName));
+        Assert.IsTrue(fixture.Field<bool>("_layoutDirty"));
+        Assert.AreEqual(0, fixture.Window.InboxList.Items.Count);
+    }
+
+    private static void ClickAcceptAll(InboxWindow window)
+    {
+        Assert.IsTrue(window.AcceptAllReliableButton.IsEnabled,
+            "回归必须通过当前可用的批量按钮入口。");
+        window.AcceptAllReliableButton.RaiseEvent(new RoutedEventArgs(ButtonBase.ClickEvent));
+    }
+
     private static void Click(InboxWindow window, string content)
     {
         Button button = Buttons(window).Single(candidate => Equals(candidate.Content, content));
@@ -158,10 +256,45 @@ public sealed class InboxActionIdentityTests
             Assert.IsFalse(Field<bool>("_layoutDirty"));
         }
 
-        private static DesktopItemIdentityInfo Identity() => new()
+        public InboxListItemView Row(string name) => Window.InboxList.Items
+            .Cast<InboxListItemView>().Single(row => row.DisplayName == name);
+
+        public void ReplaceOriginalItem()
         {
-            LastKnownPath = @"C:\Desktop\report.txt",
-            FileId = OriginalIdentity,
+            Layout.InboxItems[ItemName].Identity.FileId = ReplacementIdentity;
+            Layout.ItemIdentities[ItemName].FileId = ReplacementIdentity;
+            Assert.AreEqual(OriginalIdentity, Row(ItemName).ExpectedIdentity.FileId,
+                "模型身份更新不能同时改写窗口的旧行快照。");
+        }
+
+        public InboxItemInfo AddInboxItem(string name, string fileId)
+        {
+            var entry = new InboxItemInfo
+            {
+                Identity = Identity(name, fileId),
+                DetectedUtc = DateTime.UnixEpoch,
+                UpdatedUtc = DateTime.UnixEpoch,
+                ReviewState = InboxReviewState.Pending,
+                Reliability = ClassificationReliability.Reliable,
+                SuggestedCategoryKey = "documents",
+                SuggestedCategoryName = "文档",
+                SuggestedCategoryOrder = 40,
+                MatchReason = "扩展名 .txt"
+            };
+            Layout.InboxItems[name] = entry;
+            Layout.ItemIdentities[name] = Identity(name, fileId);
+            Layout.ItemTags[name] = ["已保存"];
+            Layout.FreeIcons[name] = new IconPosition { X = 600, Y = 80 + Layout.FreeIcons.Count * 90 };
+            return entry;
+        }
+
+        public void RefreshRows() => typeof(InboxWindow).GetMethod("Refresh", PrivateInstance)!
+            .Invoke(Window, [null, null, null]);
+
+        private static DesktopItemIdentityInfo Identity(string name = ItemName, string fileId = OriginalIdentity) => new()
+        {
+            LastKnownPath = $@"C:\Desktop\{name}",
+            FileId = fileId,
             CreationTimeUtcTicks = DateTime.UnixEpoch.Ticks
         };
 

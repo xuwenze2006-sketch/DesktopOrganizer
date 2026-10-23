@@ -163,7 +163,12 @@ namespace DesktopOrganizer
             return true;
         }
 
-        internal bool TryAcceptPendingReliableInboxSuggestions(out string message)
+        internal bool TryAcceptPendingReliableInboxSuggestions(out string message) =>
+            TryAcceptPendingReliableInboxSuggestions(GetInboxItems(), out message);
+
+        internal bool TryAcceptPendingReliableInboxSuggestions(
+            IReadOnlyList<InboxListItemView> expectedItems,
+            out string message)
         {
             IReadOnlyList<InboxAcceptancePlan> plans =
                 InboxQueueManager.PlanAutomaticAcceptances(
@@ -178,10 +183,19 @@ namespace DesktopOrganizer
                 return false;
             }
 
-            int acceptedCount = ApplyInboxAcceptancePlans(plans);
+            var expectedIdentities = expectedItems.ToDictionary(
+                item => item.DisplayName,
+                item => item.ExpectedIdentity,
+                StringComparer.OrdinalIgnoreCase);
+            List<InboxAcceptancePlan> currentDisplayedPlans = plans
+                .Where(plan => expectedIdentities.TryGetValue(
+                    plan.DisplayName, out DesktopItemIdentityInfo? expectedIdentity) &&
+                    IsCurrentInboxItem(plan.DisplayName, expectedIdentity))
+                .ToList();
+            int acceptedCount = ApplyInboxAcceptancePlans(currentDisplayedPlans);
             if (acceptedCount == 0)
             {
-                message = "建议对应的项目身份已经变化，本次未修改收件箱或布局。";
+                message = "建议对应的项目状态已变化或尚未显示，本次未修改收件箱或布局。";
                 StatusText.Text = message;
                 return false;
             }

@@ -175,12 +175,14 @@ namespace DesktopOrganizer
                 return;
             }
 
-            List<string> previousDisplayOrder = InboxList.Items
+            List<InboxListItemView> displayedItems = InboxList.Items
                 .Cast<InboxListItemView>()
+                .ToList();
+            List<string> previousDisplayOrder = displayedItems
                 .Select(item => item.DisplayName)
                 .ToList();
             int selectedIndex = InboxList.SelectedIndex;
-            _ = _mainWindow.TryAcceptPendingReliableInboxSuggestions(out string message);
+            _ = _mainWindow.TryAcceptPendingReliableInboxSuggestions(displayedItems, out string message);
             Refresh(
                 fallbackIndex: selectedIndex,
                 previousDisplayOrder: previousDisplayOrder);
