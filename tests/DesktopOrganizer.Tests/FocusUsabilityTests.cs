@@ -1,6 +1,7 @@
 using System.Reflection;
 using System.Windows;
 using System.Windows.Controls;
+using System.Windows.Threading;
 
 namespace DesktopOrganizer.Tests;
 
@@ -232,6 +233,97 @@ public sealed class FocusUsabilityTests
         }
         finally { window.DisposeFocusCountdown(); }
     }
+
+    [STATestMethod]
+    [DataRow(false)]
+    [DataRow(true)]
+    public void DirectMinuteEntry_HoldsPanelOpenUntilAcceptedOrCancelled(bool accepted)
+    {
+        var window = CreateExpandedFocus();
+        try
+        {
+            var collapse = CollapseTimer(window);
+            Assert.IsTrue(collapse.IsEnabled);
+            Edit(window, dialog =>
+            {
+                Assert.IsFalse(collapse.IsEnabled, "Entering minutes must suspend the pending automatic collapse.");
+                InvokePanelMethod(window, "ScheduleControlPanelAutoCollapse"); // Pointer leaves for the dialog.
+                Assert.IsFalse(collapse.IsEnabled);
+                InvokePanelMethod(window, "ControlPanelAutoCollapseTimer_Tick", null, EventArgs.Empty);
+                Assert.AreEqual(Visibility.Visible, window.ExpandedCommands.Visibility);
+                SetResult(dialog, "97");
+                return accepted;
+            });
+            Assert.AreEqual(Visibility.Visible, window.ExpandedCommands.Visibility);
+            Assert.AreEqual(accepted ? 97d : 30d, window.FocusDurationSlider.Value);
+            Assert.AreEqual(Visibility.Visible, window.FocusCustomStartButton.Visibility);
+            Assert.AreEqual(Visibility.Collapsed, window.FocusStatusButton.Visibility);
+            Assert.IsFalse(LayoutDirty(window));
+            Assert.IsTrue(collapse.IsEnabled, "The normal automatic collapse rule resumes after the editor closes.");
+            InvokePanelMethod(window, "ControlPanelAutoCollapseTimer_Tick", null, EventArgs.Empty);
+            Assert.AreEqual(Visibility.Collapsed, window.ExpandedCommands.Visibility);
+        }
+        finally { CollapseTimer(window).Stop(); window.DisposeFocusCountdown(); }
+    }
+
+    [STATestMethod]
+    public void DirectMinuteEntry_RejectsReentryAndAllowsEditingAgainAfterFailure()
+    {
+        var window = CreateExpandedFocus();
+        try
+        {
+            int nestedCalls = 0;
+            Assert.ThrowsExactly<InvalidOperationException>(() => Edit(window, _ =>
+            {
+                Edit(window, nested => { nestedCalls++; return false; });
+                throw new InvalidOperationException("test presenter failure");
+            }));
+            Assert.AreEqual(0, nestedCalls, "A pending click must not open a second editor.");
+            Assert.IsTrue(CollapseTimer(window).IsEnabled);
+            Edit(window, dialog => { SetResult(dialog, "41"); return true; });
+            Assert.AreEqual(41d, window.FocusDurationSlider.Value);
+            Assert.AreEqual("41:00", window.FocusTimeText.Text);
+        }
+        finally { CollapseTimer(window).Stop(); window.DisposeFocusCountdown(); }
+    }
+
+    [STATestMethod]
+    [DataRow("closing")]
+    [DataRow("disposed")]
+    [DataRow("hidden")]
+    public void DirectMinuteEntry_ExitDoesNotRestartCollapseOrReopenHiddenPanel(string change)
+    {
+        var window = CreateExpandedFocus();
+        try
+        {
+            Edit(window, _ =>
+            {
+                if (change == "closing") typeof(MainWindow).GetField("_isClosing", BindingFlags.Instance | BindingFlags.NonPublic)!.SetValue(window, true);
+                else if (change == "disposed") window.DisposeFocusCountdown();
+                else window.ControlPanel.Visibility = Visibility.Collapsed;
+                return false;
+            });
+            Assert.IsFalse(CollapseTimer(window).IsEnabled);
+            if (change == "hidden") Assert.AreEqual(Visibility.Collapsed, window.ControlPanel.Visibility);
+            Assert.AreEqual(30d, window.FocusDurationSlider.Value);
+        }
+        finally { CollapseTimer(window).Stop(); window.DisposeFocusCountdown(); }
+    }
+
+    private static MainWindow CreateExpandedFocus()
+    {
+        var window = new MainWindow(false);
+        window.ControlPanel.Visibility = Visibility.Visible;
+        Click(window.PanelExpanderButton);
+        window.ControlPanelTabs.SelectedItem = window.FocusCommandTab;
+        return window;
+    }
+
+    private static DispatcherTimer CollapseTimer(MainWindow window) => (DispatcherTimer)typeof(MainWindow)
+        .GetField("_controlPanelAutoCollapseTimer", BindingFlags.Instance | BindingFlags.NonPublic)!.GetValue(window)!;
+
+    private static void InvokePanelMethod(MainWindow window, string name, params object?[] args) =>
+        typeof(MainWindow).GetMethod(name, BindingFlags.Instance | BindingFlags.NonPublic)!.Invoke(window, args);
 
     private static void Edit(MainWindow window, Func<SimpleInputDialog, bool?> presenter)
     {

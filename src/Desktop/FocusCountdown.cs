@@ -76,9 +76,11 @@ internal sealed class FocusCountdown(TimeProvider? timeProvider = null)
         else if (State == FocusCountdownState.Paused) Resume();
     }
 
-    public void Reset()
+    public void Reset(bool preserveCompletion = false)
     {
         Refresh();
+        // 在最后一次时间读取后决定去向，避免到期与结束操作交错时丢失完成页。
+        if (preserveCompletion && State == FocusCountdownState.Completed) return;
         State = FocusCountdownState.Idle;
         IsBreak = false;
         Duration = Remaining = TimeSpan.FromMinutes(25);

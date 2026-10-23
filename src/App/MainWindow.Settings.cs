@@ -832,6 +832,7 @@ namespace DesktopOrganizer
         {
             _controlPanelAutoCollapseTimer.Stop();
             if (_appLayout.AutoCollapseControlPanel &&
+                !_isEditingFocusDuration &&
                 _commandsExpanded &&
                 ControlPanel.Visibility == Visibility.Visible &&
                 !ControlPanel.IsMouseOver &&
@@ -845,6 +846,7 @@ namespace DesktopOrganizer
         {
             _controlPanelAutoCollapseTimer.Stop();
             if (_appLayout.AutoCollapseControlPanel &&
+                !_isEditingFocusDuration &&
                 _commandsExpanded &&
                 ControlPanel.Visibility == Visibility.Visible &&
                 !ControlPanel.IsMouseOver &&

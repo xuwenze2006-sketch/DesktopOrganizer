@@ -47,27 +47,83 @@ public sealed class FocusCountdownUiTests
     }
 
     [STATestMethod]
-    public void EndingAfterDeadlineBeforeTimerTick_PreservesCompletedRoundAndRestoresControls()
+    [DataRow(false, false)]
+    [DataRow(false, true)]
+    [DataRow(true, false)]
+    [DataRow(true, true)]
+    public void EndingAfterDeadlineBeforeTimerTick_KeepsCompletionActions(bool rest, bool confirming)
     {
         var clock = new ManualFocusTimeProvider();
         var window = new MainWindow(false, focusTimeProvider: clock);
         try
         {
-            Click(window.Focus25Button);
-            clock.Advance(TimeSpan.FromMinutes(25));
+            Click(rest ? window.FocusBreakButton : window.Focus25Button);
+            clock.Advance(TimeSpan.FromMinutes(rest ? 5 : 25) - TimeSpan.FromSeconds(1));
+            if (confirming) Click(window.FocusResetButton);
+            clock.Advance(TimeSpan.FromSeconds(1));
 
             Click(window.FocusResetButton);
 
-            Assert.AreEqual("本次已完成 1 轮专注", window.FocusRoundsText.Text);
-            Assert.AreEqual("30:00", window.FocusTimeText.Text);
-            Assert.AreEqual(Visibility.Collapsed, window.FocusStatusButton.Visibility);
-            Assert.IsTrue(window.FocusPresets.IsEnabled);
-            Assert.IsTrue(window.FocusCustomControls.IsEnabled);
-            Assert.IsFalse(window.FocusResetButton.IsEnabled);
+            Assert.AreEqual($"本次已完成 {(rest ? 0 : 1)} 轮专注", window.FocusRoundsText.Text);
+            Assert.AreEqual("00:00", window.FocusTimeText.Text);
+            Assert.AreEqual(Visibility.Visible, window.FocusStatusButton.Visibility);
+            Assert.AreEqual(Visibility.Visible, window.FocusCompletionActions.Visibility);
+            Assert.AreEqual("另选时长", window.FocusResetButton.Content);
+            Assert.AreEqual(Visibility.Collapsed, window.FocusPauseButton.Visibility);
             Assert.IsFalse(GetTimer(window).IsEnabled);
             Assert.IsFalse((bool)typeof(MainWindow).GetField("_layoutDirty", BindingFlags.Instance | BindingFlags.NonPublic)!.GetValue(window)!);
+            // Only an explicit action from the completed view returns to duration settings.
+            Click(window.FocusResetButton);
+            Assert.AreEqual("30:00", window.FocusTimeText.Text);
+            Assert.AreEqual(Visibility.Collapsed, window.FocusCompletionActions.Visibility);
+            Assert.AreEqual(Visibility.Visible, window.FocusCustomControls.Visibility);
         }
         finally { window.DisposeFocusCountdown(); }
+    }
+
+    [STATestMethod]
+    [DataRow(false)]
+    [DataRow(true)]
+    public void ConfirmingEnd_CrossingDeadlineInsideClickKeepsCompletion(bool rest)
+    {
+        var clock = new AdvancingReadClock();
+        int sounds = 0;
+        var window = new MainWindow(false, focusTimeProvider: clock, playFocusSound: () => sounds++);
+        try
+        {
+            window.FocusSoundToggle.IsChecked = true;
+            Click(rest ? window.FocusBreakButton : window.Focus25Button);
+            Click(window.FocusResetButton);
+            Assert.AreEqual("确认结束", window.FocusResetButton.Content);
+            clock.Timestamp = TimeSpan.FromMinutes(rest ? 5 : 25).Ticks - TimeSpan.TicksPerMillisecond * 10;
+            clock.Step = TimeSpan.TicksPerMillisecond * 10;
+
+            Click(window.FocusResetButton);
+
+            Assert.AreEqual(1, sounds);
+            Assert.AreEqual("00:00", window.FocusTimeText.Text);
+            Assert.AreEqual(Visibility.Visible, window.FocusCompletionActions.Visibility);
+            Assert.AreEqual($"本次已完成 {(rest ? 0 : 1)} 轮专注", window.FocusRoundsText.Text);
+            window.RefreshFocusCountdown();
+            Assert.AreEqual(1, sounds);
+            Click(window.FocusNextFocusButton);
+            Assert.AreEqual(rest ? "30:00" : "25:00", window.FocusTimeText.Text);
+            Assert.AreEqual(Visibility.Collapsed, window.FocusCompletionActions.Visibility);
+        }
+        finally { window.DisposeFocusCountdown(); }
+    }
+
+    private sealed class AdvancingReadClock : TimeProvider
+    {
+        public long Timestamp { get; set; }
+        public long Step { get; set; }
+        public override long TimestampFrequency => TimeSpan.TicksPerSecond;
+        public override long GetTimestamp()
+        {
+            long current = Timestamp;
+            Timestamp += Step;
+            return current;
+        }
     }
 
     [STATestMethod]

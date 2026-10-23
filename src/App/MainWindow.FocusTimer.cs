@@ -10,6 +10,7 @@ public partial class MainWindow
     private bool _focusTimerDisposed;
     private int? _lastFocusMinutes;
     private bool _focusEndConfirmation;
+    private bool _isEditingFocusDuration;
 
     private void FocusCountdown_Completed()
     {
@@ -64,14 +65,24 @@ public partial class MainWindow
 
     internal void EditFocusDuration(Func<SimpleInputDialog, bool?>? confirm = null)
     {
-        if (!CanEditFocusDuration) return;
-        SimpleInputDialog dialog = CreateInputDialog("输入专注分钟数（1–180）：",
-            SelectedFocusMinutes.ToString(CultureInfo.InvariantCulture));
-        dialog.Title = "设置专注时长";
-        dialog.ConfigureValidation(text => TryParseFocusMinutes(text, out _), "请输入 1–180 之间的整数分钟。");
-        if ((confirm != null ? confirm(dialog) : dialog.ShowDialog()) == true &&
-            CanEditFocusDuration && TryParseFocusMinutes(dialog.ResultText, out int minutes))
-            FocusDurationSlider.Value = minutes;
+        if (_isEditingFocusDuration || !CanEditFocusDuration) return;
+        _isEditingFocusDuration = true;
+        _controlPanelAutoCollapseTimer.Stop();
+        try
+        {
+            SimpleInputDialog dialog = CreateInputDialog("输入专注分钟数（1–180）：",
+                SelectedFocusMinutes.ToString(CultureInfo.InvariantCulture));
+            dialog.Title = "设置专注时长";
+            dialog.ConfigureValidation(text => TryParseFocusMinutes(text, out _), "请输入 1–180 之间的整数分钟。");
+            if ((confirm != null ? confirm(dialog) : dialog.ShowDialog()) == true &&
+                CanEditFocusDuration && TryParseFocusMinutes(dialog.ResultText, out int minutes))
+                FocusDurationSlider.Value = minutes;
+        }
+        finally
+        {
+            _isEditingFocusDuration = false;
+            if (!_isClosing && !_focusTimerDisposed) ScheduleControlPanelAutoCollapse();
+        }
     }
 
     private static bool TryParseFocusMinutes(string text, out int minutes) =>
@@ -143,13 +154,15 @@ public partial class MainWindow
     private void FocusReset_Click(object sender, RoutedEventArgs e)
     {
         if (_isClosing || _focusTimerDisposed) return;
+        bool wasCompleted = _focusCountdown.State == FocusCountdownState.Completed;
         _focusCountdown.Refresh();
         if ((_focusCountdown.State is FocusCountdownState.Running or FocusCountdownState.Paused) && !_focusEndConfirmation)
             _focusEndConfirmation = true;
         else if (_focusCountdown.State != FocusCountdownState.Idle)
         {
             _focusEndConfirmation = false;
-            _focusCountdown.Reset();
+            // 结束本轮时自然完成优先；只有完成页的“另选时长”才清掉完成状态。
+            _focusCountdown.Reset(preserveCompletion: !wasCompleted);
         }
         RefreshFocusCountdown();
     }
