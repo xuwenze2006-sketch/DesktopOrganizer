@@ -650,6 +650,27 @@ namespace DesktopOrganizer
                    first.IsDirectory == second.IsDirectory;
         }
 
+        private bool HasUnreadableKnownDesktopIdentity(
+            IReadOnlyDictionary<string, DesktopItemIdentityInfo> identities)
+        {
+            foreach ((string name, DesktopItemIdentityInfo identity) in identities)
+            {
+                if (identity.Kind == DesktopItemKind.FileSystem &&
+                    string.IsNullOrWhiteSpace(identity.FileId) &&
+                    _appLayout.ItemIdentities.TryGetValue(name, out DesktopItemIdentityInfo? previous) &&
+                    previous is { Kind: DesktopItemKind.FileSystem } &&
+                    !string.IsNullOrWhiteSpace(previous.FileId) &&
+                    PathsEqual(previous.LastKnownPath, identity.LastKnownPath))
+                {
+                    // A replacement can remain enumerable while its identity cannot be read.
+                    // Accepting old ID -> no ID -> new ID would bridge two different files by path.
+                    return true;
+                }
+            }
+
+            return false;
+        }
+
         private bool ReplacePersistedDesktopIdentities(
             IReadOnlyDictionary<string, DesktopItemIdentityInfo> identities)
         {

@@ -1064,15 +1064,19 @@ namespace DesktopOrganizer
             }
         }
 
-        private void RejectIncompleteDesktopSnapshot(DesktopScanSnapshot snapshot)
+        private void RejectIncompleteDesktopSnapshot(
+            DesktopScanSnapshot snapshot, bool identityReadIncomplete = false)
         {
             _desktopScanUnavailable = true;
-            StatusText.Text = "桌面暂时无法完整读取，已保留原布局；悬停查看位置";
+            StatusText.Text = identityReadIncomplete
+                ? "部分项目暂时无法确认身份，已保留原布局；稍后重试或按 F5 刷新"
+                : "桌面暂时无法完整读取，已保留原布局；悬停查看位置";
             SetStatusDetails(GetDesktopPathDescription());
             int failureCount = Interlocked.Increment(ref _consecutiveIncompleteScans);
             _diagnostics.Log(
                 $"SCAN incomplete physical={snapshot.PhysicalScanComplete}, " +
-                $"shell={snapshot.ShellScanComplete}, consecutive={failureCount}");
+                $"shell={snapshot.ShellScanComplete}, identityReadIncomplete={identityReadIncomplete}, " +
+                $"consecutive={failureCount}");
 
             if (_isSafeModeActive)
             {
@@ -1162,6 +1166,12 @@ namespace DesktopOrganizer
                     if (!snapshot.PhysicalScanComplete)
                     {
                         RejectIncompleteDesktopSnapshot(snapshot);
+                        return;
+                    }
+                    if (HasUnreadableKnownDesktopIdentity(snapshot.Identities))
+                    {
+                        // Keep all consumers on the last reliable snapshot, including inbox and rules.
+                        RejectIncompleteDesktopSnapshot(snapshot, identityReadIncomplete: true);
                         return;
                     }
                     bool recovered = _desktopScanUnavailable;

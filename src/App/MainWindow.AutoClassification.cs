@@ -103,6 +103,11 @@ namespace DesktopOrganizer
                     RejectIncompleteDesktopSnapshot(snapshot);
                     return;
                 }
+                if (HasUnreadableKnownDesktopIdentity(snapshot.Identities))
+                {
+                    RejectIncompleteDesktopSnapshot(snapshot, identityReadIncomplete: true);
+                    return;
+                }
 
                 Dictionary<DesktopCategoryDefinition, List<string>> plan = BuildAutoClassificationPreviewPlan(snapshot);
                 int candidateCount = plan.Values.Sum(names => names.Count);
@@ -158,6 +163,11 @@ namespace DesktopOrganizer
                 if (!verifiedSnapshot.PhysicalScanComplete || !verifiedSnapshot.ShellScanComplete)
                 {
                     RejectIncompleteDesktopSnapshot(verifiedSnapshot);
+                    return;
+                }
+                if (HasUnreadableKnownDesktopIdentity(verifiedSnapshot.Identities))
+                {
+                    RejectIncompleteDesktopSnapshot(verifiedSnapshot, identityReadIncomplete: true);
                     return;
                 }
 
