@@ -1,4 +1,5 @@
 using Microsoft.VisualStudio.TestTools.UnitTesting;
+using System.IO;
 using System.Reflection;
 using System.Windows;
 using System.Windows.Controls;
@@ -1798,6 +1799,7 @@ public sealed class SmartLayoutUndoTests
     [STATestMethod]
     public void RestoreLayoutAfterUndo_RecreatedCurrentGroupInvalidatesUndoBeforeOverlap()
     {
+        string testDirectory = Path.Combine(Path.GetTempPath(), "DesktopOrganizer.Tests", "workspace-undo-" + Guid.NewGuid().ToString("N"));
         var window = new MainWindow(startQuietly: false);
         DispatcherTimer layoutSaveTimer = GetField<DispatcherTimer>(window, "_layoutSaveTimer");
         try
@@ -1830,7 +1832,8 @@ public sealed class SmartLayoutUndoTests
                 window,
                 activeWorkspaceId,
                 itemName,
-                restoredGroupId);
+                restoredGroupId,
+                testDirectory);
 
             bool currentWorkspaceRestored = (bool)(InvokePrivateMethod(
                 window,
@@ -1860,12 +1863,17 @@ public sealed class SmartLayoutUndoTests
         finally
         {
             layoutSaveTimer.Stop();
+            string cleanupPath = Path.GetFullPath(testDirectory);
+            string testRoot = Path.GetFullPath(Path.Combine(Path.GetTempPath(), "DesktopOrganizer.Tests")) + Path.DirectorySeparatorChar;
+            Assert.IsTrue(cleanupPath.StartsWith(testRoot, StringComparison.OrdinalIgnoreCase));
+            if (Directory.Exists(cleanupPath)) Directory.Delete(cleanupPath, recursive: true);
         }
     }
 
     [STATestMethod]
     public void RestoreLayoutAfterUndo_InactiveWorkspaceOnlyPreservesSmartLayoutUndo()
     {
+        string testDirectory = Path.Combine(Path.GetTempPath(), "DesktopOrganizer.Tests", "workspace-undo-" + Guid.NewGuid().ToString("N"));
         var window = new MainWindow(startQuietly: false);
         DispatcherTimer layoutSaveTimer = GetField<DispatcherTimer>(window, "_layoutSaveTimer");
         try
@@ -1899,7 +1907,8 @@ public sealed class SmartLayoutUndoTests
                 window,
                 inactiveWorkspaceId,
                 itemName,
-                restoredGroupId);
+                restoredGroupId,
+                testDirectory);
 
             bool currentWorkspaceRestored = (bool)(InvokePrivateMethod(
                 window,
@@ -1919,6 +1928,10 @@ public sealed class SmartLayoutUndoTests
         finally
         {
             layoutSaveTimer.Stop();
+            string cleanupPath = Path.GetFullPath(testDirectory);
+            string testRoot = Path.GetFullPath(Path.Combine(Path.GetTempPath(), "DesktopOrganizer.Tests")) + Path.DirectorySeparatorChar;
+            Assert.IsTrue(cleanupPath.StartsWith(testRoot, StringComparison.OrdinalIgnoreCase));
+            if (Directory.Exists(cleanupPath)) Directory.Delete(cleanupPath, recursive: true);
         }
     }
 
@@ -2308,8 +2321,14 @@ public sealed class SmartLayoutUndoTests
         MainWindow window,
         string workspaceId,
         string itemName,
-        string groupId)
+        string groupId,
+        string testDirectory)
     {
+        Directory.CreateDirectory(testDirectory);
+        string sourcePath = Path.Combine(testDirectory, itemName);
+        File.WriteAllText(sourcePath, "restored original item");
+        Assert.IsTrue(FileOperationIdentityGuard.TryCapture(sourcePath, out string itemIdentity),
+            "临时原项必须具有可核验的真实文件身份。");
         var groupSnapshot = new FileOperationGroupSnapshot
         {
             Id = groupId,
@@ -2336,10 +2355,10 @@ public sealed class SmartLayoutUndoTests
             Kind = FileOperationJournalKind.MoveIntoFolder,
             State = FileOperationJournalState.Succeeded,
             DisplayName = itemName,
-            SourcePath = $@"C:\Desktop\{itemName}",
-            DestinationPath = $@"C:\Desktop\Archive\{itemName}",
-            ExpectedIdentity = "identity",
-            ResultIdentity = "identity",
+            SourcePath = sourcePath,
+            DestinationPath = Path.Combine(testDirectory, "Archive", itemName),
+            ExpectedIdentity = itemIdentity,
+            ResultIdentity = itemIdentity,
             LayoutSnapshot = new FileOperationLayoutSnapshot
             {
                 SourceWorkspaceId = workspaceId,

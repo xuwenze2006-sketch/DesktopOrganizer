@@ -639,9 +639,10 @@ public sealed class PhysicalFolderDropTests
     }
 
     [STATestMethod]
-    [DataRow(false)]
-    [DataRow(true)]
-    public void Undo_ReplacementCannotInheritRestoredMetadata(bool replaceBeforeUiCompletion)
+    [DataRow(false, false)]
+    [DataRow(true, false)]
+    [DataRow(true, true)]
+    public void Undo_ReplacementCannotInheritRestoredMetadata(bool replaceBeforeUiCompletion, bool namedWorkspaces)
     {
         using var readGate = new ManualResetEventSlim(true);
         using var fixture = new CompletionFixture(() =>
@@ -661,9 +662,37 @@ public sealed class PhysicalFolderDropTests
             Identity = originalIdentity, ReviewState = InboxReviewState.Deferred,
             DetectedUtc = detected, UpdatedUtc = detected
         };
+        fixture.Layout.Groups.Single().ManuallyAssignedItemNames.Add(name);
+        fixture.Layout.Workspaces.Clear();
+        fixture.Layout.ActiveWorkspaceId = null;
+        if (namedWorkspaces)
+        {
+            Assert.IsTrue(fixture.Window.TryCreateWorkspace("原分组工作区", out string createError), createError);
+            fixture.Layout.Workspaces.Add(new WorkspaceProfileInfo
+            {
+                Id = "saved-free-position", Name = "其他工作区的原位置",
+                Layout = new WorkspaceLayoutState
+                {
+                    FreeIcons = new Dictionary<string, IconPosition> { [name] = new() { X = 173, Y = 287 } },
+                    AutoClassificationOriginalPositions = new Dictionary<string, IconPosition>
+                    {
+                        [name] = new() { X = 193, Y = 307 }
+                    }
+                }
+            });
+        }
         fixture.DetachGroupedSource();
         fixture.Complete((_, _, _, _, _) => MessageBoxResult.OK);
         fixture.WaitForOperationsAndRefresh();
+        AssertReplacementHasNoRestoredPlacement(fixture, beforeRefresh: true);
+        if (namedWorkspaces)
+        {
+            FileOperationLayoutSnapshot snapshot = fixture.Field<FileOperationJournalData>("_fileOperationJournal")
+                .Entries.Single(entry => entry.Kind == FileOperationJournalKind.MoveIntoFolder).LayoutSnapshot!;
+            Assert.HasCount(2, snapshot.WorkspacePlacements, "必须实际捕获活动分组和另一个工作区的自由位置。");
+            Assert.AreEqual(173d, snapshot.WorkspacePlacements.Single(placement =>
+                placement.WorkspaceId == "saved-free-position").FreePosition!.X);
+        }
         readGate.Reset();
         try
         {
@@ -684,10 +713,13 @@ public sealed class PhysicalFolderDropTests
             File.Move(fixture.SourcePath, Path.Combine(fixture.Root, "returned-original.txt"));
             File.WriteAllText(fixture.SourcePath, "replacement content");
             fixture.PumpForegroundUntil(() => fixture.Field<int>("_fileOperationCount") == 0);
+            Assert.AreEqual("replacement content", File.ReadAllText(fixture.SourcePath));
+            Assert.AreEqual("source content", File.ReadAllText(Path.Combine(fixture.Root, "returned-original.txt")));
             if (replaceBeforeUiCompletion)
             {
                 Assert.IsFalse(fixture.Layout.ItemTags.ContainsKey(name), "身份不匹配时，回填阶段就不能恢复旧标签。");
                 Assert.IsFalse(fixture.Layout.ItemIdentities.ContainsKey(name), "不能把替换文件认领为已撤销原项。");
+                AssertReplacementHasNoRestoredPlacement(fixture, beforeRefresh: true);
             }
         }
         finally
@@ -705,6 +737,31 @@ public sealed class PhysicalFolderDropTests
         Assert.IsFalse(fixture.Layout.ItemLastMovedUtcTicks.ContainsKey(name));
         Assert.AreEqual(InboxReviewState.Pending, fixture.Layout.InboxItems[name].ReviewState);
         Assert.IsTrue(fixture.Layout.InboxItems[name].DetectedUtc > detected);
+        if (replaceBeforeUiCompletion)
+            AssertReplacementHasNoRestoredPlacement(fixture, beforeRefresh: false);
+    }
+
+    private static void AssertReplacementHasNoRestoredPlacement(CompletionFixture fixture, bool beforeRefresh)
+    {
+        const string name = CompletionFixture.SourceName;
+        GroupInfo originalGroup = fixture.Layout.Groups.Single(group => group.Id == "nonempty");
+        CollectionAssert.AreEqual(new[] { "before.txt", "after.txt" }, originalGroup.ItemNames,
+            "撤销身份核验失败时，替换文件不得插回原手工分组。");
+        Assert.IsFalse(originalGroup.ManuallyAssignedItemNames.Contains(name));
+        Assert.IsFalse(fixture.Layout.AutoClassificationOriginalPositions.ContainsKey(name),
+            "拒绝回填必须同时保留旧自动分类原位已移除的状态。");
+        if (beforeRefresh)
+            Assert.IsFalse(fixture.Layout.FreeIcons.ContainsKey(name), "回填阶段不得给替换文件还原旧自由位置。");
+        foreach (WorkspaceProfileInfo workspace in fixture.Layout.Workspaces)
+        {
+            Assert.IsTrue(workspace.Layout.Groups.All(group =>
+                !group.ItemNames.Contains(name) && !group.ManuallyAssignedItemNames.Contains(name)),
+                "其他工作区也不能重新继承旧文件的分组归属。");
+            Assert.IsFalse(workspace.Layout.AutoClassificationOriginalPositions.ContainsKey(name));
+            if (workspace.Id == "saved-free-position")
+                Assert.IsFalse(workspace.Layout.FreeIcons.ContainsKey(name),
+                    "非活动工作区的旧自由坐标不得恢复给替换文件。");
+        }
     }
 
     private sealed class CompletionFixture : IDisposable

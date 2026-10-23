@@ -1070,7 +1070,16 @@ namespace DesktopOrganizer
                 _fileMoveHistory.RemoveFirst();
             }
             UpdateUndoFileMoveButton();
-            RestoreItemMetadataAfterUndo(record);
+            DesktopItemIdentityInfo restoredIdentity = CreateDesktopItemIdentity(
+                record.SourcePath, out bool? knownIsDirectory);
+            if (!knownIsDirectory.HasValue || string.IsNullOrWhiteSpace(restoredIdentity.FileId) ||
+                !string.Equals(restoredIdentity.FileId, record.ItemIdentity, StringComparison.Ordinal))
+            {
+                _diagnostics.Log($"UNDO_MOVE layout restore skipped: source identity changed or unavailable path={record.SourcePath}");
+                return false;
+            }
+
+            RestoreItemMetadataAfterUndo(record, restoredIdentity);
             bool workspaceRestoreHandled = RestoreWorkspacePlacementsAfterUndo(
                 record,
                 out bool currentWorkspaceRestored);
