@@ -350,6 +350,52 @@ public sealed class DesktopPetLibraryTests
     }
 
     [STATestMethod]
+    public void AnimationImport_SharedSheetWithDifferentCasing_ImportsAndReloadsWithinPixelBudget()
+    {
+        using var f = new Files();
+        string png = f.Image("actions.png", 4096, 4096);
+        (string Name, string Sheet, int Milliseconds)[] actions = [("idle", "actions.png", 120),
+            ("wave", "Actions.png", 240), ("touchStart", "ACTIONS.png", 360)];
+        string manifest = Path.Combine(f.Source, "manifest.json");
+        File.WriteAllText(manifest, JsonSerializer.Serialize(new { cellSize = 32, columns = 128,
+            clips = actions.ToDictionary(a => a.Name, a => new { sheet = a.Sheet,
+                frames = new[] { new { index = 0, milliseconds = a.Milliseconds } } }) }));
+        var library = new DesktopPetLibrary(f.Library);
+        var asset = library.Import(manifest, "character");
+        foreach (var loaded in new[] { library, new DesktopPetLibrary(f.Library) })
+        {
+            Assert.IsNull(loaded.LoadWarning);
+            Assert.AreEqual(asset, loaded.Assets.Single());
+            foreach (var action in actions)
+            {
+                var clip = loaded.GetClip(asset.Id, action.Name);
+                Assert.AreEqual(32, clip.Frames[0].Image.PixelWidth);
+                Assert.AreEqual(action.Milliseconds, clip.Milliseconds[0]);
+            }
+        }
+        Assert.IsTrue(File.Exists(png) && File.Exists(manifest), "导入和重载不得删除源素材。");
+    }
+
+    [STATestMethod]
+    public void AnimationImport_DistinctSheetsExceedPixelBudget_RollsBackAndPreservesSources()
+    {
+        using var f = new Files();
+        string[] actions = ["idle", "wave", "touchStart"];
+        string[] sources = actions.Select(name => f.Image(name + ".png", 4096, 4096)).ToArray();
+        string manifest = Path.Combine(f.Source, "manifest.json");
+        File.WriteAllText(manifest, JsonSerializer.Serialize(new { cellSize = 32, columns = 128,
+            clips = actions.ToDictionary(name => name, name => new { sheet = name + ".png",
+                frames = new[] { new { index = 0, milliseconds = 120 } } }) }));
+        var library = new DesktopPetLibrary(f.Library);
+        var before = library.ReadSnapshot();
+        Assert.Throws<InvalidDataException>(() => library.Import(manifest, "character"));
+        Assert.AreSame(before, library.ReadSnapshot());
+        Assert.IsEmpty(library.Assets);
+        Assert.IsEmpty(Directory.GetFileSystemEntries(f.Library), "超限失败应清理本次暂存目录，不能留下索引或目标素材。");
+        Assert.IsTrue(sources.Append(manifest).All(File.Exists), "超限失败不得删除源素材。");
+    }
+
+    [STATestMethod]
     [DataRow("../escape.png", 0, 120)]
     [DataRow("C:\\escape.png", 0, 120)]
     [DataRow("actions.png", 20, 120)]

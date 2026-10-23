@@ -431,7 +431,7 @@ internal sealed partial class DesktopPetLibrary
         var frames = new Dictionary<(string, int), VPetAnimation.Frame>();
         var result = new Dictionary<string, VPetAnimation.Clip>();
         long pixelBudget = 0;
-        foreach (var group in manifest.Clips.GroupBy(c => c.Value.Sheet))
+        foreach (var group in manifest.Clips.GroupBy(c => c.Value.Sheet, StringComparer.OrdinalIgnoreCase))
         {
             token.ThrowIfCancellationRequested();
             BitmapSource sheet = ReadBitmap(SheetPath(source, group.Key), 32 * 1024 * 1024 - pixelBudget);
