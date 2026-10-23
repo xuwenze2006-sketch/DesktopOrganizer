@@ -4,6 +4,7 @@ namespace DesktopOrganizer
     {
         private readonly MainWindow _mainWindow;
         private readonly Func<SimpleInputDialog, bool?> _showNameInput;
+        private readonly Func<Window, string, string, MessageBoxButton, MessageBoxImage, MessageBoxResult, MessageBoxResult> _showConfirmation;
 
         private sealed record WorkspaceListItem(
             string Id,
@@ -19,9 +20,11 @@ namespace DesktopOrganizer
         }
 
         internal WorkspaceManagerWindow(MainWindow mainWindow,
-            Func<SimpleInputDialog, bool?>? showNameInput = null)
+            Func<SimpleInputDialog, bool?>? showNameInput = null,
+            Func<Window, string, string, MessageBoxButton, MessageBoxImage, MessageBoxResult, MessageBoxResult>? showConfirmation = null)
         {
             _mainWindow = mainWindow;
+            _showConfirmation = showConfirmation ?? MessageBox.Show;
             _showNameInput = showNameInput ?? (input =>
             {
                 input.Owner = this;
@@ -358,12 +361,14 @@ namespace DesktopOrganizer
                 return;
             }
 
-            if (MessageBox.Show(
+            if (_showConfirmation(
+                    this,
                     $"使用当前屏幕上的视觉布局覆盖“{item.Name}”的已有快照？\n\n" +
                     $"{FormatSwitchImpact(impact)}\n\n不会修改真实文件。",
                     "覆盖工作区快照",
                     MessageBoxButton.OKCancel,
-                    MessageBoxImage.Warning) != MessageBoxResult.OK)
+                    MessageBoxImage.Warning,
+                    MessageBoxResult.Cancel) != MessageBoxResult.OK)
             {
                 return;
             }
@@ -438,11 +443,13 @@ namespace DesktopOrganizer
             {
                 return;
             }
-            if (MessageBox.Show(
+            if (_showConfirmation(
+                    this,
                     $"删除工作区快照“{item.Name}”？\n\n当前屏幕布局和真实文件都不会改变。",
                     "删除工作区",
                     MessageBoxButton.OKCancel,
-                    MessageBoxImage.Warning) != MessageBoxResult.OK)
+                    MessageBoxImage.Warning,
+                    MessageBoxResult.Cancel) != MessageBoxResult.OK)
             {
                 return;
             }

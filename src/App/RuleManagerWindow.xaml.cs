@@ -13,6 +13,7 @@ namespace DesktopOrganizer
     {
         private readonly MainWindow _mainWindow;
         private readonly Func<MessageBoxResult> _confirmDiscardSelectionChanges;
+        private readonly Func<Window, string, string, MessageBoxButton, MessageBoxImage, MessageBoxResult, MessageBoxResult> _showConfirmation;
         private bool _suppressEditorChanges;
         private bool _suppressRuleSelectionChange;
         private bool _editorDirty;
@@ -23,9 +24,11 @@ namespace DesktopOrganizer
 
         internal RuleManagerWindow(
             MainWindow mainWindow,
-            Func<MessageBoxResult>? confirmDiscardSelectionChanges = null)
+            Func<MessageBoxResult>? confirmDiscardSelectionChanges = null,
+            Func<Window, string, string, MessageBoxButton, MessageBoxImage, MessageBoxResult, MessageBoxResult>? showConfirmation = null)
         {
             _mainWindow = mainWindow ?? throw new ArgumentNullException(nameof(mainWindow));
+            _showConfirmation = showConfirmation ?? MessageBox.Show;
             _confirmDiscardSelectionChanges =
                 confirmDiscardSelectionChanges ?? ShowDiscardSelectionConfirmation;
             InitializeComponent();
@@ -99,12 +102,13 @@ namespace DesktopOrganizer
                 return;
             }
 
-            MessageBoxResult confirmation = MessageBox.Show(
+            MessageBoxResult confirmation = _showConfirmation(
                 this,
                 "规则编辑内容尚未保存。关闭窗口并放弃这些修改？",
                 "放弃未保存修改",
                 MessageBoxButton.OKCancel,
-                MessageBoxImage.Warning);
+                MessageBoxImage.Warning,
+                MessageBoxResult.Cancel);
             e.Cancel = ShouldCancelCloseWithUnsavedEditor(
                 editorDirty: true,
                 confirmation);
@@ -187,12 +191,13 @@ namespace DesktopOrganizer
         }
 
         private MessageBoxResult ShowDiscardSelectionConfirmation() =>
-            MessageBox.Show(
+            _showConfirmation(
                 this,
                 "当前规则编辑内容尚未保存。放弃这些修改并切换规则？",
                 "放弃未保存修改",
                 MessageBoxButton.OKCancel,
-                MessageBoxImage.Warning);
+                MessageBoxImage.Warning,
+                MessageBoxResult.Cancel);
 
         private void RestoreEditingRuleSelection()
         {
@@ -691,12 +696,13 @@ namespace DesktopOrganizer
             {
                 return;
             }
-            if (MessageBox.Show(
+            if (_showConfirmation(
                     this,
                     $"删除规则“{rule.Name}”？\n\n规则创建的已有标签和虚拟布局不会被自动删除，真实文件也不会改变。",
                     "删除规则",
                     MessageBoxButton.OKCancel,
-                    MessageBoxImage.Warning) != MessageBoxResult.OK)
+                    MessageBoxImage.Warning,
+                    MessageBoxResult.Cancel) != MessageBoxResult.OK)
             {
                 return;
             }
