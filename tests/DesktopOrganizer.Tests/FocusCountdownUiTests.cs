@@ -178,6 +178,9 @@ public sealed class FocusCountdownUiTests
     [DataRow("completed", 2d)]
     [DataRow("break", 1d)]
     [DataRow("break-running", 1d)]
+    [DataRow("break-paused", 2d)]
+    [DataRow("break-long-next", 1d)]
+    [DataRow("break-long-next", 2d)]
     [DataRow("custom", 1d)]
     [DataRow("custom-completed", 2d)]
     [DataRow("overnight", 2d)]
@@ -200,8 +203,13 @@ public sealed class FocusCountdownUiTests
                 window.FocusDurationSlider.Value = 180;
                 Click(window.FocusCustomStartButton);
             }
-            else if (state != "idle") Click(state is "break" or "break-running" or "confirm-break" ? window.FocusBreakButton : window.Focus25Button);
-            if (state is "paused" or "confirm-paused") Click(window.FocusPauseButton);
+            else if (state == "break-long-next")
+            {
+                window.FocusDurationSlider.Value = 180;
+                Click(window.FocusBreakButton);
+            }
+            else if (state != "idle") Click(state is "break" or "break-running" or "break-paused" or "confirm-break" ? window.FocusBreakButton : window.Focus25Button);
+            if (state is "paused" or "confirm-paused" or "break-paused") Click(window.FocusPauseButton);
             if (state.StartsWith("confirm-", StringComparison.Ordinal)) Click(window.FocusResetButton);
             if (state is "completed" or "break")
             {
@@ -238,7 +246,11 @@ public sealed class FocusCountdownUiTests
             if (idle) elements.AddRange([window.Focus25Button, window.Focus45Button, window.FocusBreakButton,
                 window.FocusCustomControls, window.FocusDurationSlider, window.FocusDurationEditButton, window.FocusCustomMinutesText, window.FocusCustomStartButton]);
             else elements.AddRange([window.FocusRoundText, window.FocusElapsedText, window.FocusResetButton]);
-            if (!idle && !completed) elements.AddRange([window.FocusActivityHint, window.FocusPauseButton]);
+            if (!idle && !completed)
+            {
+                elements.Add(window.FocusPauseButton);
+                elements.Add(window.FocusSkipBreakButton.Visibility == Visibility.Visible ? window.FocusSkipBreakButton : window.FocusActivityHint);
+            }
             if (completed)
             {
                 elements.Add(window.FocusNextFocusButton);
@@ -263,6 +275,24 @@ public sealed class FocusCountdownUiTests
             }
             if (completed)
                 Assert.IsTrue(Bounds(window.FocusRoundDetails, panel).Bottom <= Bounds(window.FocusCompletionActions, panel).Top);
+            if (window.FocusSkipBreakButton.Visibility == Visibility.Visible)
+            {
+                Assert.IsTrue(Bounds(window.FocusRoundDetails, panel).Bottom <= Bounds(window.FocusSkipBreakButton, panel).Top);
+                Assert.IsTrue(Bounds(window.FocusSkipBreakButton, panel).Bottom <= Bounds(window.FocusPauseButton, panel).Top);
+            }
+            if (!idle)
+            {
+                Rect status = Bounds(window.FocusStatusButton, panel);
+                Assert.IsTrue(status.Width >= window.FocusStatusButton.DesiredSize.Width);
+                Assert.IsTrue(status.Right <= panel.ActualWidth);
+                if (!completed)
+                {
+                    Rect quick = Bounds(window.FocusQuickPauseButton, panel);
+                    Assert.IsTrue(quick.Width >= 80 && quick.Right <= panel.ActualWidth);
+                    Assert.IsTrue(status.Right < quick.Left);
+                    Assert.IsTrue(quick.Bottom <= Bounds(window.ExpandedCommands, panel).Top);
+                }
+            }
             if (window.FocusEndTimeText.Visibility == Visibility.Visible)
             {
                 Rect endTime = Bounds(window.FocusEndTimeText, panel);
@@ -274,20 +304,58 @@ public sealed class FocusCountdownUiTests
                 Assert.IsTrue(tab.ActualWidth >= 70, "五个页签都应保留可点击宽度。");
                 Assert.IsTrue(Bounds(tab, panel).Right <= panel.ActualWidth);
             }
-            string? directory = Environment.GetEnvironmentVariable("DESKTOPORGANIZER_FOCUS_QA_DIR");
-            if (!string.IsNullOrEmpty(directory))
-            {
-                Directory.CreateDirectory(directory);
-                var image = new RenderTargetBitmap((int)Math.Ceiling(panel.ActualWidth * scale),
-                    (int)Math.Ceiling(panel.ActualHeight * scale), 96 * scale, 96 * scale, PixelFormats.Pbgra32);
-                image.Render(panel);
-                var encoder = new PngBitmapEncoder();
-                encoder.Frames.Add(BitmapFrame.Create(image));
-                using var output = File.Create(Path.Combine(directory, $"focus-{state}-{scale}.png"));
-                encoder.Save(output);
-            }
+            SaveRender(panel, state, scale);
         }
         finally { window.DisposeFocusCountdown(); }
+    }
+
+    [STATestMethod]
+    [DataRow(1d)]
+    [DataRow(2d)]
+    public void CollapsedFocus_PauseAndStatusFitCompactWidth(double scale)
+    {
+        var window = new MainWindow(false, focusTimeProvider: new ManualFocusTimeProvider());
+        try
+        {
+            window.ControlPanel.Visibility = Visibility.Visible;
+            window.FocusDurationSlider.Value = 180;
+            Click(window.FocusCustomStartButton);
+            Click(window.FocusQuickPauseButton);
+            var panel = window.ControlPanel;
+            window.RootGrid.Children.Remove(panel);
+            panel.Margin = new Thickness(0);
+            var stage = new Grid();
+            stage.Children.Add(panel);
+            using var source = new OffscreenSource(stage);
+            VisualTreeHelper.SetRootDpi(stage, new DpiScale(scale, scale));
+            stage.Measure(new Size(318, double.PositiveInfinity));
+            stage.Arrange(new Rect(new Point(), stage.DesiredSize));
+            stage.UpdateLayout();
+            Assert.AreEqual(Visibility.Collapsed, window.ExpandedCommands.Visibility);
+            Assert.AreEqual(318d, panel.ActualWidth, 1);
+            Rect status = Bounds(window.FocusStatusButton, panel);
+            Rect quick = Bounds(window.FocusQuickPauseButton, panel);
+            Assert.IsTrue(status.Width >= window.FocusStatusButton.DesiredSize.Width);
+            Assert.IsTrue(status.Right < quick.Left);
+            Assert.IsTrue(quick.Width >= 80 && quick.Right <= panel.ActualWidth - 8);
+            Assert.IsTrue(panel.ActualHeight <= 100);
+            SaveRender(panel, "compact-paused", scale);
+        }
+        finally { window.DisposeFocusCountdown(); }
+    }
+
+    private static void SaveRender(FrameworkElement panel, string state, double scale)
+    {
+        string? directory = Environment.GetEnvironmentVariable("DESKTOPORGANIZER_FOCUS_QA_DIR");
+        if (string.IsNullOrEmpty(directory)) return;
+        Directory.CreateDirectory(directory);
+        var image = new RenderTargetBitmap((int)Math.Ceiling(panel.ActualWidth * scale),
+            (int)Math.Ceiling(panel.ActualHeight * scale), 96 * scale, 96 * scale, PixelFormats.Pbgra32);
+        image.Render(panel);
+        var encoder = new PngBitmapEncoder();
+        encoder.Frames.Add(BitmapFrame.Create(image));
+        using var output = File.Create(Path.Combine(directory, $"focus-{state}-{scale}.png"));
+        encoder.Save(output);
     }
 
     private static Rect Bounds(FrameworkElement element, Visual parent) =>

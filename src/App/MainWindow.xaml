@@ -859,12 +859,22 @@
                             Click="ResumeRealtimeDesktop_Click"
                             ToolTip="文件变化约15秒同步，F5可立即刷新；点击恢复实时模式"/>
 
-                    <Button x:Name="FocusStatusButton"
-                            Visibility="Collapsed" Margin="0,4,0,0"
+                    <Grid x:Name="FocusStatusBar" Visibility="Collapsed" Margin="0,4,0,0">
+                        <Grid.ColumnDefinitions>
+                            <ColumnDefinition Width="*"/>
+                            <ColumnDefinition Width="Auto"/>
+                        </Grid.ColumnDefinitions>
+                        <Button x:Name="FocusStatusButton"
+                            Visibility="Collapsed"
                             Style="{StaticResource CompactButton}"
                             Background="{StaticResource SelectedSurfaceBrush}"
                             Foreground="#FF4D6F53" Focusable="False"
                             Click="FocusStatus_Click" ToolTip="查看专注计时、暂停或结束本轮"/>
+                        <Button x:Name="FocusQuickPauseButton" Grid.Column="1" Margin="6,0,0,0"
+                            Visibility="Collapsed" Content="暂停计时" MinWidth="80"
+                            Style="{StaticResource CompactButton}" Focusable="False"
+                            Foreground="#FF4D6F53" Click="FocusQuickPause_Click"/>
+                    </Grid>
 
                     <!-- 命令按页呈现，每页最多八项；专注页承载当前会话计时。 -->
                     <Border x:Name="ExpandedCommands"
@@ -1232,6 +1242,10 @@
                                         </Grid>
                                         <TextBlock x:Name="FocusActivityHint" Grid.Row="3" Margin="0,6,0,0" Visibility="Collapsed"
                                                    FontSize="10.5" Foreground="{StaticResource MutedTextBrush}"/>
+                                        <Button x:Name="FocusSkipBreakButton" Grid.Row="3" Margin="0,6,0,0" Visibility="Collapsed"
+                                                Style="{StaticResource CompactButton}" Click="FocusSkipBreak_Click"
+                                                Background="#FFF5F7F2" BorderBrush="#FFB7CBB8" Foreground="#FF4D6F53"
+                                                ToolTip="提前结束当前休息，立即按按钮所示时长开始专注；休息不计入专注时长"/>
                                         <Grid x:Name="FocusCompletionActions" Grid.Row="3" Margin="0,6,0,0" Visibility="Collapsed">
                                             <Grid.ColumnDefinitions>
                                                 <ColumnDefinition Width="*"/>

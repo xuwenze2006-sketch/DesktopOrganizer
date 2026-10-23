@@ -99,6 +99,23 @@ public partial class MainWindow
         RefreshFocusCountdown();
     }
 
+    private void FocusQuickPause_Click(object sender, RoutedEventArgs e)
+    {
+        if (_isClosing || _focusTimerDisposed ||
+            _focusCountdown.State is not (FocusCountdownState.Running or FocusCountdownState.Paused)) return;
+        _focusEndConfirmation = false;
+        _focusCountdown.PauseOrResume();
+        RefreshFocusCountdown();
+    }
+
+    private void FocusSkipBreak_Click(object sender, RoutedEventArgs e)
+    {
+        if (_isClosing || _focusTimerDisposed || _focusEndConfirmation || !_focusCountdown.IsBreak ||
+            _focusCountdown.State is not (FocusCountdownState.Running or FocusCountdownState.Paused)) return;
+        _focusCountdown.Reset();
+        StartFocusRound(_lastFocusMinutes ?? SelectedFocusMinutes, isBreak: false);
+    }
+
     private void FocusReset_Click(object sender, RoutedEventArgs e)
     {
         if (_isClosing || _focusTimerDisposed) return;
@@ -152,7 +169,10 @@ public partial class MainWindow
         FocusRoundDetails.Visibility = idle ? Visibility.Collapsed : Visibility.Visible;
         FocusRoundText.Text = $"本轮{kind} {_focusCountdown.Duration.TotalMinutes:0} 分钟";
         FocusElapsedText.Text = $"{(completed ? "已完成" : "已进行")} {FormatFocusTime(_focusCountdown.Duration - _focusCountdown.Remaining)}";
-        FocusActivityHint.Visibility = active ? Visibility.Visible : Visibility.Collapsed;
+        bool canSkipBreak = active && isBreak && !confirmEnd;
+        FocusSkipBreakButton.Visibility = canSkipBreak ? Visibility.Visible : Visibility.Collapsed;
+        FocusSkipBreakButton.Content = $"结束休息，专注 {_lastFocusMinutes ?? SelectedFocusMinutes} 分钟";
+        FocusActivityHint.Visibility = active && !canSkipBreak ? Visibility.Visible : Visibility.Collapsed;
         FocusActivityHint.Text = confirmEnd
             ? (state == FocusCountdownState.Paused ? "当前已暂停；点“返回本轮”可取消。" : "计时仍在继续；点“返回本轮”可取消。")
             : state == FocusCountdownState.Paused ? "暂停期间不计入专注时长" : "收起或隐藏面板后，计时仍会继续";
@@ -177,6 +197,9 @@ public partial class MainWindow
         FocusPauseButton.Visibility = active ? Visibility.Visible : Visibility.Collapsed;
         FocusPauseButton.Content = confirmEnd ? "返回本轮" : state == FocusCountdownState.Paused ? "继续计时" : "暂停计时";
         FocusPauseButton.ToolTip = confirmEnd ? "取消结束，保留本轮计时状态" : "暂停或继续本轮计时";
+        FocusQuickPauseButton.Visibility = active ? Visibility.Visible : Visibility.Collapsed;
+        FocusQuickPauseButton.Content = state == FocusCountdownState.Paused ? "继续计时" : "暂停计时";
+        FocusQuickPauseButton.ToolTip = $"{(state == FocusCountdownState.Paused ? "继续" : "暂停")}本轮{kind}，无需展开面板";
         FocusResetButton.IsEnabled = state != FocusCountdownState.Idle;
         FocusResetButton.Visibility = idle ? Visibility.Collapsed : Visibility.Visible;
         FocusResetButton.Content = completed ? "另选时长" : confirmEnd ? "确认结束" : "结束本轮";
@@ -194,6 +217,7 @@ public partial class MainWindow
             _ => $"◷ {kind} {_focusCountdown.DisplayTime} · 查看"
         };
         Visibility visibility = state == FocusCountdownState.Idle ? Visibility.Collapsed : Visibility.Visible;
+        FocusStatusBar.Visibility = visibility;
         if (FocusStatusButton.Visibility != visibility)
         {
             FocusStatusButton.Visibility = visibility;
