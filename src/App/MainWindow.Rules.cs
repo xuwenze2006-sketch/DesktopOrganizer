@@ -135,7 +135,7 @@ namespace DesktopOrganizer
                     persisted.Id,
                     persisted.Name,
                     items,
-                    enginePreview.ExecutionPlan.Actions.Count,
+                    enginePreview.Items.Count(item => item.IsMatch),
                     enginePreview.Items.Count(item => item.Conflict != null),
                     enginePreview.ExecutionPlan);
                 return true;
@@ -210,7 +210,7 @@ namespace DesktopOrganizer
             }
             UpdateInboxButton();
             SaveLayout();
-            StatusText.Text = $"规则“{rule.Name}”已执行一次：应用 {current.MatchCount} 项；真实文件未修改";
+            StatusText.Text = $"规则“{rule.Name}”已执行一次：应用 {current.ExecutionPlan.Actions.Count} 项；真实文件未修改";
             return true;
         }
 

@@ -469,10 +469,7 @@ namespace DesktopOrganizer
                 OrganizationRuleActionKind.SendToInbox => "目标（固定为待整理收件箱）",
                 _ => "目标名称"
             };
-            if (!needsTarget)
-            {
-                ActionTargetBox.Text = string.Empty;
-            }
+            // 临时切换动作只禁用目标输入；保存收件箱动作时由 TryBuildEditor 忽略目标。
         }
 
         private OrganizationRuleActionKind SelectedActionKind =>
