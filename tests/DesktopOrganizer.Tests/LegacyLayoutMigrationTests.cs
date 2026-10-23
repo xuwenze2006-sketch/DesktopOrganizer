@@ -7,6 +7,15 @@ namespace DesktopOrganizer.Tests;
 public sealed class LegacyLayoutMigrationTests
 {
     [TestMethod]
+    [DataRow("null")]
+    [DataRow("[]")]
+    [DataRow("1")]
+    public void NonObjectRoot_IsNotAcceptedAsEmptyLegacyLayout(string json)
+    {
+        Assert.ThrowsExactly<JsonException>(() => LayoutJsonSerializer.Deserialize(json));
+    }
+
+    [TestMethod]
     public void LegacyNamesMatchingLayoutProperties_PreserveEveryPosition()
     {
         const string json = """

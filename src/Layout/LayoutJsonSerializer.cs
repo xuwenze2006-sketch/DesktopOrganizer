@@ -9,10 +9,13 @@ namespace DesktopOrganizer
         public static LayoutDeserializationResult Deserialize(string json)
         {
             using JsonDocument document = JsonDocument.Parse(json);
+            if (document.RootElement.ValueKind != JsonValueKind.Object)
+            {
+                throw new JsonException("布局根节点必须是对象，不能将空值当作空布局恢复。");
+            }
             int serializedVersion = 0;
 
-            if (document.RootElement.ValueKind == JsonValueKind.Object &&
-                document.RootElement.TryGetProperty("FreeIcons", out _) &&
+            if (document.RootElement.TryGetProperty("FreeIcons", out _) &&
                 !IsLegacyCoordinateMap(document.RootElement))
             {
                 if (document.RootElement.TryGetProperty("Version", out JsonElement versionElement) &&

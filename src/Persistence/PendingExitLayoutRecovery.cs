@@ -110,7 +110,7 @@ namespace DesktopOrganizer
                 }
                 catch (JsonException exception)
                 {
-                    Debug.WriteLine($"Main layout is invalid; pending snapshot will replace it: {exception}");
+                    Debug.WriteLine($"Main layout is invalid; preserve it when promoting pending snapshot: {exception}");
                 }
 
                 if (mainLayout != null)
@@ -187,7 +187,18 @@ namespace DesktopOrganizer
             try
             {
                 Directory.CreateDirectory(Path.GetDirectoryName(layoutPath)!);
-                File.Move(pendingPath, layoutPath, overwrite: true);
+                if (mainExists && mainLayout == null)
+                {
+                    // 恢复成功也要保留损坏原件；备份与替换由同一次文件操作完成。
+                    string backupPath = Path.Combine(
+                        Path.GetDirectoryName(layoutPath)!,
+                        $"layout.corrupt-{DateTime.Now:yyyyMMdd-HHmmss}-{Guid.NewGuid():N}.json");
+                    File.Replace(pendingPath, layoutPath, backupPath);
+                }
+                else
+                {
+                    File.Move(pendingPath, layoutPath, overwrite: true);
+                }
                 return new PendingExitLayoutRecoveryResult(
                     PendingExitLayoutRecoveryState.Promoted,
                     recoveryJson,
@@ -214,7 +225,12 @@ namespace DesktopOrganizer
                     return false;
                 }
 
-                File.Move(pendingPath, pendingPath + ".invalid", overwrite: true);
+                string quarantinePath = pendingPath + ".invalid";
+                if (File.Exists(quarantinePath) || Directory.Exists(quarantinePath))
+                {
+                    quarantinePath += $"-{Guid.NewGuid():N}.json";
+                }
+                File.Move(pendingPath, quarantinePath, overwrite: false);
                 return true;
             }
             catch (Exception exception)

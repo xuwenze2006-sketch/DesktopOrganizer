@@ -71,10 +71,11 @@ public sealed class LayoutReadProtectionTests
     }
 
     [STATestMethod]
-    public void InvalidLayout_IsPreservedBeforeSavingReplacement()
+    [DataRow("{broken layout")]
+    [DataRow("null")]
+    public void InvalidLayout_IsPreservedBeforeSavingReplacement(string broken)
     {
         using var f = new Fixture();
-        const string broken = "{broken layout";
         File.WriteAllText(f.LayoutPath, broken);
         f.Invoke("LoadMainLayoutOrDefault");
         f.Invoke("SaveLayout");

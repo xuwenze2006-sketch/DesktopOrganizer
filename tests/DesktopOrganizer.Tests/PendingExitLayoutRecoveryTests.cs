@@ -8,6 +8,118 @@ namespace DesktopOrganizer.Tests;
 public sealed class PendingExitLayoutRecoveryTests
 {
     [TestMethod]
+    [DataRow("{\"a.txt\":{\"X\":10,\"Y\":20}}")]
+    [DataRow("{\"Version\":19,\"SaveGeneration\":0,\"FreeIcons\":{\"a.txt\":{\"X\":10,\"Y\":20}}}")]
+    public void ReadAndPromote_NullPending_PreservesZeroGenerationMain(string mainJson)
+    {
+        string root = CreateTestDirectory();
+        try
+        {
+            string pendingPath = Path.Combine(root, "layout.pending-exit.json");
+            string layoutPath = Path.Combine(root, "layout.json");
+            File.WriteAllText(layoutPath, mainJson);
+            File.WriteAllText(pendingPath, "null");
+
+            PendingExitLayoutRecoveryResult result =
+                PendingExitLayoutRecovery.ReadAndPromote(pendingPath, layoutPath);
+
+            Assert.AreEqual(PendingExitLayoutRecoveryState.Invalid, result.State);
+            Assert.IsNull(result.Json);
+            Assert.AreEqual(mainJson, File.ReadAllText(layoutPath));
+            Assert.IsFalse(File.Exists(pendingPath));
+            Assert.AreEqual("null", File.ReadAllText(pendingPath + ".invalid"));
+        }
+        finally { Directory.Delete(root, recursive: true); }
+    }
+
+    [TestMethod]
+    [DataRow("{损坏的主布局")]
+    [DataRow("null")]
+    public void ReadAndPromote_InvalidMain_PreservesOriginalBytesBeforeRecovery(string broken)
+    {
+        string root = CreateTestDirectory();
+        try
+        {
+            string pendingPath = Path.Combine(root, "layout.pending-exit.json");
+            string layoutPath = Path.Combine(root, "layout.json");
+            const string recoveryJson = "{\"Version\":19,\"SaveGeneration\":2,\"FreeIcons\":{}}";
+            File.WriteAllText(layoutPath, broken, new System.Text.UTF8Encoding(true));
+            byte[] originalBytes = File.ReadAllBytes(layoutPath);
+            File.WriteAllText(pendingPath, recoveryJson);
+
+            PendingExitLayoutRecoveryResult result =
+                PendingExitLayoutRecovery.ReadAndPromote(pendingPath, layoutPath);
+
+            Assert.AreEqual(PendingExitLayoutRecoveryState.Promoted, result.State);
+            Assert.AreEqual(recoveryJson, File.ReadAllText(layoutPath));
+            Assert.IsFalse(File.Exists(pendingPath));
+            string[] backups = Directory.GetFiles(root, "layout.corrupt-*.json");
+            Assert.HasCount(1, backups, "恢复成功也不能丢弃可供人工修复的原始主布局。");
+            CollectionAssert.AreEqual(originalBytes, File.ReadAllBytes(backups[0]));
+        }
+        finally { Directory.Delete(root, recursive: true); }
+    }
+
+    [TestMethod]
+    public void ReadAndPromote_InvalidMainCannotBeReplaced_PreservesBothAndRetries()
+    {
+        string root = CreateTestDirectory();
+        try
+        {
+            string pendingPath = Path.Combine(root, "layout.pending-exit.json");
+            string layoutPath = Path.Combine(root, "layout.json");
+            const string broken = "{broken main";
+            const string recoveryJson = "{\"Version\":19,\"SaveGeneration\":2,\"FreeIcons\":{}}";
+            File.WriteAllText(layoutPath, broken);
+            File.WriteAllText(pendingPath, recoveryJson);
+            using (File.Open(layoutPath, FileMode.Open, FileAccess.Read, FileShare.Read))
+            {
+                PendingExitLayoutRecoveryResult deferred =
+                    PendingExitLayoutRecovery.ReadAndPromote(pendingPath, layoutPath);
+                Assert.AreEqual(PendingExitLayoutRecoveryState.Deferred, deferred.State);
+                Assert.AreEqual(recoveryJson, deferred.Json);
+                Assert.AreEqual(broken, File.ReadAllText(layoutPath));
+                Assert.AreEqual(recoveryJson, File.ReadAllText(pendingPath));
+            }
+
+            PendingExitLayoutRecoveryResult retried =
+                PendingExitLayoutRecovery.ReadAndPromote(pendingPath, layoutPath);
+            Assert.AreEqual(PendingExitLayoutRecoveryState.Promoted, retried.State);
+            Assert.AreEqual(recoveryJson, File.ReadAllText(layoutPath));
+            Assert.IsTrue(Directory.GetFiles(root, "layout.corrupt-*.json")
+                .Any(path => File.ReadAllText(path) == broken));
+        }
+        finally { Directory.Delete(root, recursive: true); }
+    }
+
+    [TestMethod]
+    public void ReadAndPromote_RepeatedInvalidPending_PreservesEveryQuarantinedFile()
+    {
+        string root = CreateTestDirectory();
+        try
+        {
+            string pendingPath = Path.Combine(root, "layout.pending-exit.json");
+            string layoutPath = Path.Combine(root, "layout.json");
+            const string mainJson = "{\"Version\":19,\"FreeIcons\":{}}";
+            File.WriteAllText(layoutPath, mainJson);
+            string[] originals = ["{first invalid", "{second invalid", "{third invalid"];
+            foreach (string original in originals)
+            {
+                File.WriteAllText(pendingPath, original);
+                PendingExitLayoutRecoveryResult result =
+                    PendingExitLayoutRecovery.ReadAndPromote(pendingPath, layoutPath);
+                Assert.AreEqual(PendingExitLayoutRecoveryState.Invalid, result.State);
+                Assert.IsFalse(File.Exists(pendingPath));
+            }
+
+            string[] quarantined = Directory.GetFiles(root, "layout.pending-exit.json.invalid*");
+            CollectionAssert.AreEquivalent(originals, quarantined.Select(File.ReadAllText).ToArray());
+            Assert.AreEqual(mainJson, File.ReadAllText(layoutPath));
+        }
+        finally { Directory.Delete(root, recursive: true); }
+    }
+
+    [TestMethod]
     public void ReadAndPromote_ValidPending_ReplacesMainLayout()
     {
         string root = CreateTestDirectory();
