@@ -5,7 +5,7 @@ cd /d "%~dp0.."
 where pwsh >nul 2>&1
 if not errorlevel 1 (
     pwsh -NoLogo -NoProfile -ExecutionPolicy Bypass -File "%~dp0ci.ps1"
-    set "EXIT_CODE=%errorlevel%"
+    set "EXIT_CODE=!errorlevel!"
     if not "!EXIT_CODE!"=="0" pause
     exit /b !EXIT_CODE!
 )
