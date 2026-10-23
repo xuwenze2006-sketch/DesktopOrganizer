@@ -428,6 +428,91 @@ public sealed class GroupRefreshTests
         Assert.IsFalse(fixture.Window.UndoSmartLayoutButton.IsEnabled);
     }
 
+    [STATestMethod]
+    public void Rebuild_WorkspaceRoundTripPreservesInactiveGroupScrollAndRestoresPanel()
+    {
+        using var fixture = new Fixture();
+        fixture.Group.IsCollapsed = false;
+        for (int index = 0; index < 30; index++)
+        {
+            string name = $"Item{index:D2}.txt";
+            fixture.AddItem(name, Path.Combine(fixture.Root, name));
+        }
+        fixture.Layout.GroupScrollOffsets[fixture.Group.Id.ToUpperInvariant()] = 160;
+        WorkspaceProfileInfo first = WorkspaceLayoutManager.CreateAndActivate(
+            fixture.Layout, "工作", DateTime.UnixEpoch);
+        var second = new WorkspaceProfileInfo { Id = "other-workspace", Name = "空白工作区" };
+        fixture.Layout.Workspaces.Add(second);
+
+        Assert.IsTrue(WorkspaceLayoutManager.TryActivate(
+            fixture.Layout, second.Id, DateTime.UnixEpoch.AddMinutes(1)));
+        fixture.Rebuild();
+
+        Assert.IsTrue(fixture.Layout.GroupScrollOffsets.TryGetValue(fixture.Group.Id, out double savedOffset),
+            "分组仍存在于非活动工作区时，刷新不能删除它的滚动位置。");
+        Assert.AreEqual(160d, savedOffset);
+        Assert.IsTrue(WorkspaceLayoutManager.TryActivate(
+            fixture.Layout, first.Id, DateTime.UnixEpoch.AddMinutes(2)));
+        fixture.Rebuild();
+
+        VirtualizingGroupPanel restoredPanel = fixture.Panel;
+        restoredPanel.Measure(new Size(300, 160));
+        restoredPanel.Arrange(new Rect(0, 0, 300, 160));
+        Assert.AreEqual(160d, restoredPanel.VerticalOffset,
+            "切回工作区后，新建分组面板应恢复原有滚动位置。");
+        Assert.AreEqual(160d, fixture.Layout.GroupScrollOffsets[fixture.Group.Id]);
+    }
+
+    [STATestMethod]
+    public void Rebuild_RemovesScrollOffsetAfterLastWorkspaceReferenceIsDeleted()
+    {
+        using var fixture = new Fixture();
+        var saved = new WorkspaceProfileInfo
+        {
+            Id = "saved-workspace",
+            Name = "保留分组的工作区",
+            Layout = WorkspaceLayoutManager.Capture(fixture.Layout)
+        };
+        fixture.Layout.Workspaces.Add(saved);
+        fixture.Layout.Groups.Clear();
+        fixture.Layout.GroupScrollOffsets[fixture.Group.Id] = 160;
+        fixture.Layout.GroupScrollOffsets["orphan-group"] = 80;
+
+        fixture.Rebuild();
+
+        Assert.IsTrue(fixture.Layout.GroupScrollOffsets.ContainsKey(fixture.Group.Id),
+            "非活动快照仍引用的分组应保留滚动位置。");
+        Assert.IsFalse(fixture.Layout.GroupScrollOffsets.ContainsKey("orphan-group"));
+        Assert.IsTrue(WorkspaceLayoutManager.Delete(fixture.Layout, saved.Id));
+        fixture.Rebuild();
+
+        Assert.IsFalse(fixture.Layout.GroupScrollOffsets.ContainsKey(fixture.Group.Id),
+            "当前布局和全部工作区均无该分组时，应回收滚动位置。");
+    }
+
+    [STATestMethod]
+    public void Rebuild_StaleActiveSnapshotDoesNotRetainDeletedGroupScrollOffset()
+    {
+        using var fixture = new Fixture();
+        var active = new WorkspaceProfileInfo
+        {
+            Id = "active-workspace",
+            Name = "当前工作区",
+            Layout = WorkspaceLayoutManager.Capture(fixture.Layout)
+        };
+        fixture.Layout.Workspaces.Add(active);
+        fixture.Layout.ActiveWorkspaceId = active.Id.ToUpperInvariant();
+        fixture.Layout.GroupScrollOffsets[fixture.Group.Id] = 160;
+        fixture.Layout.Groups.Clear();
+
+        fixture.Rebuild();
+
+        Assert.HasCount(1, active.Layout.Groups,
+            "模拟保存防抖期间尚未更新的活动快照。");
+        Assert.IsFalse(fixture.Layout.GroupScrollOffsets.ContainsKey(fixture.Group.Id),
+            "当前根布局是活动工作区的权威状态，陈旧快照不能保留已删除分组的滚动位置。");
+    }
+
     private sealed class Fixture : IDisposable
     {
         private const BindingFlags PrivateInstance = BindingFlags.NonPublic | BindingFlags.Instance;

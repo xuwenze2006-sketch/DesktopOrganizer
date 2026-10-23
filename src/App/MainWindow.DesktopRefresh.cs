@@ -441,11 +441,18 @@ namespace DesktopOrganizer
                 }
             }
 
-            var activeGroupIds = new HashSet<string>(
+            // Scroll offsets are global by group ID; inactive workspaces still own their groups.
+            // The root groups supersede the active snapshot until the next debounced save.
+            var retainedScrollGroupIds = new HashSet<string>(
                 _appLayout.Groups.Select(group => group.Id),
                 StringComparer.OrdinalIgnoreCase);
+            retainedScrollGroupIds.UnionWith(_appLayout.Workspaces
+                .Where(workspace => !string.Equals(
+                    workspace.Id, _appLayout.ActiveWorkspaceId, StringComparison.OrdinalIgnoreCase))
+                .SelectMany(workspace => workspace.Layout.Groups)
+                .Select(group => group.Id));
             foreach (string groupId in _groupScrollOffsets.Keys
-                         .Where(groupId => !activeGroupIds.Contains(groupId))
+                         .Where(groupId => !retainedScrollGroupIds.Contains(groupId))
                          .ToList())
             {
                 _groupScrollOffsets.Remove(groupId);
