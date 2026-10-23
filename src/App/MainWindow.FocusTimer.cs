@@ -1,3 +1,5 @@
+using System.Globalization;
+
 namespace DesktopOrganizer;
 
 public partial class MainWindow
@@ -6,6 +8,7 @@ public partial class MainWindow
     private readonly DispatcherTimer _focusTimer;
     private bool _focusTimerDisposed;
     private int? _lastFocusMinutes;
+    private bool _focusEndConfirmation;
 
     private int SelectedFocusMinutes => (int)Math.Round(FocusDurationSlider.Value);
 
@@ -29,6 +32,26 @@ public partial class MainWindow
         int delta = ReferenceEquals(sender, FocusLessButton) ? -1 : 1;
         FocusDurationSlider.Value = Math.Clamp(SelectedFocusMinutes + delta, 1, 180);
     }
+
+    private void FocusDurationEdit_Click(object sender, RoutedEventArgs e) => EditFocusDuration();
+
+    private bool CanEditFocusDuration => !_isClosing && !_focusTimerDisposed &&
+        _focusCountdown.State == FocusCountdownState.Idle;
+
+    internal void EditFocusDuration(Func<SimpleInputDialog, bool?>? confirm = null)
+    {
+        if (!CanEditFocusDuration) return;
+        SimpleInputDialog dialog = CreateInputDialog("输入专注分钟数（1–180）：",
+            SelectedFocusMinutes.ToString(CultureInfo.InvariantCulture));
+        dialog.Title = "设置专注时长";
+        dialog.ConfigureValidation(text => TryParseFocusMinutes(text, out _), "请输入 1–180 之间的整数分钟。");
+        if ((confirm != null ? confirm(dialog) : dialog.ShowDialog()) == true &&
+            CanEditFocusDuration && TryParseFocusMinutes(dialog.ResultText, out int minutes))
+            FocusDurationSlider.Value = minutes;
+    }
+
+    private static bool TryParseFocusMinutes(string text, out int minutes) =>
+        int.TryParse(text.Trim(), NumberStyles.None, CultureInfo.InvariantCulture, out minutes) && minutes is >= 1 and <= 180;
 
     private void FocusCustomStart_Click(object sender, RoutedEventArgs e)
     {
@@ -71,14 +94,22 @@ public partial class MainWindow
     private void FocusPause_Click(object sender, RoutedEventArgs e)
     {
         if (_isClosing || _focusTimerDisposed) return;
-        _focusCountdown.PauseOrResume();
+        if (_focusEndConfirmation) _focusEndConfirmation = false;
+        else _focusCountdown.PauseOrResume();
         RefreshFocusCountdown();
     }
 
     private void FocusReset_Click(object sender, RoutedEventArgs e)
     {
         if (_isClosing || _focusTimerDisposed) return;
-        _focusCountdown.Reset();
+        _focusCountdown.Refresh();
+        if ((_focusCountdown.State is FocusCountdownState.Running or FocusCountdownState.Paused) && !_focusEndConfirmation)
+            _focusEndConfirmation = true;
+        else if (_focusCountdown.State != FocusCountdownState.Idle)
+        {
+            _focusEndConfirmation = false;
+            _focusCountdown.Reset();
+        }
         RefreshFocusCountdown();
     }
 
@@ -101,9 +132,11 @@ public partial class MainWindow
         bool completed = state == FocusCountdownState.Completed;
         bool idle = state == FocusCountdownState.Idle;
         bool isBreak = _focusCountdown.IsBreak;
+        if (!active) _focusEndConfirmation = false;
+        bool confirmEnd = _focusEndConfirmation;
         string kind = isBreak ? "休息" : "专注";
         FocusTimeText.Text = idle ? FormatFocusTime(TimeSpan.FromMinutes(SelectedFocusMinutes)) : _focusCountdown.DisplayTime;
-        FocusPhaseText.Text = state switch
+        FocusPhaseText.Text = confirmEnd ? "要结束本轮吗？" : state switch
         {
             FocusCountdownState.Running => $"{kind}中",
             FocusCountdownState.Paused => $"{kind}已暂停",
@@ -120,13 +153,15 @@ public partial class MainWindow
         FocusRoundText.Text = $"本轮{kind} {_focusCountdown.Duration.TotalMinutes:0} 分钟";
         FocusElapsedText.Text = $"{(completed ? "已完成" : "已进行")} {FormatFocusTime(_focusCountdown.Duration - _focusCountdown.Remaining)}";
         FocusActivityHint.Visibility = active ? Visibility.Visible : Visibility.Collapsed;
-        FocusActivityHint.Text = state == FocusCountdownState.Paused ? "暂停期间不计入专注时长" : "收起或隐藏面板后，计时仍会继续";
+        FocusActivityHint.Text = confirmEnd
+            ? (state == FocusCountdownState.Paused ? "当前已暂停；点“返回本轮”可取消。" : "计时仍在继续；点“返回本轮”可取消。")
+            : state == FocusCountdownState.Paused ? "暂停期间不计入专注时长" : "收起或隐藏面板后，计时仍会继续";
         FocusCompletionActions.Visibility = completed ? Visibility.Visible : Visibility.Collapsed;
         FocusNextBreakButton.Visibility = completed && !isBreak ? Visibility.Visible : Visibility.Collapsed;
         FocusNextFocusButton.Content = $"{(isBreak ? "开始专注" : "再专注")} {_lastFocusMinutes ?? SelectedFocusMinutes} 分钟";
         Grid.SetColumn(FocusNextFocusButton, isBreak ? 0 : 1);
         Grid.SetColumnSpan(FocusNextFocusButton, isBreak ? 2 : 1);
-        FocusHintText.Text = state switch
+        FocusHintText.Text = confirmEnd ? "结束后将无法继续本轮。" : state switch
         {
             FocusCountdownState.Running => isBreak ? "放松一下，看看远处。" : "这一段，只做一件事。",
             FocusCountdownState.Paused => "已暂停，准备好后继续。",
@@ -140,10 +175,18 @@ public partial class MainWindow
         FocusCustomControls.Visibility = idle ? Visibility.Visible : Visibility.Collapsed;
         FocusPauseButton.IsEnabled = active;
         FocusPauseButton.Visibility = active ? Visibility.Visible : Visibility.Collapsed;
-        FocusPauseButton.Content = state == FocusCountdownState.Paused ? "继续计时" : "暂停计时";
+        FocusPauseButton.Content = confirmEnd ? "返回本轮" : state == FocusCountdownState.Paused ? "继续计时" : "暂停计时";
+        FocusPauseButton.ToolTip = confirmEnd ? "取消结束，保留本轮计时状态" : "暂停或继续本轮计时";
         FocusResetButton.IsEnabled = state != FocusCountdownState.Idle;
         FocusResetButton.Visibility = idle ? Visibility.Collapsed : Visibility.Visible;
-        FocusResetButton.Content = completed ? "调整时长" : "结束本轮";
+        FocusResetButton.Content = completed ? "另选时长" : confirmEnd ? "确认结束" : "结束本轮";
+        FocusResetButton.ToolTip = completed ? "返回自定义时长选择，不会开始计时" :
+            confirmEnd ? "结束本轮，保留已经投入的专注时长" : "提前结束本轮前先确认";
+        // 原结束按钮的位置改为返回；原位重复点击不会直接确认结束。
+        Grid.SetColumn(FocusPauseButton, confirmEnd ? 1 : 0);
+        Grid.SetColumn(FocusResetButton, confirmEnd ? 0 : 1);
+        FocusPauseButton.Margin = new Thickness(confirmEnd ? 4 : 0, 0, 0, 0);
+        FocusResetButton.Margin = new Thickness(confirmEnd ? 0 : 4, 0, 0, 0);
         FocusStatusButton.Content = state switch
         {
             FocusCountdownState.Paused => $"Ⅱ {kind}已暂停 · {_focusCountdown.DisplayTime}",

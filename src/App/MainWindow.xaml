@@ -831,7 +831,7 @@
                         <Button x:Name="QuickPauseButton"
                                 Grid.Column="2"
                                 Margin="8,0,4,0"
-                                Content="暂停"
+                                Content="暂停整理"
                                 Style="{StaticResource CompactButton}"
                                 Focusable="False"
                                 Click="PauseButton_Click"
@@ -1213,14 +1213,19 @@
                                                     IsSnapToTickEnabled="True" IsMoveToPointEnabled="True" SmallChange="1"
                                                     VerticalAlignment="Center" Focusable="False"
                                                     AutomationProperties.Name="自定义专注分钟数"
-                                                    ToolTip="拖动选择 1–180 分钟，也可用两侧按钮逐分钟微调"/>
+                                                    ToolTip="拖动选择 1–180 分钟；点击右侧分钟数可直接输入"/>
                                             <Button x:Name="FocusMoreButton" Grid.Column="2" Content="+" Width="28" Padding="0"
                                                     Style="{StaticResource CompactButton}" Focusable="False"
                                                     Click="FocusDurationStep_Click" ToolTip="增加 1 分钟"
                                                     AutomationProperties.Name="增加 1 分钟"/>
-                                            <TextBlock x:Name="FocusCustomMinutesText" Grid.Column="3" FontSize="12"
-                                                       VerticalAlignment="Center" HorizontalAlignment="Center"
-                                                       Foreground="{StaticResource SecondaryTextBrush}"/>
+                                            <Button x:Name="FocusDurationEditButton" Grid.Column="3" Padding="3,0"
+                                                    Style="{StaticResource CompactButton}" Click="FocusDurationEdit_Click"
+                                                    Foreground="#FF4D6F53" Focusable="False"
+                                                    ToolTip="点击输入 1–180 分钟，确认后再点击“开始专注”"
+                                                    AutomationProperties.Name="输入专注分钟数">
+                                                <TextBlock x:Name="FocusCustomMinutesText" FontSize="12"
+                                                           TextDecorations="Underline" VerticalAlignment="Center"/>
+                                            </Button>
                                             <Button x:Name="FocusCustomStartButton" Grid.Column="4" Content="开始专注" Padding="8,4"
                                                     Style="{StaticResource CompactButton}" Click="FocusCustomStart_Click"
                                                     ToolTip="按自定义时长开始一轮专注"/>
@@ -1248,12 +1253,17 @@
                                             <TextBlock x:Name="FocusTotalText" FontSize="10.5" TextTrimming="CharacterEllipsis"
                                                        VerticalAlignment="Center" Foreground="{StaticResource SecondaryTextBrush}"
                                                        ToolTip="仅统计本次运行；暂停和休息不计入，提前结束保留已专注时间"/>
-                                            <StackPanel Grid.Column="1" Orientation="Horizontal" HorizontalAlignment="Right">
+                                            <Grid Grid.Column="1" HorizontalAlignment="Right">
+                                                <Grid.ColumnDefinitions>
+                                                    <ColumnDefinition Width="Auto"/>
+                                                    <ColumnDefinition Width="Auto"/>
+                                                </Grid.ColumnDefinitions>
                                                 <Button x:Name="FocusPauseButton" Content="暂停计时" MinWidth="72"
                                                         Style="{StaticResource CompactButton}" Click="FocusPause_Click"/>
-                                                <Button x:Name="FocusResetButton" Content="结束本轮" MinWidth="66" Margin="4,0,0,0"
+                                                <Button x:Name="FocusResetButton" Grid.Column="1" Content="结束本轮" MinWidth="66" Margin="4,0,0,0"
+                                                        Foreground="{StaticResource SecondaryTextBrush}"
                                                         Style="{StaticResource CompactButton}" Click="FocusReset_Click"/>
-                                            </StackPanel>
+                                            </Grid>
                                         </Grid>
                                     </Grid>
                                 </Border>

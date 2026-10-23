@@ -46,6 +46,7 @@ public sealed class FocusCustomDurationTests
             window.FocusPauseButton.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
             Assert.IsFalse(slider.IsEnabled, "暂停也不能覆盖本轮时长。");
             window.FocusResetButton.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+            window.FocusResetButton.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
             Assert.IsTrue(slider.IsEnabled);
             Assert.IsTrue(start.IsEnabled);
             Assert.AreEqual(17d, slider.Value, "结束本轮保留本次运行选择，便于重复开始。");

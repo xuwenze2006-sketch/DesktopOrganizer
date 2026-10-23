@@ -70,6 +70,7 @@ public sealed class FocusSessionExperienceTests
             window.RefreshFocusCountdown();
             StringAssert.Contains(Find<TextBlock>(window, "FocusElapsedText").Text, "10:00");
             Click(window.FocusResetButton);
+            Click(window.FocusResetButton);
             Assert.AreEqual("17:00", window.FocusTimeText.Text);
             Assert.AreEqual(Visibility.Visible, window.FocusCustomControls.Visibility);
             StringAssert.Contains(Find<TextBlock>(window, "FocusTotalText").Text, "10 分钟");
@@ -103,6 +104,7 @@ public sealed class FocusSessionExperienceTests
             Assert.AreEqual(17d, window.FocusDurationSlider.Value);
             StringAssert.Contains(window.FocusRoundsText.Text, "1 轮");
             clock.Advance(TimeSpan.FromMinutes(10));
+            Click(window.FocusResetButton);
             Click(window.FocusResetButton);
             StringAssert.Contains(Find<TextBlock>(window, "FocusTotalText").Text, "55 分钟");
             Assert.IsFalse(GetLayoutDirty(window));
@@ -145,6 +147,7 @@ public sealed class FocusSessionExperienceTests
             Click(focus); Click(rest);
             Assert.AreEqual("25:00", window.FocusTimeText.Text);
             Assert.AreEqual("继续计时", window.FocusPauseButton.Content);
+            Click(window.FocusResetButton);
             Click(window.FocusResetButton);
             Click(focus); Click(rest);
             Assert.AreEqual("30:00", window.FocusTimeText.Text);

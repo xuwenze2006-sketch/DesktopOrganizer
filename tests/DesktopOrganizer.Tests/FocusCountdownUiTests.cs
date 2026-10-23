@@ -169,6 +169,8 @@ public sealed class FocusCountdownUiTests
 
     [STATestMethod]
     [DataRow("idle", 1d)]
+    [DataRow("idle-long", 1d)]
+    [DataRow("idle-long", 2d)]
     [DataRow("running", 1d)]
     [DataRow("paused", 1d)]
     [DataRow("paused", 2d)]
@@ -179,6 +181,9 @@ public sealed class FocusCountdownUiTests
     [DataRow("custom", 1d)]
     [DataRow("custom-completed", 2d)]
     [DataRow("overnight", 2d)]
+    [DataRow("confirm-running", 1d)]
+    [DataRow("confirm-paused", 2d)]
+    [DataRow("confirm-break", 1d)]
     public void FocusCard_FitsExistingPanelWidthAndAllControlsRemainVisible(string state, double scale)
     {
         var clock = new ManualFocusTimeProvider();
@@ -188,14 +193,16 @@ public sealed class FocusCountdownUiTests
             window.ControlPanel.Visibility = Visibility.Visible;
             Click(window.PanelExpanderButton);
             window.ControlPanelTabs.SelectedItem = window.FocusCommandTab;
-            if (state is "custom" or "custom-completed" or "overnight")
+            if (state == "idle-long") window.FocusDurationSlider.Value = 180;
+            else if (state is "custom" or "custom-completed" or "overnight")
             {
                 clock.UtcNow = new DateTimeOffset(2026, 10, 20, 15, 50, 0, TimeSpan.Zero);
                 window.FocusDurationSlider.Value = 180;
                 Click(window.FocusCustomStartButton);
             }
-            else if (state != "idle") Click(state is "break" or "break-running" ? window.FocusBreakButton : window.Focus25Button);
-            if (state == "paused") Click(window.FocusPauseButton);
+            else if (state != "idle") Click(state is "break" or "break-running" or "confirm-break" ? window.FocusBreakButton : window.Focus25Button);
+            if (state is "paused" or "confirm-paused") Click(window.FocusPauseButton);
+            if (state.StartsWith("confirm-", StringComparison.Ordinal)) Click(window.FocusResetButton);
             if (state is "completed" or "break")
             {
                 clock.Advance(TimeSpan.FromMinutes(30));
@@ -218,8 +225,8 @@ public sealed class FocusCountdownUiTests
             stage.UpdateLayout();
             Assert.AreEqual(438d, panel.ActualWidth, 1,
                 $"visibility={panel.Visibility}; visible={panel.IsVisible}; desired={panel.DesiredSize}; render={panel.RenderSize}; parent={panel.Parent}; expanded={window.ExpandedCommands.Visibility}; margin={panel.Margin}");
-            Assert.IsTrue(panel.ActualHeight <= (state == "idle" ? 326 : 364));
-            bool idle = state == "idle";
+            bool idle = state is "idle" or "idle-long";
+            Assert.IsTrue(panel.ActualHeight <= (idle ? 326 : 364));
             bool completed = state is "completed" or "break" or "custom-completed";
             Assert.AreEqual(idle ? Visibility.Visible : Visibility.Collapsed, window.FocusPresets.Visibility);
             Assert.AreEqual(idle ? Visibility.Visible : Visibility.Collapsed, window.FocusCustomControls.Visibility);
@@ -229,7 +236,7 @@ public sealed class FocusCountdownUiTests
             var elements = new List<FrameworkElement>
                 { window.FocusTimeText, window.FocusHintText, window.FocusRoundsText, window.FocusTotalText, window.FocusPhaseText };
             if (idle) elements.AddRange([window.Focus25Button, window.Focus45Button, window.FocusBreakButton,
-                window.FocusCustomControls, window.FocusDurationSlider, window.FocusCustomMinutesText, window.FocusCustomStartButton]);
+                window.FocusCustomControls, window.FocusDurationSlider, window.FocusDurationEditButton, window.FocusCustomMinutesText, window.FocusCustomStartButton]);
             else elements.AddRange([window.FocusRoundText, window.FocusElapsedText, window.FocusResetButton]);
             if (!idle && !completed) elements.AddRange([window.FocusActivityHint, window.FocusPauseButton]);
             if (completed)
@@ -294,7 +301,7 @@ public sealed class FocusCountdownUiTests
     private static DispatcherTimer GetTimer(MainWindow window) => (DispatcherTimer)typeof(MainWindow)
         .GetField("_focusTimer", BindingFlags.Instance | BindingFlags.NonPublic)!.GetValue(window)!;
 
-    private sealed class OffscreenSource : PresentationSource, IDisposable
+    internal sealed class OffscreenSource : PresentationSource, IDisposable
     {
         private readonly Visual _root;
         private bool _disposed;
