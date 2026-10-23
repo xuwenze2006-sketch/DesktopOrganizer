@@ -9,6 +9,23 @@ namespace DesktopOrganizer.Tests;
 public sealed class LayoutReadProtectionTests
 {
     [STATestMethod]
+    public void LegacyLayout_WithFreeIconsNamedItem_LoadsWithoutCorruptBackup()
+    {
+        using var f = new Fixture();
+        const string original = "{\"FreeIcons\":{\"X\":10,\"Y\":20},\"a.txt\":{\"X\":30,\"Y\":40}}";
+        File.WriteAllText(f.LayoutPath, original);
+
+        f.Invoke("LoadMainLayoutOrDefault");
+
+        Assert.HasCount(0, Directory.GetFiles(f.Root, "layout.corrupt-*.json"));
+        Assert.AreEqual(original, File.ReadAllText(f.LayoutPath));
+        AppLayoutData layout = f.Field<AppLayoutData>("_appLayout");
+        Assert.HasCount(2, layout.FreeIcons);
+        Assert.AreEqual(10d, layout.FreeIcons["FreeIcons"].X);
+        Assert.AreEqual(40d, layout.FreeIcons["a.txt"].Y);
+    }
+
+    [STATestMethod]
     public void LockedMainLayout_CannotBeOverwrittenAfterLockIsReleased()
     {
         using var f = new Fixture();

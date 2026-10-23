@@ -12,7 +12,8 @@ namespace DesktopOrganizer
             int serializedVersion = 0;
 
             if (document.RootElement.ValueKind == JsonValueKind.Object &&
-                document.RootElement.TryGetProperty("FreeIcons", out _))
+                document.RootElement.TryGetProperty("FreeIcons", out _) &&
+                !IsLegacyCoordinateMap(document.RootElement))
             {
                 if (document.RootElement.TryGetProperty("Version", out JsonElement versionElement) &&
                     versionElement.ValueKind == JsonValueKind.Number)
@@ -41,5 +42,15 @@ namespace DesktopOrganizer
                 },
                 SerializedVersion: 0);
         }
+
+        private static bool IsLegacyCoordinateMap(JsonElement root) =>
+            // Legacy keys are desktop item names, including names such as "FreeIcons".
+            // Check the whole map so a malformed current layout cannot fall back to legacy.
+            root.EnumerateObject().All(property =>
+                property.Value.ValueKind == JsonValueKind.Object &&
+                property.Value.TryGetProperty("X", out JsonElement x) &&
+                x.ValueKind == JsonValueKind.Number &&
+                property.Value.TryGetProperty("Y", out JsonElement y) &&
+                y.ValueKind == JsonValueKind.Number);
     }
 }
