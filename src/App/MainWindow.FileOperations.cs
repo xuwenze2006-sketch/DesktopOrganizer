@@ -236,9 +236,9 @@ namespace DesktopOrganizer
                 DispatcherPriority.Background,
                 new Action(() =>
                 {
-                    RebuildDesktopIcons();
-                    if (IsFileOperationPending(pending.SourcePath))
+                    if (!_isClosing && IsFileOperationPending(pending.SourcePath))
                     {
+                        RebuildDesktopIcons();
                         StatusText.Text = queuedStatus;
                     }
                 }));
@@ -882,6 +882,8 @@ namespace DesktopOrganizer
             UndoMoveCompletion operation = completion.Operation;
             if (operation.Kind == UndoMoveCompletionKind.Success)
             {
+                // A scan taken before undo can still be waiting to apply and remove the restored group item.
+                CancelActiveDesktopRefresh();
                 RestoreLayoutAfterUndo(record);
                 SaveLayout();
                 string status = completion.JournalPersisted &&

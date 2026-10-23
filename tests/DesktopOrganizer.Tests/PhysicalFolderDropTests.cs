@@ -327,6 +327,74 @@ public sealed class PhysicalFolderDropTests
     }
 
     [STATestMethod]
+    [DataRow(false, false)]
+    [DataRow(false, true)]
+    [DataRow(true, false)]
+    [DataRow(true, true)]
+    public void Undo_QueuedMoveFeedbackAndScanCannotRemoveRestoredGroupItem(bool namedWorkspace, bool delayedMoveFeedback)
+    {
+        using var fixture = new CompletionFixture();
+        fixture.PrepareGroupedDrag();
+        fixture.Invoke("ResetAllInteractionState", true);
+        fixture.Layout.Groups.Single().ManuallyAssignedItemNames.Add(CompletionFixture.SourceName);
+        fixture.Layout.Workspaces.Clear();
+        fixture.Layout.ActiveWorkspaceId = null;
+        if (namedWorkspace)
+            Assert.IsTrue(fixture.Window.TryCreateWorkspace("A", out string error), error);
+        string[] originalOrder = fixture.Layout.Groups.Single().ItemNames.ToArray();
+        IconPosition originalPosition = fixture.Layout.AutoClassificationOriginalPositions[CompletionFixture.SourceName];
+        fixture.DetachGroupedSource();
+        Assert.AreEqual(0, fixture.Field<int>("_refreshWorkerRunning"));
+        var recorder = new DesktopRefreshPerformanceRecorder();
+        fixture.Window.RefreshPerformanceRecorder = recorder;
+
+        using var entered = new ManualResetEventSlim();
+        using var release = new ManualResetEventSlim();
+        Task<int> barrier = fixture.Field<FileOperationService>("_fileOperationService")
+            .Enqueue<int>(token => { entered.Set(); release.Wait(token); return 0; });
+        try
+        {
+            Assert.IsTrue(entered.Wait(TimeSpan.FromSeconds(5)));
+            fixture.Complete((_, _, _, _, _) => MessageBoxResult.OK);
+            if (!delayedMoveFeedback)
+            {
+                int rebuilds = recorder.Samples.Count(sample => sample.Stage == "visuals/targets");
+                fixture.PumpUntil(() => recorder.Samples.Count(sample => sample.Stage == "visuals/targets") > rebuilds);
+                Assert.AreEqual(1, fixture.Field<int>("_fileOperationCount"));
+            }
+        }
+        finally { release.Set(); }
+        fixture.PumpForegroundUntil(() => fixture.Field<int>("_fileOperationCount") == 0 && barrier.IsCompleted);
+        // Let the worker capture the missing source, while its Background-priority UI apply stays queued.
+        Assert.IsTrue(SpinWait.SpinUntil(() => recorder.Samples.Any(sample => sample.Stage == "scan"), TimeSpan.FromSeconds(8)));
+        Assert.IsFalse(File.Exists(fixture.SourcePath));
+        Assert.AreEqual(1, fixture.Field<int>("_refreshWorkerRunning"));
+
+        Assert.IsTrue((bool)fixture.Invoke("QueueUndoLastFileMove")!);
+        fixture.PumpForegroundUntil(() => fixture.Field<int>("_fileOperationCount") == 0);
+        string[] immediatelyRestoredOrder = fixture.Layout.Groups.Single().ItemNames.ToArray();
+        bool immediatelyRestoredManualAssignment = fixture.Layout.Groups.Single().ManuallyAssignedItemNames.Contains(CompletionFixture.SourceName);
+
+        // Drain both the old scan and the fresh scan requested by undo before checking the final layout.
+        fixture.PumpUntil(() => fixture.Field<int>("_fileOperationCount") == 0 &&
+            fixture.Field<int>("_refreshWorkerRunning") == 0 && fixture.Field<int>("_refreshRequested") == 0);
+
+        CollectionAssert.AreEqual(originalOrder, immediatelyRestoredOrder, "撤销回调应先正确恢复分组顺序。");
+        Assert.IsTrue(immediatelyRestoredManualAssignment);
+        Assert.IsTrue(recorder.Samples.Count(sample => sample.Stage == "scan") >= 2, "撤销后仍须扫描最新文件状态。");
+        Assert.AreEqual("source content", File.ReadAllText(fixture.SourcePath));
+        Assert.IsFalse(File.Exists(Path.Combine(fixture.TargetPath, CompletionFixture.SourceName)));
+        Assert.IsTrue(fixture.Field<Dictionary<string, string>>("_desktopItems").ContainsKey(CompletionFixture.SourceName));
+        StringAssert.Contains(fixture.Window.StatusText.Text, "已撤销");
+        CollectionAssert.AreEqual(originalOrder, fixture.Layout.Groups.Single().ItemNames,
+            $"刷新不能把刚撤销恢复的项目再次移出分组。原顺序={string.Join(',', originalOrder)}；最终={string.Join(',', fixture.Layout.Groups.Single().ItemNames)}；阶段={string.Join(',', recorder.Samples.Select(sample => sample.Stage))}");
+        Assert.Contains(CompletionFixture.SourceName, fixture.Layout.Groups.Single().ManuallyAssignedItemNames);
+        Assert.IsTrue(fixture.Layout.AutoClassificationOriginalPositions.TryGetValue(CompletionFixture.SourceName, out IconPosition? restoredPosition));
+        Assert.AreEqual(originalPosition.X, restoredPosition.X);
+        Assert.AreEqual(originalPosition.Y, restoredPosition.Y);
+    }
+
+    [STATestMethod]
     [DataRow(false)]
     [DataRow(true)]
     public void Undo_FailedAfterRefreshRestoresReplacementIconInteraction(bool destinationReplaced)
@@ -683,6 +751,27 @@ public sealed class PhysicalFolderDropTests
             Task task = (Task)Invoke("RefreshDesktopSnapshotAsync", false, null!)!;
             PumpUntil(() => task.IsCompleted);
             task.GetAwaiter().GetResult();
+        }
+
+        public void PumpForegroundUntil(Func<bool> completed)
+        {
+            var frame = new DispatcherFrame();
+            var elapsed = System.Diagnostics.Stopwatch.StartNew();
+            bool pumping = true;
+            void Check()
+            {
+                if (!pumping) return;
+                if (completed() || elapsed.Elapsed > TimeSpan.FromSeconds(10))
+                {
+                    frame.Continue = false;
+                    return;
+                }
+                Window.Dispatcher.BeginInvoke(DispatcherPriority.Normal, (Action)Check);
+            }
+            Window.Dispatcher.BeginInvoke(DispatcherPriority.Normal, (Action)Check);
+            try { Dispatcher.PushFrame(frame); }
+            finally { pumping = false; }
+            Assert.IsTrue(completed(), "文件操作回调应完成，后台优先级的扫描应用仍保持排队。");
         }
 
         public void PumpUntil(Func<bool> completed)
