@@ -940,6 +940,7 @@ namespace DesktopOrganizer
             int insertionBoundary,
             IReadOnlyList<string> targetVisibleOrder)
         {
+            bool wasInTargetGroup = targetGroup.ItemNames.Contains(name, StringComparer.OrdinalIgnoreCase);
             bool movedBetweenGroups = sourceGroup != null &&
                                       !ReferenceEquals(sourceGroup, targetGroup);
             if (sourceGroup?.IsAutoCategory == true && movedBetweenGroups)
@@ -960,6 +961,10 @@ namespace DesktopOrganizer
             }
 
             _appLayout.FreeIcons.Remove(name);
+            if (dropResult.Changed && !wasInTargetGroup)
+            {
+                _appLayout.ItemLastMovedUtcTicks[name] = DateTime.UtcNow.Ticks;
+            }
             if (dropResult.Changed && !ReferenceEquals(sourceGroup, targetGroup))
             {
                 _lastSmartLayoutSnapshot = null;
@@ -982,14 +987,19 @@ namespace DesktopOrganizer
                            !PositionsEqual(originalPosition, position);
             if (sourceGroup != null)
             {
+                bool removedFromGroup = false;
                 foreach (GroupInfo group in _appLayout.Groups)
                 {
-                    group.ItemNames.RemoveAll(item =>
-                        item.Equals(name, StringComparison.OrdinalIgnoreCase));
+                    removedFromGroup |= group.ItemNames.RemoveAll(item =>
+                        item.Equals(name, StringComparison.OrdinalIgnoreCase)) > 0;
                     group.ManuallyAssignedItemNames.RemoveAll(item =>
                         item.Equals(name, StringComparison.OrdinalIgnoreCase));
                 }
 
+                if (removedFromGroup)
+                {
+                    _appLayout.ItemLastMovedUtcTicks[name] = DateTime.UtcNow.Ticks;
+                }
                 if (sourceGroup.IsAutoCategory)
                 {
                     _appLayout.AutoClassificationOriginalPositions.Remove(name);

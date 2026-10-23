@@ -435,9 +435,11 @@ namespace DesktopOrganizer
 
             Dictionary<string, IconPosition> releasedPositions = plan;
 
+            long movedUtcTicks = DateTime.UtcNow.Ticks;
             foreach ((string name, IconPosition position) in releasedPositions)
             {
                 _appLayout.FreeIcons[name] = position;
+                _appLayout.ItemLastMovedUtcTicks[name] = movedUtcTicks;
             }
 
             if (group.IsAutoCategory)

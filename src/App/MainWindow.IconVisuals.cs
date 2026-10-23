@@ -726,12 +726,14 @@ namespace DesktopOrganizer
 
             Dictionary<string, IconPosition> plannedPositions = plan;
 
+            long movedUtcTicks = DateTime.UtcNow.Ticks;
             foreach ((string name, GroupInfo group, _) in removalRequests)
             {
                 group.ItemNames.RemoveAll(item => item.Equals(name, StringComparison.OrdinalIgnoreCase));
                 group.ManuallyAssignedItemNames.RemoveAll(item =>
                     item.Equals(name, StringComparison.OrdinalIgnoreCase));
                 _appLayout.FreeIcons[name] = plannedPositions[name];
+                _appLayout.ItemLastMovedUtcTicks[name] = movedUtcTicks;
                 if (group.IsAutoCategory)
                 {
                     _appLayout.AutoClassificationOriginalPositions.Remove(name);

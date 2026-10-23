@@ -295,7 +295,8 @@ namespace DesktopOrganizer
                 position = plannedPosition;
             }
 
-            group.ItemNames.RemoveAll(item => item.Equals(name, StringComparison.OrdinalIgnoreCase));
+            bool removedFromGroup = group.ItemNames.RemoveAll(item =>
+                item.Equals(name, StringComparison.OrdinalIgnoreCase)) > 0;
             group.ManuallyAssignedItemNames.RemoveAll(item =>
                 item.Equals(name, StringComparison.OrdinalIgnoreCase));
             if (group.IsAutoCategory)
@@ -304,6 +305,10 @@ namespace DesktopOrganizer
                 _appLayout.AutoClassificationOriginalPositions.Remove(name);
             }
             _appLayout.FreeIcons[name] = position;
+            if (removedFromGroup)
+            {
+                _appLayout.ItemLastMovedUtcTicks[name] = DateTime.UtcNow.Ticks;
+            }
 
             _lastSmartLayoutSnapshot = null;
             UndoSmartLayoutButton.IsEnabled = false;
