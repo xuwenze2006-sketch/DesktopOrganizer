@@ -368,10 +368,22 @@ namespace DesktopOrganizer
                 return false;
             }
 
+            return TryImportOrganizationDataFromFile(
+                dialog.FileName,
+                prompt => MessageBox.Show(owner, prompt, "导入规则与标签",
+                    MessageBoxButton.OKCancel, MessageBoxImage.Warning) == MessageBoxResult.OK,
+                out message);
+        }
+
+        internal bool TryImportOrganizationDataFromFile(
+            string fileName,
+            Func<string, bool> confirm,
+            out string message)
+        {
             try
             {
                 OrganizationDataExport data = JsonSerializer.Deserialize<OrganizationDataExport>(
-                    File.ReadAllText(dialog.FileName, Encoding.UTF8)) ??
+                    File.ReadAllText(fileName, Encoding.UTF8)) ??
                     throw new JsonException("导入文件为空。");
                 if (data.Version != 1)
                 {
@@ -394,11 +406,7 @@ namespace DesktopOrganizer
                 var safeTags = new Dictionary<string, List<string>>(StringComparer.OrdinalIgnoreCase);
                 foreach ((string name, List<string>? tags) in data.Tags ?? new Dictionary<string, List<string>>())
                 {
-                    if (tags == null ||
-                        !_appLayout.ItemIdentities.TryGetValue(name, out DesktopItemIdentityInfo? currentIdentity) ||
-                        data.TagIdentities == null ||
-                        !data.TagIdentities.TryGetValue(name, out DesktopItemIdentityInfo? exportedIdentity) ||
-                        !InboxQueueManager.IdentitiesMatch(currentIdentity, exportedIdentity))
+                    if (tags == null || !HasMatchingImportedTagIdentity(data, name))
                     {
                         continue;
                     }
@@ -409,20 +417,24 @@ namespace DesktopOrganizer
                     }
                 }
 
-                if (MessageBox.Show(
-                        owner,
+                if (!confirm(
                         $"将用导入文件替换当前 {_appLayout.UserRules.Count} 条规则和 {_appLayout.ItemTags.Count} 个标签项目。\n\n" +
                         $"可导入 {staging.UserRules.Count} 条规则（全部重置为禁用草稿）和 {safeTags.Count} 个身份匹配项目的标签。\n\n" +
-                        "不会修改真实文件。是否继续？",
-                        "导入规则与标签",
-                        MessageBoxButton.OKCancel,
-                        MessageBoxImage.Warning) != MessageBoxResult.OK)
+                        "不会修改真实文件。是否继续？"))
                 {
                     message = "已取消导入，当前数据保持不变。";
                     return false;
                 }
 
-                foreach (GroupInfo group in _appLayout.Groups.Where(group =>
+                // 模态确认期间仍可能接受桌面刷新，只保留原预览中身份仍匹配的标签。
+                foreach (string name in safeTags.Keys.Where(name => !HasMatchingImportedTagIdentity(data, name)).ToList())
+                {
+                    safeTags.Remove(name);
+                }
+
+                foreach (GroupInfo group in _appLayout.Groups
+                             .Concat(_appLayout.Workspaces.SelectMany(workspace => workspace.Layout.Groups))
+                             .Where(group =>
                              !string.IsNullOrWhiteSpace(group.UserRuleId)))
                 {
                     group.UserRuleId = null;
@@ -441,6 +453,12 @@ namespace DesktopOrganizer
                 return false;
             }
         }
+
+        private bool HasMatchingImportedTagIdentity(OrganizationDataExport data, string name) =>
+            _appLayout.ItemIdentities.TryGetValue(name, out DesktopItemIdentityInfo? currentIdentity) &&
+            data.TagIdentities != null &&
+            data.TagIdentities.TryGetValue(name, out DesktopItemIdentityInfo? exportedIdentity) &&
+            InboxQueueManager.IdentitiesMatch(currentIdentity, exportedIdentity);
 
         private bool ApplyEnabledOrganizationRules()
         {
