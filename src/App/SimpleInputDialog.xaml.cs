@@ -7,7 +7,9 @@ namespace DesktopOrganizer
         public bool IsOptionChecked => OptionCheckBox.IsChecked == true;
         private bool _allowEmpty;
         private bool _hasCompleted;
+        private bool _isSubmitting;
         private Func<string, bool>? _validator;
+        private Func<string, string?>? _submitInput;
         private string _validationMessage = "内容不能为空，请输入后再确认。";
 
         private bool HasValidInput => (AllowEmpty || !string.IsNullOrWhiteSpace(InputBox.Text)) &&
@@ -19,6 +21,13 @@ namespace DesktopOrganizer
             _validator = validator;
             _validationMessage = message;
             UpdateInputState();
+        }
+
+        // 返回错误时保留当前输入；null 表示提交成功，可以关闭对话框。
+        internal void ConfigureSubmission(Func<string, string?> submitInput)
+        {
+            ArgumentNullException.ThrowIfNull(submitInput);
+            _submitInput = submitInput;
         }
 
         // Naming requires content; tag editing explicitly allows clearing all tags.
@@ -68,16 +77,39 @@ namespace DesktopOrganizer
 
         private void Ok_Click(object sender, RoutedEventArgs e)
         {
-            if (_hasCompleted) return;
+            if (TryAcceptInput()) DialogResult = true;
+        }
+
+        internal bool TryAcceptInput()
+        {
+            if (_hasCompleted || _isSubmitting) return false;
             if (!HasValidInput)
             {
                 UpdateInputState();
                 InputBox.Focus();
-                return;
+                return false;
             }
-            _hasCompleted = true;
-            ResultText = InputBox.Text.Trim();
-            DialogResult = true;
+            string text = InputBox.Text.Trim();
+            _isSubmitting = true;
+            try
+            {
+                string? error = _submitInput?.Invoke(text);
+                if (_hasCompleted) return false;
+                if (!string.IsNullOrEmpty(error))
+                {
+                    ValidationText.Text = error;
+                    ValidationText.Visibility = Visibility.Visible;
+                    InputBox.Focus();
+                    return false;
+                }
+                _hasCompleted = true;
+                ResultText = text;
+                return true;
+            }
+            finally
+            {
+                _isSubmitting = false;
+            }
         }
 
         private void Cancel_Click(object sender, RoutedEventArgs e)

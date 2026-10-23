@@ -3,6 +3,7 @@ namespace DesktopOrganizer
     public partial class WorkspaceManagerWindow : Window
     {
         private readonly MainWindow _mainWindow;
+        private readonly Func<SimpleInputDialog, bool?> _showNameInput;
 
         private sealed record WorkspaceListItem(
             string Id,
@@ -17,9 +18,15 @@ namespace DesktopOrganizer
             public string DisplayName => IsActive ? $"● {Name}" : Name;
         }
 
-        internal WorkspaceManagerWindow(MainWindow mainWindow)
+        internal WorkspaceManagerWindow(MainWindow mainWindow,
+            Func<SimpleInputDialog, bool?>? showNameInput = null)
         {
             _mainWindow = mainWindow;
+            _showNameInput = showNameInput ?? (input =>
+            {
+                input.Owner = this;
+                return input.ShowDialog();
+            });
             InitializeComponent();
             RefreshList();
         }
@@ -266,18 +273,13 @@ namespace DesktopOrganizer
 
         private void Create_Click(object sender, RoutedEventArgs e)
         {
-            var input = new SimpleInputDialog("请输入工作区名称：", "工作") { Owner = this };
-            if (input.ShowDialog() != true)
+            var input = CreateNameInput("请输入工作区名称：", GetAvailableName("工作"));
+            input.ConfigureSubmission(name =>
+                _mainWindow.TryCreateWorkspace(name, out string error) ? null : error);
+            if (_showNameInput(input) == true)
             {
-                return;
+                RefreshList(_mainWindow.GetActiveWorkspaceId());
             }
-
-            if (!_mainWindow.TryCreateWorkspace(input.ResultText, out string error))
-            {
-                ShowError(error);
-                return;
-            }
-            RefreshList(_mainWindow.GetActiveWorkspaceId());
         }
 
         private void Activate_Click(object sender, RoutedEventArgs e)
@@ -327,27 +329,17 @@ namespace DesktopOrganizer
                 return;
             }
 
-            var input = new SimpleInputDialog(
+            var input = CreateNameInput(
                 "请输入副本名称：",
-                GetSuggestedDuplicateName(item.Name))
+                GetAvailableName($"{item.Name} 副本"));
+            string duplicateId = string.Empty;
+            input.ConfigureSubmission(name =>
+                _mainWindow.TryDuplicateWorkspace(item.Id, name, out duplicateId, out string error)
+                    ? null : error);
+            if (_showNameInput(input) == true)
             {
-                Owner = this
-            };
-            if (input.ShowDialog() != true)
-            {
-                return;
+                RefreshList(duplicateId);
             }
-
-            if (!_mainWindow.TryDuplicateWorkspace(
-                    item.Id,
-                    input.ResultText,
-                    out string duplicateId,
-                    out string error))
-            {
-                ShowError(error);
-                return;
-            }
-            RefreshList(duplicateId);
         }
 
         private void Overwrite_Click(object sender, RoutedEventArgs e)
@@ -430,17 +422,13 @@ namespace DesktopOrganizer
             {
                 return;
             }
-            var input = new SimpleInputDialog("请输入新的工作区名称：", item.Name) { Owner = this };
-            if (input.ShowDialog() != true)
+            var input = CreateNameInput("请输入新的工作区名称：", item.Name, item.Id);
+            input.ConfigureSubmission(name =>
+                _mainWindow.TryRenameWorkspace(item.Id, name, out string error) ? null : error);
+            if (_showNameInput(input) == true)
             {
-                return;
+                RefreshList(item.Id);
             }
-            if (!_mainWindow.TryRenameWorkspace(item.Id, input.ResultText, out string error))
-            {
-                ShowError(error);
-                return;
-            }
-            RefreshList(item.Id);
         }
 
         private void Delete_Click(object sender, RoutedEventArgs e)
@@ -483,12 +471,22 @@ namespace DesktopOrganizer
             return item;
         }
 
-        private string GetSuggestedDuplicateName(string sourceName)
+        private SimpleInputDialog CreateNameInput(string prompt, string initialName, string? editingId = null)
+        {
+            var input = new SimpleInputDialog(prompt, initialName);
+            input.ConfigureValidation(
+                name => !_mainWindow.GetWorkspacePreviews().Any(workspace =>
+                    !string.Equals(workspace.Id, editingId, StringComparison.OrdinalIgnoreCase) &&
+                    workspace.Name.Equals(name, StringComparison.CurrentCultureIgnoreCase)),
+                "请输入非空名称，且不要与其他工作区重名。");
+            return input;
+        }
+
+        private string GetAvailableName(string baseName)
         {
             var existingNames = new HashSet<string>(
                 _mainWindow.GetWorkspacePreviews().Select(preview => preview.Name),
                 StringComparer.CurrentCultureIgnoreCase);
-            string baseName = $"{sourceName} 副本";
             string candidate = baseName;
             int suffix = 2;
             while (existingNames.Contains(candidate))
