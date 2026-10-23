@@ -277,18 +277,20 @@ namespace DesktopOrganizer
             Rejected
         }
 
-        public MainWindow() : this(startQuietly: false)
+        public MainWindow() : this(startQuietly: false, playFocusSound: () => System.Media.SystemSounds.Asterisk.Play())
         {
         }
 
         internal MainWindow(bool startQuietly, Action<string>? backgroundLayoutWriter = null,
             DesktopPathResolver? desktopPathResolver = null, IDesktopFileClipboard? desktopFileClipboard = null,
-            TimeProvider? focusTimeProvider = null, Action<string>? writeClipboardText = null)
+            TimeProvider? focusTimeProvider = null, Action<string>? writeClipboardText = null,
+            Action? playFocusSound = null)
         {
             _startQuietly = startQuietly;
             _desktopPathResolver = desktopPathResolver ?? new DesktopPathResolver();
             _desktopFileClipboard = desktopFileClipboard ?? new DesktopFileClipboard();
             _writeClipboardText = writeClipboardText ?? Clipboard.SetText;
+            _playFocusSound = playFocusSound ?? (() => { });
             _backgroundLayoutWriter = backgroundLayoutWriter ?? WriteLayoutJsonAtomically;
             InitializeComponent();
             _fileOperationService = new FileOperationService();
@@ -348,6 +350,7 @@ namespace DesktopOrganizer
             _groupPeekCloseTimer.Tick += GroupPeekCloseTimer_Tick;
 
             _focusCountdown = new FocusCountdown(focusTimeProvider);
+            _focusCountdown.Completed += FocusCountdown_Completed;
             _focusTimer = new DispatcherTimer(DispatcherPriority.Background)
             {
                 Interval = TimeSpan.FromSeconds(1)

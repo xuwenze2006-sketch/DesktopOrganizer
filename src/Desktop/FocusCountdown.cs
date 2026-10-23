@@ -17,6 +17,7 @@ internal sealed class FocusCountdown(TimeProvider? timeProvider = null)
     public TimeSpan Remaining { get; private set; } = TimeSpan.FromMinutes(25);
     public int CompletedFocusRounds { get; private set; }
     public TimeSpan FocusedTime { get; private set; }
+    public event Action? Completed;
     public string EndTimeHint
     {
         get
@@ -64,6 +65,7 @@ internal sealed class FocusCountdown(TimeProvider? timeProvider = null)
         {
             State = FocusCountdownState.Completed;
             if (!IsBreak) CompletedFocusRounds++;
+            Completed?.Invoke();
         }
     }
 

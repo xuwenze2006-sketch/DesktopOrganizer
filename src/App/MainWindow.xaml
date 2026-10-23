@@ -1155,12 +1155,13 @@
                             </TabItem>
                             <TabItem x:Name="FocusCommandTab" Header="专注"
                                      Style="{StaticResource PanelTabItemStyle}">
-                                <Border x:Name="FocusTimerCard" Height="214" Padding="12,8"
+                                <Border x:Name="FocusTimerCard" Height="242" Padding="12,8"
                                         Background="{StaticResource SelectedSurfaceBrush}" CornerRadius="8">
                                     <Grid>
                                         <Grid.RowDefinitions>
                                             <RowDefinition Height="Auto"/>
                                             <RowDefinition Height="*"/>
+                                            <RowDefinition Height="Auto"/>
                                             <RowDefinition Height="Auto"/>
                                             <RowDefinition Height="Auto"/>
                                             <RowDefinition Height="Auto"/>
@@ -1242,10 +1243,16 @@
                                         </Grid>
                                         <TextBlock x:Name="FocusActivityHint" Grid.Row="3" Margin="0,6,0,0" Visibility="Collapsed"
                                                    FontSize="10.5" Foreground="{StaticResource MutedTextBrush}"/>
-                                        <Button x:Name="FocusSkipBreakButton" Grid.Row="3" Margin="0,6,0,0" Visibility="Collapsed"
+                                        <Grid x:Name="FocusSkipBreakActions" Grid.Row="3" Margin="0,6,0,0" Visibility="Collapsed">
+                                            <Grid.ColumnDefinitions>
+                                                <ColumnDefinition Width="*"/>
+                                                <ColumnDefinition Width="*"/>
+                                            </Grid.ColumnDefinitions>
+                                            <Button x:Name="FocusSkipBreakButton" Grid.Column="1" Visibility="Collapsed"
                                                 Style="{StaticResource CompactButton}" Click="FocusSkipBreak_Click"
                                                 Background="#FFF5F7F2" BorderBrush="#FFB7CBB8" Foreground="#FF4D6F53"
                                                 ToolTip="提前结束当前休息，立即按按钮所示时长开始专注；休息不计入专注时长"/>
+                                        </Grid>
                                         <Grid x:Name="FocusCompletionActions" Grid.Row="3" Margin="0,6,0,0" Visibility="Collapsed">
                                             <Grid.ColumnDefinitions>
                                                 <ColumnDefinition Width="*"/>
@@ -1278,6 +1285,21 @@
                                                         Foreground="{StaticResource SecondaryTextBrush}"
                                                         Style="{StaticResource CompactButton}" Click="FocusReset_Click"/>
                                             </Grid>
+                                        </Grid>
+                                        <Grid Grid.Row="5" Margin="0,6,0,0">
+                                            <Grid.ColumnDefinitions>
+                                                <ColumnDefinition Width="Auto"/>
+                                                <ColumnDefinition Width="Auto"/>
+                                                <ColumnDefinition Width="*"/>
+                                            </Grid.ColumnDefinitions>
+                                            <CheckBox x:Name="FocusSoundToggle" Content="到时声音" IsChecked="False"
+                                                      VerticalAlignment="Center" Foreground="{StaticResource SecondaryTextBrush}"
+                                                      ToolTip="专注或休息自然到期时响一次；默认关闭，仅本次运行有效"/>
+                                            <Button x:Name="FocusSoundPreviewButton" Grid.Column="1" Content="试听" Margin="6,0" Padding="6,2"
+                                                    Style="{StaticResource CompactButton}" Click="FocusSoundPreview_Click" Focusable="False"
+                                                    ToolTip="试听系统提示音，不改变声音开关；听不到时请检查系统声音设置和音量"/>
+                                            <TextBlock x:Name="FocusSoundHint" Grid.Column="2" Text="仅本次运行 · 系统音量" FontSize="10.5"
+                                                       HorizontalAlignment="Right" VerticalAlignment="Center" Foreground="{StaticResource MutedTextBrush}"/>
                                         </Grid>
                                     </Grid>
                                 </Border>

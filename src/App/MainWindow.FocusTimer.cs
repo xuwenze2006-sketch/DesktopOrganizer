@@ -6,9 +6,33 @@ public partial class MainWindow
 {
     private readonly FocusCountdown _focusCountdown;
     private readonly DispatcherTimer _focusTimer;
+    private readonly Action _playFocusSound;
     private bool _focusTimerDisposed;
     private int? _lastFocusMinutes;
     private bool _focusEndConfirmation;
+
+    private void FocusCountdown_Completed()
+    {
+        if (FocusSoundToggle.IsChecked == true) PlayFocusSound();
+    }
+
+    private void FocusSoundPreview_Click(object sender, RoutedEventArgs e) => PlayFocusSound();
+
+    private void PlayFocusSound()
+    {
+        if (_isClosing || _focusTimerDisposed) return;
+        try
+        {
+            _playFocusSound();
+            // 系统静音或禁用了提示音时，调用成功也不代表用户听到了声音。
+            FocusSoundHint.Text = "仅本次运行 · 系统音量";
+        }
+        catch (Exception ex)
+        {
+            FocusSoundHint.Text = "未能播放，可重试试听";
+            _diagnostics.Log($"ERROR operation=focus-sound, type={ex.GetType().Name}, message={ex.Message}");
+        }
+    }
 
     private int SelectedFocusMinutes => (int)Math.Round(FocusDurationSlider.Value);
 
@@ -171,6 +195,7 @@ public partial class MainWindow
         FocusElapsedText.Text = $"{(completed ? "已完成" : "已进行")} {FormatFocusTime(_focusCountdown.Duration - _focusCountdown.Remaining)}";
         bool canSkipBreak = active && isBreak && !confirmEnd;
         FocusSkipBreakButton.Visibility = canSkipBreak ? Visibility.Visible : Visibility.Collapsed;
+        FocusSkipBreakActions.Visibility = FocusSkipBreakButton.Visibility;
         FocusSkipBreakButton.Content = $"结束休息，专注 {_lastFocusMinutes ?? SelectedFocusMinutes} 分钟";
         FocusActivityHint.Visibility = active && !canSkipBreak ? Visibility.Visible : Visibility.Collapsed;
         FocusActivityHint.Text = confirmEnd
@@ -232,6 +257,7 @@ public partial class MainWindow
         if (_focusTimerDisposed) return;
         _focusTimerDisposed = true;
         _focusTimer.Stop();
+        _focusCountdown.Completed -= FocusCountdown_Completed;
         _focusTimer.Tick -= FocusTimer_Tick;
         FocusDurationSlider.ValueChanged -= FocusDurationSlider_ValueChanged;
     }
