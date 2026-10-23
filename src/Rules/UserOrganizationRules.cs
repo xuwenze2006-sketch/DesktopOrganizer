@@ -68,7 +68,8 @@ namespace DesktopOrganizer
         IReadOnlyList<RulePreviewItemView> Items,
         int MatchCount,
         int ConflictCount,
-        OrganizationRuleExecutionPlan ExecutionPlan);
+        OrganizationRuleExecutionPlan ExecutionPlan,
+        IReadOnlyDictionary<string, DesktopItemIdentityInfo> ExpectedItemIdentities);
 
     internal sealed class OrganizationDataExport
     {

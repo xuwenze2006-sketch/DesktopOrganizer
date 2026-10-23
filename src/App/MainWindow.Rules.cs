@@ -131,13 +131,24 @@ namespace DesktopOrganizer
                         string.Join("；", item.Conditions.Select(condition => condition.Reason)),
                         item.Conflict?.Message))
                     .ToList();
+                var identities = new Dictionary<string, DesktopItemIdentityInfo>(StringComparer.OrdinalIgnoreCase);
+                foreach (OrganizationRulePlannedAction action in enginePreview.ExecutionPlan.Actions)
+                {
+                    if (_appLayout.ItemIdentities.TryGetValue(action.DisplayName, out DesktopItemIdentityInfo? identity) &&
+                        identity != null)
+                    {
+                        // The accepted desktop snapshot can change while the confirmation window is open.
+                        identities[action.DisplayName] = CloneRuleIdentity(identity);
+                    }
+                }
                 preview = new UserRulePreviewView(
                     persisted.Id,
                     persisted.Name,
                     items,
                     enginePreview.Items.Count(item => item.IsMatch),
                     enginePreview.Items.Count(item => item.Conflict != null),
-                    enginePreview.ExecutionPlan);
+                    enginePreview.ExecutionPlan,
+                    identities);
                 return true;
             }
             catch (Exception exception) when (
@@ -191,7 +202,8 @@ namespace DesktopOrganizer
             {
                 return false;
             }
-            if (!RulePlansEquivalent(preview.ExecutionPlan, current.ExecutionPlan))
+            if (!RulePlansEquivalent(preview.ExecutionPlan, current.ExecutionPlan) ||
+                !RulePreviewIdentitiesEquivalent(preview, current))
             {
                 error = "桌面状态在确认期间发生变化，请重新预览；本次没有修改。";
                 return false;
@@ -742,6 +754,26 @@ namespace DesktopOrganizer
                     !ShellItemLocation.AreEquivalent(left.Location, right.Location) ||
                     left.Action.Kind != right.Action.Kind ||
                     !left.Action.TargetName.Equals(right.Action.TargetName, StringComparison.Ordinal))
+                {
+                    return false;
+                }
+            }
+            return true;
+        }
+
+        private static bool RulePreviewIdentitiesEquivalent(
+            UserRulePreviewView first,
+            UserRulePreviewView second)
+        {
+            foreach (OrganizationRulePlannedAction action in first.ExecutionPlan.Actions)
+            {
+                if (!first.ExpectedItemIdentities.TryGetValue(action.DisplayName, out DesktopItemIdentityInfo? left) ||
+                    !second.ExpectedItemIdentities.TryGetValue(action.DisplayName, out DesktopItemIdentityInfo? right) ||
+                    left == null || right == null ||
+                    string.IsNullOrWhiteSpace(left.FileId) != string.IsNullOrWhiteSpace(right.FileId) ||
+                    (left.CreationTimeUtcTicks.HasValue && right.CreationTimeUtcTicks.HasValue &&
+                     left.CreationTimeUtcTicks != right.CreationTimeUtcTicks) ||
+                    !InboxQueueManager.IdentitiesMatch(left, right))
                 {
                     return false;
                 }
