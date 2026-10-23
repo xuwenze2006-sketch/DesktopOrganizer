@@ -6,6 +6,7 @@ namespace DesktopOrganizer
     {
         private readonly Func<FileOperationJournalData> _journalProvider;
         private readonly Func<string?> _protectionWarningProvider;
+        private readonly Func<IReadOnlySet<string>> _undoCandidateEntryIdsProvider;
         private readonly DispatcherTimer _refreshTimer;
 
         private sealed record OperationRow(
@@ -29,12 +30,15 @@ namespace DesktopOrganizer
 
         internal OperationCenterWindow(
             Func<FileOperationJournalData> journalProvider,
-            Func<string?> protectionWarningProvider)
+            Func<string?> protectionWarningProvider,
+            Func<IReadOnlySet<string>>? undoCandidateEntryIdsProvider = null)
         {
             _journalProvider = journalProvider ??
                 throw new ArgumentNullException(nameof(journalProvider));
             _protectionWarningProvider = protectionWarningProvider ??
                 throw new ArgumentNullException(nameof(protectionWarningProvider));
+            _undoCandidateEntryIdsProvider = undoCandidateEntryIdsProvider ??
+                (() => new HashSet<string>(StringComparer.OrdinalIgnoreCase));
             InitializeComponent();
 
             RefreshView();
@@ -67,8 +71,9 @@ namespace DesktopOrganizer
                 .Select(entry => entry.UndoOfEntryId!)
                 .ToHashSet(StringComparer.OrdinalIgnoreCase);
 
+            IReadOnlySet<string> undoCandidateEntryIds = _undoCandidateEntryIdsProvider();
             List<OperationRow> rows = entries
-                .Select(entry => CreateRow(entry, successfullyUndoneEntryIds))
+                .Select(entry => CreateRow(entry, successfullyUndoneEntryIds, undoCandidateEntryIds))
                 .ToList();
             bool rowsChanged = JournalGrid.ItemsSource is not IEnumerable<OperationRow> currentRows ||
                 !currentRows.SequenceEqual(rows);
@@ -165,7 +170,8 @@ namespace DesktopOrganizer
 
         private static OperationRow CreateRow(
             FileOperationJournalEntry entry,
-            HashSet<string> successfullyUndoneEntryIds)
+            HashSet<string> successfullyUndoneEntryIds,
+            IReadOnlySet<string> undoCandidateEntryIds)
         {
             return new OperationRow(
                 entry.Id,
@@ -176,7 +182,7 @@ namespace DesktopOrganizer
                 string.IsNullOrWhiteSpace(entry.SourcePath) ? "—" : entry.SourcePath,
                 string.IsNullOrWhiteSpace(entry.DestinationPath) ? "—" : entry.DestinationPath,
                 FormatState(entry.State),
-                FormatReversibility(entry, successfullyUndoneEntryIds),
+                FormatReversibility(entry, successfullyUndoneEntryIds, undoCandidateEntryIds),
                 FormatError(entry));
         }
 
@@ -264,7 +270,8 @@ namespace DesktopOrganizer
 
         private static string FormatReversibility(
             FileOperationJournalEntry entry,
-            HashSet<string> successfullyUndoneEntryIds)
+            HashSet<string> successfullyUndoneEntryIds,
+            IReadOnlySet<string> undoCandidateEntryIds)
         {
             return entry.State switch
             {
@@ -278,20 +285,24 @@ namespace DesktopOrganizer
                     "处理中，请勿重复发起",
                 FileOperationJournalState.Succeeded => FormatSuccessfulReversibility(
                     entry,
-                    successfullyUndoneEntryIds),
+                    successfullyUndoneEntryIds,
+                    undoCandidateEntryIds),
                 _ => "需人工核对"
             };
         }
 
         private static string FormatSuccessfulReversibility(
             FileOperationJournalEntry entry,
-            HashSet<string> successfullyUndoneEntryIds) => entry.Kind switch
+            HashSet<string> successfullyUndoneEntryIds,
+            IReadOnlySet<string> undoCandidateEntryIds) => entry.Kind switch
         {
             FileOperationJournalKind.MoveIntoFolder when
                 successfullyUndoneEntryIds.Contains(entry.Id) =>
                 "已成功撤销，不可再次撤销",
+            FileOperationJournalKind.MoveIntoFolder when undoCandidateEntryIds.Contains(entry.Id) =>
+                "当前撤销候选（执行时重新核验）",
             FileOperationJournalKind.MoveIntoFolder =>
-                "可完整撤销（执行时重新核验）",
+                "当前不在撤销候选中",
             FileOperationJournalKind.MoveToRecycleBin =>
                 "部分可撤销（需 Windows 回收站）",
             FileOperationJournalKind.EmptyRecycleBin =>

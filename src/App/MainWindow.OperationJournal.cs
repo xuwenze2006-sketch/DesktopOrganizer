@@ -701,7 +701,11 @@ namespace DesktopOrganizer
         {
             var dialog = new OperationCenterWindow(
                 CreateOperationCenterJournalSnapshot,
-                () => _fileOperationJournalProtected ? _fileOperationJournalError : null);
+                () => _fileOperationJournalProtected ? _fileOperationJournalError : null,
+                () => _fileMoveHistory
+                    .Select(record => record.JournalEntryId)
+                    .OfType<string>()
+                    .ToHashSet(StringComparer.OrdinalIgnoreCase));
             if (_isAttachedToDesktop)
             {
                 dialog.WindowStartupLocation = WindowStartupLocation.CenterScreen;

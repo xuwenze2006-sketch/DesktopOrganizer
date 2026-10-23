@@ -223,6 +223,87 @@ public sealed class OperationCenterWindowTests
         Assert.AreEqual("账本当前进入保护态", window.ProtectionWarningText.Text);
     }
 
+    [STATestMethod]
+    public void RefreshView_WithTwentyOneSuccessfulMoves_OnlyMarksTwentyCurrentCandidates()
+    {
+        DateTime now = DateTime.UtcNow;
+        var journal = new FileOperationJournalData
+        {
+            Entries = Enumerable.Range(0, 21)
+                .Select(index => NewSucceededMove($"move-{index}", now.AddMinutes(index)))
+                .ToList()
+        };
+        IReadOnlySet<string> candidates = journal.Entries.Skip(1)
+            .Select(entry => entry.Id).ToHashSet(StringComparer.OrdinalIgnoreCase);
+        var window = new OperationCenterWindow(() => journal, () => null, () => candidates);
+        StopRefreshTimer(window);
+
+        Assert.AreEqual(21, window.JournalGrid.Items.Count);
+        Assert.AreEqual(
+            "当前不在撤销候选中",
+            GetOperationRowText(FindOperationRow(window, "move-0"), "ReversibilityText"));
+        foreach (string id in candidates)
+        {
+            Assert.AreEqual(
+                "当前撤销候选（执行时重新核验）",
+                GetOperationRowText(FindOperationRow(window, id), "ReversibilityText"));
+        }
+    }
+
+    [STATestMethod]
+    public void RefreshView_WhenCandidateIsRemoved_UpdatesCapabilityAndKeepsSelection()
+    {
+        var journal = new FileOperationJournalData
+        {
+            Entries = [NewSucceededMove("selected", DateTime.UtcNow)]
+        };
+        IReadOnlySet<string> candidates = new HashSet<string>(StringComparer.OrdinalIgnoreCase)
+        {
+            "selected"
+        };
+        var window = new OperationCenterWindow(() => journal, () => null, () => candidates);
+        StopRefreshTimer(window);
+        window.JournalGrid.SelectedIndex = 0;
+        Assert.AreEqual(
+            "当前撤销候选（执行时重新核验）",
+            GetOperationRowText(window.JournalGrid.SelectedItem, "ReversibilityText"));
+
+        candidates = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+        InvokeRefreshView(window);
+
+        Assert.AreEqual("selected", GetOperationRowId(window.JournalGrid.SelectedItem));
+        Assert.AreEqual(
+            "当前不在撤销候选中",
+            GetOperationRowText(window.JournalGrid.SelectedItem, "ReversibilityText"));
+        Assert.AreEqual(FileOperationJournalState.Succeeded, journal.Entries.Single().State);
+    }
+
+    [STATestMethod]
+    public void RefreshView_WhenUndoSucceeded_OverridesRemainingCandidate()
+    {
+        DateTime now = DateTime.UtcNow;
+        FileOperationJournalEntry move = NewSucceededMove("original", now);
+        FileOperationJournalEntry undo = NewJournalEntry(
+            "undo", now.AddMinutes(1), FileOperationJournalKind.UndoMove, move.DisplayName);
+        undo.State = FileOperationJournalState.Succeeded;
+        undo.CompletedUtc = now.AddMinutes(1);
+        undo.UndoOfEntryId = move.Id;
+        var journal = new FileOperationJournalData { Entries = [move, undo] };
+        IReadOnlySet<string> candidates = new HashSet<string>(StringComparer.OrdinalIgnoreCase)
+        {
+            move.Id
+        };
+        var window = new OperationCenterWindow(() => journal, () => null, () => candidates);
+        StopRefreshTimer(window);
+
+        Assert.AreEqual(
+            "已成功撤销，不可再次撤销",
+            GetOperationRowText(FindOperationRow(window, move.Id), "ReversibilityText"));
+        Assert.AreEqual(
+            "不可再次撤销",
+            GetOperationRowText(FindOperationRow(window, undo.Id), "ReversibilityText"));
+    }
+
     [TestMethod]
     [DataRow(true, true, true, true, true)]
     [DataRow(false, true, true, true, false)]
@@ -273,6 +354,15 @@ public sealed class OperationCenterWindowTests
             Kind = kind,
             DisplayName = displayName
         };
+
+    private static FileOperationJournalEntry NewSucceededMove(string id, DateTime completedUtc)
+    {
+        FileOperationJournalEntry entry = NewJournalEntry(
+            id, completedUtc, FileOperationJournalKind.MoveIntoFolder, $"{id}.txt");
+        entry.State = FileOperationJournalState.Succeeded;
+        entry.CompletedUtc = completedUtc;
+        return entry;
+    }
 
     private static object FindOperationRow(
         OperationCenterWindow window,
