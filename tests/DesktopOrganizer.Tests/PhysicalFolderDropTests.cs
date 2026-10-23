@@ -525,6 +525,188 @@ public sealed class PhysicalFolderDropTests
         }
     }
 
+    [STATestMethod]
+    [DataRow(false, false, -1, false)]
+    [DataRow(false, false, 0, false)]
+    [DataRow(false, false, 1, false)]
+    [DataRow(false, true, 1, false)]
+    [DataRow(true, false, -1, false)]
+    [DataRow(true, false, 0, false)]
+    [DataRow(true, false, 1, false)]
+    [DataRow(true, true, 1, false)]
+    [DataRow(true, false, -1, true)]
+    [DataRow(true, false, 0, true)]
+    [DataRow(true, false, 1, true)]
+    [DataRow(true, true, 1, true)]
+    public void Undo_RefreshPreservesOrganizationMetadata(bool refreshBeforeUndo, bool directory, int inboxState, bool recoveredUndo)
+    {
+        using var fixture = new CompletionFixture();
+        if (directory)
+        {
+            File.Move(fixture.SourcePath, Path.Combine(fixture.Root, "original.txt"));
+            Directory.CreateDirectory(fixture.SourcePath);
+            File.WriteAllText(Path.Combine(fixture.SourcePath, "content.txt"), "source content");
+        }
+        fixture.PrepareGroupedDrag();
+        fixture.Invoke("ResetAllInteractionState", true);
+        fixture.Synchronize();
+        const string name = CompletionFixture.SourceName;
+        DesktopItemIdentityInfo identity = fixture.Layout.ItemIdentities[name];
+        Assert.IsFalse(string.IsNullOrWhiteSpace(identity.FileId));
+        Assert.IsTrue(fixture.Layout.InboxBaselineEstablished);
+        string[] tags = ["重要", "资料"];
+        DateTime detected = DateTime.UtcNow.AddDays(-10);
+        long firstSeen = detected.AddDays(-2).Ticks;
+        long lastMoved = detected.AddDays(1).Ticks;
+        fixture.Layout.ItemTags[name] = tags.ToList();
+        if (inboxState >= 0)
+        {
+            fixture.Layout.ItemFirstSeenUtcTicks[name] = firstSeen;
+            fixture.Layout.ItemLastMovedUtcTicks[name] = lastMoved;
+            fixture.Layout.InboxItems[name] = new InboxItemInfo
+            {
+                Identity = identity, ReviewState = (InboxReviewState)inboxState,
+                DetectedUtc = detected, UpdatedUtc = detected
+            };
+        }
+        else
+        {
+            fixture.Layout.InboxItems.Remove(name);
+            fixture.Layout.ItemFirstSeenUtcTicks.Remove(name);
+            fixture.Layout.ItemLastMovedUtcTicks.Remove(name);
+        }
+        fixture.Layout.Groups.Single().ManuallyAssignedItemNames.Add(name);
+        fixture.Layout.Workspaces.Clear();
+        fixture.Layout.ActiveWorkspaceId = null;
+        Assert.IsTrue(fixture.Window.TryCreateWorkspace("A", out string error), error);
+        string[] originalOrder = fixture.Layout.Groups.Single().ItemNames.ToArray();
+        fixture.DetachGroupedSource();
+        fixture.Complete((_, _, _, _, _) => MessageBoxResult.OK);
+        if (refreshBeforeUndo)
+        {
+            fixture.WaitForOperationsAndRefresh();
+            Assert.IsFalse(fixture.Layout.ItemIdentities.ContainsKey(name), "移动后的完整扫描应已接受源项离开桌面的事实。");
+        }
+        else
+            fixture.PumpForegroundUntil(() => fixture.Field<int>("_fileOperationCount") == 0);
+        if (recoveredUndo)
+        {
+            FileOperationJournalData journal = fixture.Field<FileOperationJournalData>("_fileOperationJournal");
+            FileOperationJournalEntry move = journal.Entries.Single();
+            var undo = new FileOperationJournalEntry
+            {
+                Kind = FileOperationJournalKind.UndoMove, State = FileOperationJournalState.Running,
+                DisplayName = name, SourcePath = move.DestinationPath, DestinationPath = move.SourcePath,
+                ExpectedIdentity = move.ResultIdentity, UndoOfEntryId = move.Id, StartedUtc = DateTime.UtcNow
+            };
+            journal.Entries.Add(undo);
+            Assert.IsTrue(new FileOperationJournalStore(fixture.JournalPath).TrySave(journal, out string? saveError), saveError);
+            // Reconstruct a crash after the disk move but before its final journal/layout write.
+            if (directory) Directory.Move(move.DestinationPath!, fixture.SourcePath);
+            else File.Move(move.DestinationPath!, fixture.SourcePath);
+            fixture.Invoke("InitializeFileOperationJournal");
+            Assert.AreEqual(FileOperationJournalState.Succeeded,
+                fixture.Field<FileOperationJournalData>("_fileOperationJournal").Entries.Single(entry => entry.Id == undo.Id).State);
+        }
+        else
+        {
+            Assert.IsTrue((bool)fixture.Invoke("QueueUndoLastFileMove")!);
+            fixture.WaitForOperationsAndRefresh();
+        }
+        fixture.Synchronize(); // An ordinary refresh must not undo the restored organization either.
+
+        Assert.AreEqual("source content", File.ReadAllText(directory ? Path.Combine(fixture.SourcePath, "content.txt") : fixture.SourcePath));
+        CollectionAssert.AreEqual(originalOrder, fixture.Layout.Groups.Single().ItemNames);
+        Assert.Contains(name, fixture.Layout.Groups.Single().ManuallyAssignedItemNames);
+        Assert.IsTrue(fixture.Layout.ItemTags.TryGetValue(name, out List<string>? restoredTags), "撤销后的刷新不能清掉原标签。");
+        CollectionAssert.AreEqual(tags, restoredTags);
+        if (inboxState >= 0)
+        {
+            Assert.AreEqual(firstSeen, fixture.Layout.ItemFirstSeenUtcTicks[name]);
+            Assert.AreEqual(lastMoved, fixture.Layout.ItemLastMovedUtcTicks[name]);
+            Assert.IsTrue(fixture.Layout.InboxItems.TryGetValue(name, out InboxItemInfo? restoredInbox));
+            Assert.AreEqual((InboxReviewState)inboxState, restoredInbox.ReviewState);
+            Assert.AreEqual(detected, restoredInbox.DetectedUtc);
+        }
+        else
+        {
+            Assert.IsFalse(fixture.Layout.InboxItems.ContainsKey(name), "原本已审阅的项目不应重新进入收件箱。");
+            Assert.IsFalse(fixture.Layout.ItemFirstSeenUtcTicks.ContainsKey(name));
+            Assert.IsFalse(fixture.Layout.ItemLastMovedUtcTicks.ContainsKey(name));
+        }
+        Assert.AreEqual(identity.FileId, fixture.Layout.ItemIdentities[name].FileId);
+        Assert.AreEqual(directory, fixture.Layout.ItemIdentities[name].IsDirectory);
+    }
+
+    [STATestMethod]
+    [DataRow(false)]
+    [DataRow(true)]
+    public void Undo_ReplacementCannotInheritRestoredMetadata(bool replaceBeforeUiCompletion)
+    {
+        using var readGate = new ManualResetEventSlim(true);
+        using var fixture = new CompletionFixture(() =>
+        {
+            if (!readGate.Wait(TimeSpan.FromSeconds(10))) throw new TimeoutException("Replacement scan gate was not released.");
+        });
+        fixture.PrepareGroupedDrag();
+        fixture.Invoke("ResetAllInteractionState", true);
+        fixture.Synchronize();
+        const string name = CompletionFixture.SourceName;
+        DesktopItemIdentityInfo originalIdentity = fixture.Layout.ItemIdentities[name];
+        DateTime detected = DateTime.UtcNow.AddDays(-10);
+        fixture.Layout.ItemTags[name] = ["原文件标签"];
+        fixture.Layout.ItemLastMovedUtcTicks[name] = detected.Ticks;
+        fixture.Layout.InboxItems[name] = new InboxItemInfo
+        {
+            Identity = originalIdentity, ReviewState = InboxReviewState.Deferred,
+            DetectedUtc = detected, UpdatedUtc = detected
+        };
+        fixture.DetachGroupedSource();
+        fixture.Complete((_, _, _, _, _) => MessageBoxResult.OK);
+        fixture.WaitForOperationsAndRefresh();
+        readGate.Reset();
+        try
+        {
+            Assert.IsTrue((bool)fixture.Invoke("QueueUndoLastFileMove")!);
+            if (replaceBeforeUiCompletion)
+            {
+                // Await the serial worker without pumping its UI completion callback.
+                Task<int> afterUndo = fixture.Field<FileOperationService>("_fileOperationService").Enqueue(_ => 0);
+                Assert.IsTrue(SpinWait.SpinUntil(() => afterUndo.IsCompleted, TimeSpan.FromSeconds(8)));
+                afterUndo.GetAwaiter().GetResult();
+            }
+            else
+            {
+                fixture.PumpForegroundUntil(() => fixture.Field<int>("_fileOperationCount") == 0);
+                Assert.Contains("原文件标签", fixture.Layout.ItemTags[name]);
+                Assert.AreEqual(originalIdentity.FileId, fixture.Layout.ItemIdentities[name].FileId);
+            }
+            File.Move(fixture.SourcePath, Path.Combine(fixture.Root, "returned-original.txt"));
+            File.WriteAllText(fixture.SourcePath, "replacement content");
+            fixture.PumpForegroundUntil(() => fixture.Field<int>("_fileOperationCount") == 0);
+            if (replaceBeforeUiCompletion)
+            {
+                Assert.IsFalse(fixture.Layout.ItemTags.ContainsKey(name), "身份不匹配时，回填阶段就不能恢复旧标签。");
+                Assert.IsFalse(fixture.Layout.ItemIdentities.ContainsKey(name), "不能把替换文件认领为已撤销原项。");
+            }
+        }
+        finally
+        {
+            readGate.Set();
+            fixture.WaitForOperationsAndRefresh();
+        }
+        fixture.Synchronize();
+
+        Assert.AreEqual("replacement content", File.ReadAllText(fixture.SourcePath));
+        Assert.AreEqual("source content", File.ReadAllText(Path.Combine(fixture.Root, "returned-original.txt")));
+        Assert.AreNotEqual(originalIdentity.FileId, fixture.Layout.ItemIdentities[name].FileId);
+        Assert.IsFalse(fixture.Layout.ItemTags.ContainsKey(name),
+            $"替换后残留标签：{JsonSerializer.Serialize(fixture.Layout.ItemTags)}；首次基线={fixture.Layout.InboxBaselineEstablished}");
+        Assert.IsFalse(fixture.Layout.ItemLastMovedUtcTicks.ContainsKey(name));
+        Assert.AreEqual(InboxReviewState.Pending, fixture.Layout.InboxItems[name].ReviewState);
+        Assert.IsTrue(fixture.Layout.InboxItems[name].DetectedUtc > detected);
+    }
+
     private sealed class CompletionFixture : IDisposable
     {
         private const BindingFlags PrivateInstance = BindingFlags.NonPublic | BindingFlags.Instance;
@@ -545,12 +727,16 @@ public sealed class PhysicalFolderDropTests
         private FrameworkElement _neighbor = null!;
         private GroupInfo? _group;
 
-        public CompletionFixture()
+        public CompletionFixture(Action? beforePathRead = null)
         {
             Directory.CreateDirectory(Root);
             Directory.CreateDirectory(TargetPath);
             File.WriteAllText(SourcePath, "source content");
-            Window = new MainWindow(false, _ => Interlocked.Increment(ref BackgroundWrites), new DesktopPathResolver(_ => DesktopPath));
+            Window = new MainWindow(false, _ => Interlocked.Increment(ref BackgroundWrites), new DesktopPathResolver(_ =>
+            {
+                beforePathRead?.Invoke();
+                return DesktopPath;
+            }));
             _previousSynchronizationContext = SynchronizationContext.Current;
             SynchronizationContext.SetSynchronizationContext(new DispatcherSynchronizationContext(Window.Dispatcher));
             Set("_desktopSnapshotInitialized", true);
@@ -745,6 +931,9 @@ public sealed class PhysicalFolderDropTests
             Assert.IsNotNull(method, "MouseUp 和测试应共同执行最终命中、确认与布局保存的完整完成路径。");
             method.Invoke(Window, [new Point(610, 490), confirm]);
         }
+
+        public void WaitForOperationsAndRefresh() => PumpUntil(() => Field<int>("_fileOperationCount") == 0 &&
+            Field<int>("_refreshWorkerRunning") == 0 && Field<int>("_refreshRequested") == 0);
 
         public void Synchronize()
         {

@@ -622,6 +622,16 @@ namespace DesktopOrganizer
                 return;
             }
 
+            DesktopItemIdentityInfo restoredIdentity = CreateDesktopItemIdentity(
+                record.SourcePath, out bool? knownIsDirectory);
+            if (!knownIsDirectory.HasValue || string.IsNullOrWhiteSpace(restoredIdentity.FileId) ||
+                !string.Equals(restoredIdentity.FileId, record.ItemIdentity, StringComparison.Ordinal))
+            {
+                return;
+            }
+            // The next scan must recognize a verified undo as the original item, not a new arrival.
+            _appLayout.ItemIdentities[record.DisplayName] = restoredIdentity;
+
             if (snapshot.ItemTags.Count > 0)
             {
                 _appLayout.ItemTags[record.DisplayName] = snapshot.ItemTags
