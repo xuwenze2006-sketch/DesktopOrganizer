@@ -38,6 +38,11 @@ namespace DesktopOrganizer
         DateTimeOffset? LastMovedUtc,
         bool IsPendingConfirmation);
 
+    internal sealed record DesktopSearchPage(IReadOnlyList<DesktopSearchResult> Items, int TotalMatches)
+    {
+        public bool HasMore => Items.Count < TotalMatches;
+    }
+
     /// <summary>
     /// 当前桌面项目的内存搜索索引。构建后会复制所需字段，既不持有可变布局集合，
     /// 也不访问文件系统；刷新桌面后由调用方用新快照重建即可。
@@ -112,12 +117,14 @@ namespace DesktopOrganizer
             return new DesktopSearchIndex(indexedItems);
         }
 
-        public IReadOnlyList<DesktopSearchResult> Search(DesktopSearchRequest request)
+        public IReadOnlyList<DesktopSearchResult> Search(DesktopSearchRequest request) => SearchPage(request).Items;
+
+        public DesktopSearchPage SearchPage(DesktopSearchRequest request)
         {
             ArgumentNullException.ThrowIfNull(request);
             if (request.Limit <= 0)
             {
-                return Array.Empty<DesktopSearchResult>();
+                return new DesktopSearchPage(Array.Empty<DesktopSearchResult>(), 0);
             }
 
             TimeSpan recentWindow = request.RecentWindow ?? DefaultRecentWindow;
@@ -131,31 +138,46 @@ namespace DesktopOrganizer
             IReadOnlyList<string> tokens = Tokenize(request.Text);
             DateTimeOffset utcNow = request.UtcNow.ToUniversalTime();
             DateTimeOffset recentThreshold = utcNow - recentWindow;
+            int limit = Math.Min(request.Limit, _items.Count);
+            int totalMatches = 0;
 
             // Build 已按相同的名称/路径顺序排序；空查询没有相关度差异。
             if (tokens.Count == 0)
             {
-                return _items
-                    .Where(item => MatchesView(item, request.View, recentThreshold, utcNow))
-                    .Take(request.Limit)
-                    .Select(item => item.ToResult())
-                    .ToList();
+                var results = new List<DesktopSearchResult>(limit);
+                if (request.View == DesktopSmartView.All)
+                {
+                    for (int index = 0; index < limit; index++) results.Add(_items[index].ToResult());
+                    return new DesktopSearchPage(results, _items.Count);
+                }
+                foreach (IndexedDesktopItem item in _items)
+                {
+                    if (!MatchesView(item, request.View, recentThreshold, utcNow)) continue;
+                    totalMatches++;
+                    if (results.Count < limit) results.Add(item.ToResult());
+                }
+                return new DesktopSearchPage(results, totalMatches);
             }
 
-            return _items
-                .Where(item => MatchesView(item, request.View, recentThreshold, utcNow))
-                .Select(item => TryScore(item, tokens, out int score)
-                    ? new ScoredDesktopItem(item, score)
-                    : null)
-                .OfType<ScoredDesktopItem>()
-                .OrderByDescending(result => result.Score)
-                .ThenBy(result => result.Item.DisplayName, StringComparer.OrdinalIgnoreCase)
-                .ThenBy(result => result.Item.DisplayName, StringComparer.Ordinal)
-                .ThenBy(result => result.Item.Location, StringComparer.OrdinalIgnoreCase)
-                .ThenBy(result => result.Item.Location, StringComparer.Ordinal)
-                .Take(request.Limit)
-                .Select(result => result.Item.ToResult())
-                .ToList();
+            // Build 的序号已包含原有名称/路径排序。最小根是当前最差项，
+            // 只保留前 K 个索引，不为其余命中构造结果或评分对象。
+            var best = new PriorityQueue<int, (int Score, int ReverseIndex)>(limit);
+            for (int index = 0; index < _items.Count; index++)
+            {
+                IndexedDesktopItem item = _items[index];
+                if (!MatchesView(item, request.View, recentThreshold, utcNow) ||
+                    !TryScore(item, tokens, out int score)) continue;
+                totalMatches++;
+                if (best.Count < limit) best.Enqueue(index, (score, -index));
+                else best.EnqueueDequeue(index, (score, -index));
+            }
+
+            var ranked = new DesktopSearchResult[best.Count];
+            for (int index = ranked.Length - 1; index >= 0; index--)
+            {
+                ranked[index] = _items[best.Dequeue()].ToResult();
+            }
+            return new DesktopSearchPage(ranked, totalMatches);
         }
 
         private static IReadOnlyDictionary<string, TValue> GetCaseInsensitiveLookup<TValue>(
@@ -316,8 +338,9 @@ namespace DesktopOrganizer
             out int score)
         {
             score = 0;
-            foreach (string token in tokens)
+            for (int tokenIndex = 0; tokenIndex < tokens.Count; tokenIndex++)
             {
+                string token = tokens[tokenIndex];
                 int tokenScore = ScoreField(item.DisplayName, token, exact: 400, prefix: 300, contains: 200);
                 // 各类字段分数区间不重叠，高权重字段命中后无需扫描较低权重字段。
                 if (tokenScore == 0)
@@ -326,12 +349,12 @@ namespace DesktopOrganizer
                 }
                 if (tokenScore == 0)
                 {
-                    tokenScore = ScoreFields(
-                        item.Groups.Select(group => group.Name),
-                        token,
-                        exact: 130,
-                        prefix: 120,
-                        contains: 110);
+                    for (int groupIndex = 0; groupIndex < item.Groups.Count; groupIndex++)
+                    {
+                        tokenScore = Math.Max(tokenScore, ScoreField(
+                            item.Groups[groupIndex].Name, token, exact: 130, prefix: 120, contains: 110));
+                        if (tokenScore == 130) break;
+                    }
                 }
                 if (tokenScore == 0)
                 {
@@ -353,16 +376,16 @@ namespace DesktopOrganizer
         }
 
         private static int ScoreFields(
-            IEnumerable<string> values,
+            IReadOnlyList<string> values,
             string token,
             int exact,
             int prefix,
             int contains)
         {
             int score = 0;
-            foreach (string value in values)
+            for (int index = 0; index < values.Count; index++)
             {
-                score = Math.Max(score, ScoreField(value, token, exact, prefix, contains));
+                score = Math.Max(score, ScoreField(values[index], token, exact, prefix, contains));
                 if (score == exact)
                 {
                     break;
@@ -426,6 +449,5 @@ namespace DesktopOrganizer
             }
         }
 
-        private sealed record ScoredDesktopItem(IndexedDesktopItem Item, int Score);
     }
 }

@@ -159,7 +159,8 @@ public sealed class DesktopSearchClipboardTests
             Assert.IsTrue(button.ActualWidth >= button.MinWidth);
         }
         Grid footer = (Grid)search.ResultActionPanel.Parent;
-        StackPanel closePanel = footer.Children.OfType<StackPanel>().Single();
+        FrameworkElement closePanel = footer.Children.OfType<FrameworkElement>()
+            .Single(element => Grid.GetColumn(element) == 1);
         Rect closeBounds = closePanel.TransformToAncestor(root).TransformBounds(new Rect(closePanel.RenderSize));
         Rect actionBounds = search.ResultActionPanel.TransformToAncestor(root)
             .TransformBounds(new Rect(search.ResultActionPanel.RenderSize));

@@ -1,3 +1,5 @@
+using System.Collections.ObjectModel;
+
 namespace DesktopOrganizer
 {
     internal enum DesktopSearchKeyboardAction
@@ -14,6 +16,10 @@ namespace DesktopOrganizer
         private readonly MainWindow _mainWindow;
         private readonly Action<string> _writeClipboardText;
         private readonly TimeProvider _timeProvider;
+        private const int ResultBatchSize = 50;
+        private readonly ObservableCollection<SearchListItem> _resultItems = new();
+        private int _resultLimit = ResultBatchSize;
+        private int _totalMatches;
         private string? _explicitSelectionDisplayName;
         private bool _isRefreshingResults;
         private bool _isCalculatorMode;
@@ -58,6 +64,7 @@ namespace DesktopOrganizer
             _writeClipboardText = writeClipboardText ?? Clipboard.SetText;
             _timeProvider = timeProvider ?? TimeProvider.System;
             InitializeComponent();
+            ResultsList.ItemsSource = _resultItems;
             ViewSelector.ItemsSource = new[]
             {
                 new SmartViewChoice(DesktopSmartView.All, "全部桌面项目"),
@@ -103,12 +110,19 @@ namespace DesktopOrganizer
 
         private void RefreshResults()
         {
+            _resultLimit = ResultBatchSize;
+            RefreshResultsCore(preserveViewport: false);
+        }
+
+        private void RefreshResultsCore(bool preserveViewport)
+        {
             ClearActionFeedback();
             string query = QueryBox.Text.TrimStart();
             _isCalculatorMode = query.StartsWith('=');
             CalculatorCard.Visibility = _isCalculatorMode ? Visibility.Visible : Visibility.Collapsed;
             ResultsList.Visibility = _isCalculatorMode ? Visibility.Collapsed : Visibility.Visible;
             ResultActionPanel.Visibility = _isCalculatorMode ? Visibility.Collapsed : Visibility.Visible;
+            ResultPagingPanel.Visibility = _isCalculatorMode ? Visibility.Collapsed : Visibility.Visible;
             ViewSelector.IsEnabled = !_isCalculatorMode;
             _calculationValue = null;
             CopyCalculationButton.IsEnabled = false;
@@ -117,6 +131,7 @@ namespace DesktopOrganizer
                 _isRefreshingResults = true;
                 try
                 {
+                    _resultItems.Clear();
                     ResultsList.ItemsSource = null;
                     ResultsList.SelectedIndex = -1;
                 }
@@ -125,6 +140,9 @@ namespace DesktopOrganizer
                     _isRefreshingResults = false;
                 }
                 _explicitSelectionDisplayName = null;
+                _totalMatches = 0;
+                LoadMoreButton.Visibility = Visibility.Collapsed;
+                LoadMoreButton.IsEnabled = false;
                 RefreshCalculation(query[1..]);
                 UpdateResultActionAvailability();
                 return;
@@ -132,14 +150,14 @@ namespace DesktopOrganizer
 
             DesktopSmartView view = (ViewSelector.SelectedItem as SmartViewChoice)?.View ??
                                     DesktopSmartView.All;
-            List<SearchListItem> items = _mainWindow
-                .SearchLoadedDesktopItems(QueryBox.Text, view)
+            DesktopSearchPage page = _mainWindow.SearchLoadedDesktopPage(QueryBox.Text, view, _resultLimit);
+            List<SearchListItem> items = page.Items
                 .Select(result => new SearchListItem(result))
                 .ToList();
             string? explicitSelectionDisplayName = _explicitSelectionDisplayName;
             int selectionIndex = ResolveRefreshedSelectionIndex(
                 items.Select(item => item.DisplayName).ToList(),
-                explicitSelectionDisplayName);
+                preserveViewport ? Selected?.DisplayName : explicitSelectionDisplayName);
             bool preservedExplicitSelection =
                 explicitSelectionDisplayName is not null &&
                 selectionIndex >= 0 &&
@@ -147,12 +165,25 @@ namespace DesktopOrganizer
                     explicitSelectionDisplayName,
                     StringComparison.OrdinalIgnoreCase);
 
+            ScrollViewer? scroll = preserveViewport ? FindResultsScrollViewer(ResultsList) : null;
+            double offset = scroll?.VerticalOffset ?? 0;
             _isRefreshingResults = true;
             try
             {
-                ResultsList.ItemsSource = items;
+                if (ResultsList.ItemsSource == null)
+                {
+                    ResultsList.Items.Clear();
+                    ResultsList.ItemsSource = _resultItems;
+                }
+                if (!preserveViewport) _resultItems.Clear();
+                for (int index = 0; index < items.Count; index++)
+                {
+                    if (index >= _resultItems.Count) _resultItems.Add(items[index]);
+                    else if (_resultItems[index].Result != items[index].Result) _resultItems[index] = items[index];
+                }
+                while (_resultItems.Count > items.Count) _resultItems.RemoveAt(_resultItems.Count - 1);
                 ResultsList.SelectedIndex = selectionIndex;
-                if (preservedExplicitSelection)
+                if (preservedExplicitSelection && !preserveViewport)
                 {
                     ResultsList.ScrollIntoView(items[selectionIndex]);
                 }
@@ -165,8 +196,42 @@ namespace DesktopOrganizer
             {
                 _explicitSelectionDisplayName = null;
             }
-            ResultCountText.Text = $"{items.Count} 项";
+            _totalMatches = page.TotalMatches;
+            ResultCountText.Text = page.HasMore ? $"已显示 {items.Count} / 共 {page.TotalMatches} 项" : $"共 {page.TotalMatches} 项";
+            bool loadButtonHadFocus = LoadMoreButton.IsKeyboardFocusWithin;
+            LoadMoreButton.Content = $"再显示 {Math.Min(ResultBatchSize, page.TotalMatches - items.Count)} 项";
+            LoadMoreButton.IsEnabled = page.HasMore;
+            LoadMoreButton.Visibility = page.HasMore ? Visibility.Visible : Visibility.Collapsed;
+            if (loadButtonHadFocus && !page.HasMore)
+            {
+                if (items.Count > 0) ResultsList.Focus();
+                else QueryBox.Focus();
+            }
+            if (scroll != null)
+            {
+                ResultsList.UpdateLayout();
+                scroll.ScrollToVerticalOffset(offset);
+            }
             UpdateResultActionAvailability();
+        }
+
+        private void LoadMore_Click(object sender, RoutedEventArgs e)
+        {
+            if (_isCalculatorMode || _resultItems.Count >= _totalMatches) return;
+            _resultLimit = (int)Math.Min((long)_resultLimit + ResultBatchSize, _totalMatches);
+            RefreshResultsCore(preserveViewport: true);
+        }
+
+        private static ScrollViewer? FindResultsScrollViewer(DependencyObject root)
+        {
+            for (int index = 0; index < VisualTreeHelper.GetChildrenCount(root); index++)
+            {
+                DependencyObject child = VisualTreeHelper.GetChild(root, index);
+                if (child is ScrollViewer scroll) return scroll;
+                ScrollViewer? descendant = FindResultsScrollViewer(child);
+                if (descendant != null) return descendant;
+            }
+            return null;
         }
 
         private void QueryBox_TextChanged(object sender, TextChangedEventArgs e) => RefreshResults();

@@ -63,6 +63,8 @@
         </Border>
 
         <ListBox x:Name="ResultsList" Grid.Row="3"
+                 VirtualizingPanel.IsVirtualizing="True" VirtualizingPanel.VirtualizationMode="Recycling"
+                 ScrollViewer.CanContentScroll="True"
                  PreviewMouseLeftButtonDown="ResultsList_PreviewMouseLeftButtonDown"
                  MouseDoubleClick="ResultsList_MouseDoubleClick"
                  SelectionChanged="ResultsList_SelectionChanged"
@@ -129,11 +131,23 @@
                 <Button x:Name="CopyPathButton" Content="复制路径" MinWidth="84" Margin="0,0,0,4"
                         Click="CopyPath_Click" ToolTip="Ctrl+Shift+C（复制所选文件或文件夹的完整路径）"/>
             </WrapPanel>
-            <StackPanel Grid.Column="1" Orientation="Horizontal" VerticalAlignment="Center">
-                <TextBlock x:Name="ResultCountText" Margin="0,0,14,0" VerticalAlignment="Center"
-                           Foreground="#FF64748B"/>
-                <Button Content="关闭" MinWidth="76" IsCancel="True" Click="Close_Click"/>
-            </StackPanel>
+            <Grid Grid.Column="1" Margin="12,0,0,0" VerticalAlignment="Center">
+                <Grid.RowDefinitions>
+                    <RowDefinition Height="Auto"/>
+                    <RowDefinition Height="Auto"/>
+                </Grid.RowDefinitions>
+                <Grid.ColumnDefinitions>
+                    <ColumnDefinition Width="Auto"/>
+                    <ColumnDefinition Width="Auto"/>
+                </Grid.ColumnDefinitions>
+                <Grid x:Name="ResultPagingPanel" Grid.ColumnSpan="2" Margin="0,0,0,4">
+                    <TextBlock x:Name="ResultCountText" HorizontalAlignment="Right" Foreground="#FF64748B"/>
+                </Grid>
+                <Button x:Name="LoadMoreButton" Grid.Row="1" Content="再显示 50 项" Padding="8,3" Margin="0,0,8,0"
+                        Click="LoadMore_Click" Visibility="Collapsed"
+                        ToolTip="继续查看匹配项目，保留当前选择和浏览位置"/>
+                <Button Grid.Row="1" Grid.Column="1" Content="关闭" MinWidth="76" IsCancel="True" Click="Close_Click"/>
+            </Grid>
         </Grid>
     </Grid>
 </Window>

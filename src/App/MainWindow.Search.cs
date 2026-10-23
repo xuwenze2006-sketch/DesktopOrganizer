@@ -51,16 +51,19 @@ namespace DesktopOrganizer
 
         internal IReadOnlyList<DesktopSearchResult> SearchLoadedDesktopItems(
             string? text,
-            DesktopSmartView view)
+            DesktopSmartView view) => SearchLoadedDesktopPage(text, view, 50).Items;
+
+        internal DesktopSearchPage SearchLoadedDesktopPage(string? text, DesktopSmartView view, int limit)
         {
             DesktopSearchIndex index = _desktopSearchIndexCache.GetOrBuild(
                 _desktopItems,
                 _desktopCategories,
                 _appLayout);
-            return index.Search(new DesktopSearchRequest(
+            return index.SearchPage(new DesktopSearchRequest(
                 text,
                 view,
-                DateTimeOffset.UtcNow));
+                DateTimeOffset.UtcNow,
+                Limit: limit));
         }
 
         internal bool LocateDesktopSearchResult(string displayName) =>
