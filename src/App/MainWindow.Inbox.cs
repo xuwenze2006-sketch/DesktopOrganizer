@@ -79,13 +79,7 @@ namespace DesktopOrganizer
             DesktopItemIdentityInfo expectedIdentity,
             out string message)
         {
-            if (!_appLayout.InboxItems.TryGetValue(displayName, out InboxItemInfo? inboxItem) ||
-                !_appLayout.ItemIdentities.TryGetValue(
-                    displayName,
-                    out DesktopItemIdentityInfo? currentIdentity) ||
-                !InboxQueueManager.IdentitiesMatch(inboxItem.Identity, currentIdentity) ||
-                !InboxQueueManager.IdentitiesMatch(expectedIdentity, currentIdentity) ||
-                !InboxQueueManager.IdentitiesMatch(expectedIdentity, inboxItem.Identity))
+            if (!IsCurrentInboxItem(displayName, expectedIdentity))
             {
                 message = "该待整理项目已变化，请刷新桌面后重试；本次未修改标签。";
                 return false;
@@ -110,8 +104,40 @@ namespace DesktopOrganizer
             return true;
         }
 
-        internal bool TryAcceptInboxSuggestion(string displayName, out string message)
+        private bool IsCurrentInboxItem(string displayName, DesktopItemIdentityInfo expectedIdentity) =>
+            _appLayout.InboxItems.TryGetValue(displayName, out InboxItemInfo? inboxItem) &&
+            _appLayout.ItemIdentities.TryGetValue(displayName, out DesktopItemIdentityInfo? currentIdentity) &&
+            InboxQueueManager.IdentitiesMatch(inboxItem.Identity, currentIdentity) &&
+            InboxQueueManager.IdentitiesMatch(expectedIdentity, currentIdentity) &&
+            InboxQueueManager.IdentitiesMatch(expectedIdentity, inboxItem.Identity);
+
+        private bool TryValidateInboxActionIdentity(
+            string displayName,
+            DesktopItemIdentityInfo expectedIdentity,
+            out string message)
         {
+            message = string.Empty;
+            if (IsCurrentInboxItem(displayName, expectedIdentity))
+            {
+                return true;
+            }
+
+            message = FormatInboxActionError(_appLayout.InboxItems.ContainsKey(displayName)
+                ? InboxActionOutcome.StaleIdentity
+                : InboxActionOutcome.NotFound);
+            return false;
+        }
+
+        internal bool TryAcceptInboxSuggestion(
+            string displayName,
+            DesktopItemIdentityInfo expectedIdentity,
+            out string message)
+        {
+            if (!TryValidateInboxActionIdentity(displayName, expectedIdentity, out message))
+            {
+                return false;
+            }
+
             InboxActionResult result = InboxQueueManager.TryCreateAcceptancePlan(
                 _appLayout.InboxItems,
                 _appLayout.ItemIdentities,
@@ -170,8 +196,16 @@ namespace DesktopOrganizer
             return true;
         }
 
-        internal bool TryLeaveInboxItemOnDesktop(string displayName, out string message)
+        internal bool TryLeaveInboxItemOnDesktop(
+            string displayName,
+            DesktopItemIdentityInfo expectedIdentity,
+            out string message)
         {
+            if (!TryValidateInboxActionIdentity(displayName, expectedIdentity, out message))
+            {
+                return false;
+            }
+
             InboxActionResult result = InboxQueueManager.LeaveOnDesktop(
                 _appLayout.InboxItems,
                 _appLayout.ItemIdentities,
@@ -191,8 +225,16 @@ namespace DesktopOrganizer
             return true;
         }
 
-        internal bool TryDeferInboxItem(string displayName, out string message)
+        internal bool TryDeferInboxItem(
+            string displayName,
+            DesktopItemIdentityInfo expectedIdentity,
+            out string message)
         {
+            if (!TryValidateInboxActionIdentity(displayName, expectedIdentity, out message))
+            {
+                return false;
+            }
+
             InboxActionResult result = InboxQueueManager.Defer(
                 _appLayout.InboxItems,
                 _appLayout.ItemIdentities,
@@ -216,8 +258,14 @@ namespace DesktopOrganizer
         internal bool TryMoveInboxItemToManualGroup(
             string displayName,
             string targetGroupId,
+            DesktopItemIdentityInfo expectedIdentity,
             out string message)
         {
+            if (!TryValidateInboxActionIdentity(displayName, expectedIdentity, out message))
+            {
+                return false;
+            }
+
             InboxActionResult result = InboxQueueManager.TryMoveToManualGroup(
                 _appLayout.InboxItems,
                 _appLayout.ItemIdentities,

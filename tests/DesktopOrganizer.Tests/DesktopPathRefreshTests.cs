@@ -437,7 +437,7 @@ public sealed class DesktopPathRefreshTests
 
         bool accepted = acceptAll
             ? fixture.Window.TryAcceptPendingReliableInboxSuggestions(out string message)
-            : fixture.Window.TryAcceptInboxSuggestion(name, out message);
+            : fixture.Window.TryAcceptInboxSuggestion(name, fixture.Layout.ItemIdentities[name], out message);
 
         Assert.AreEqual(!manuallyAssigned, accepted, message);
         Assert.AreEqual("keep real file", File.ReadAllText(path));

@@ -2208,6 +2208,7 @@ public sealed class SmartLayoutUndoTests
             bool moved = window.TryMoveInboxItemToManualGroup(
                 incomingName,
                 targetGroup.Id,
+                layout.ItemIdentities[incomingName],
                 out _);
 
             Assert.IsTrue(moved);

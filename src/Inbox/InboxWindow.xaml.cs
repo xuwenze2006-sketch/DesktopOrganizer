@@ -287,6 +287,7 @@ namespace DesktopOrganizer
             bool succeeded = _mainWindow.TryMoveInboxItemToManualGroup(
                 selectedName,
                 group.Id,
+                selected.ExpectedIdentity,
                 out string message);
             if (succeeded)
             {
@@ -300,7 +301,8 @@ namespace DesktopOrganizer
             }
         }
 
-        private delegate bool InboxAction(string displayName, out string message);
+        private delegate bool InboxAction(
+            string displayName, DesktopItemIdentityInfo expectedIdentity, out string message);
 
         private bool TryExecuteKeyboardAction(InboxKeyboardAction action)
         {
@@ -491,7 +493,7 @@ namespace DesktopOrganizer
             }
 
             int selectedIndex = InboxList.SelectedIndex;
-            bool succeeded = action(selected.DisplayName, out string message);
+            bool succeeded = action(selected.DisplayName, selected.ExpectedIdentity, out string message);
             if (succeeded)
             {
                 StatusText.Text = message;
