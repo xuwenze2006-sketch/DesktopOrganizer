@@ -280,6 +280,73 @@ namespace DesktopOrganizer
                 return false;
             }
 
+            InboxActionResult result = ApplyInboxManualGroupMove(displayName, targetGroupId);
+            if (!result.Succeeded)
+            {
+                message = FormatInboxActionError(result.Outcome);
+                return false;
+            }
+
+            CompleteInboxManualGroupMove();
+            GroupInfo? target = _appLayout.Groups.FirstOrDefault(group =>
+                group.Id.Equals(targetGroupId, StringComparison.OrdinalIgnoreCase));
+            message = $"已把“{displayName}”加入手工分组“{target?.Name ?? "未命名分组"}”；真实文件未移动。";
+            StatusText.Text = message;
+            return true;
+        }
+
+        internal bool TryMoveInboxItemsToManualGroup(
+            IReadOnlyList<InboxListItemView> expectedItems,
+            string targetGroupId,
+            out string message)
+        {
+            GroupInfo? target = _appLayout.Groups.FirstOrDefault(group =>
+                group is not null &&
+                !string.IsNullOrWhiteSpace(group.Id) &&
+                group.Id.Equals(targetGroupId, StringComparison.OrdinalIgnoreCase));
+            // 先核对整批目标；不能在处理到某一项之后才发现目标无效。
+            if (target == null || target.IsAutoCategory ||
+                !string.IsNullOrWhiteSpace(target.UserRuleId) || target.ItemNames == null ||
+                _appLayout.Groups.Any(group => group is null || group.ItemNames == null))
+            {
+                message = FormatInboxActionError(InboxActionOutcome.InvalidManualGroup);
+                StatusText.Text = message;
+                return false;
+            }
+
+            int movedCount = 0;
+            int skippedCount = 0;
+            var visitedNames = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+            foreach (InboxListItemView item in expectedItems)
+            {
+                if (!visitedNames.Add(item.DisplayName))
+                {
+                    continue;
+                }
+                if (!IsCurrentInboxItem(item.DisplayName, item.ExpectedIdentity) ||
+                    !ApplyInboxManualGroupMove(item.DisplayName, targetGroupId).Succeeded)
+                {
+                    skippedCount++;
+                    continue;
+                }
+                movedCount++;
+            }
+
+            if (movedCount == 0)
+            {
+                message = $"已移入 0 项；跳过 {skippedCount} 项，本次未修改收件箱或布局。";
+                StatusText.Text = message;
+                return false;
+            }
+
+            CompleteInboxManualGroupMove();
+            message = $"已把 {movedCount} 项加入手工分组“{target.Name}”；跳过 {skippedCount} 项，待整理仍有 {_appLayout.InboxItems.Count} 项，真实文件未移动。";
+            StatusText.Text = message;
+            return true;
+        }
+
+        private InboxActionResult ApplyInboxManualGroupMove(string displayName, string targetGroupId)
+        {
             InboxActionResult result = InboxQueueManager.TryMoveToManualGroup(
                 _appLayout.InboxItems,
                 _appLayout.ItemIdentities,
@@ -288,13 +355,15 @@ namespace DesktopOrganizer
                 _appLayout.AutoClassificationOriginalPositions,
                 displayName,
                 targetGroupId);
-            if (!result.Succeeded)
+            if (result.Succeeded)
             {
-                message = FormatInboxActionError(result.Outcome);
-                return false;
+                _appLayout.ItemLastMovedUtcTicks[displayName] = DateTime.UtcNow.Ticks;
             }
+            return result;
+        }
 
-            _appLayout.ItemLastMovedUtcTicks[displayName] = DateTime.UtcNow.Ticks;
+        private void CompleteInboxManualGroupMove()
+        {
             foreach (GroupInfo group in _appLayout.Groups)
             {
                 if (!group.IsSizeLocked)
@@ -306,11 +375,6 @@ namespace DesktopOrganizer
             UndoSmartLayoutButton.IsEnabled = false;
             RebuildDesktopIconsAndSaveLayout();
             UpdateInboxButton();
-            GroupInfo? target = _appLayout.Groups.FirstOrDefault(group =>
-                group.Id.Equals(targetGroupId, StringComparison.OrdinalIgnoreCase));
-            message = $"已把“{displayName}”加入手工分组“{target?.Name ?? "未命名分组"}”；真实文件未移动。";
-            StatusText.Text = message;
-            return true;
         }
 
         private static IReadOnlyDictionary<string, InboxClassificationSuggestion> BuildInboxSuggestions(

@@ -16,6 +16,7 @@ namespace DesktopOrganizer
         private readonly MainWindow _mainWindow;
         private string _loadedTagEditorText = string.Empty;
         private bool _suppressInboxSelectionChange;
+        private List<InboxListItemView> _acceptedSelection = [];
 
         internal InboxWindow(MainWindow mainWindow)
         {
@@ -25,7 +26,15 @@ namespace DesktopOrganizer
             Refresh();
         }
 
-        private InboxListItemView? Selected => InboxList.SelectedItem as InboxListItemView;
+        private InboxListItemView? Selected => InboxList.SelectedItems.Count == 1
+            ? InboxList.SelectedItem as InboxListItemView
+            : null;
+
+        private List<InboxListItemView> GetSelectedItemsInDisplayOrder()
+        {
+            var selectedItems = InboxList.SelectedItems.Cast<InboxListItemView>().ToHashSet();
+            return InboxList.Items.Cast<InboxListItemView>().Where(selectedItems.Contains).ToList();
+        }
 
         private void Refresh(
             string? selectedName = null,
@@ -77,15 +86,14 @@ namespace DesktopOrganizer
                 return;
             }
 
-            InboxListItemView? previousSelection =
-                e.RemovedItems.OfType<InboxListItemView>().FirstOrDefault();
-            if (previousSelection != null &&
-                HasUnsavedTagEditorText(_loadedTagEditorText, TagEditorBox.Text))
+            if (HasUnsavedTagEditorText(_loadedTagEditorText, TagEditorBox.Text))
             {
                 _suppressInboxSelectionChange = true;
                 try
                 {
-                    InboxList.SelectedItem = previousSelection;
+                    InboxList.SelectedItems.Clear();
+                    foreach (InboxListItemView item in _acceptedSelection)
+                        InboxList.SelectedItems.Add(item);
                 }
                 finally
                 {
@@ -145,8 +153,19 @@ namespace DesktopOrganizer
 
         private void UpdateButtons()
         {
+            _acceptedSelection = InboxList.SelectedItems.Cast<InboxListItemView>().ToList();
+            int selectedCount = _acceptedSelection.Count;
             InboxListItemView? selected = Selected;
             AcceptButton.IsEnabled = selected?.CanAccept == true;
+            LeaveButton.IsEnabled = selected != null;
+            DeferButton.IsEnabled = selected != null;
+            MoveToManualGroupButton.IsEnabled = selectedCount > 0 && ManualGroupSelector.Items.Count > 0;
+            MoveToManualGroupButton.Content = selectedCount > 1
+                ? $"加入手工分组 ({selectedCount})"
+                : "加入手工分组";
+            SelectionSummaryText.Text = selectedCount > 1
+                ? $"共 {InboxList.Items.Count} 项 · 已选 {selectedCount} 项，可批量加入手工分组；单项操作和标签编辑暂不可用。"
+                : $"共 {InboxList.Items.Count} 项 · 已选 {selectedCount} 项 · Ctrl / Shift 多选后可批量归组";
             SaveTagsButton.IsEnabled = selected != null;
             TagEditorBox.IsEnabled = selected != null;
             _loadedTagEditorText = selected?.TagsText ?? string.Empty;
@@ -178,6 +197,7 @@ namespace DesktopOrganizer
             List<InboxListItemView> displayedItems = InboxList.Items
                 .Cast<InboxListItemView>()
                 .ToList();
+            List<InboxListItemView> selectedItems = GetSelectedItemsInDisplayOrder();
             List<string> previousDisplayOrder = displayedItems
                 .Select(item => item.DisplayName)
                 .ToList();
@@ -186,6 +206,7 @@ namespace DesktopOrganizer
             Refresh(
                 fallbackIndex: selectedIndex,
                 previousDisplayOrder: previousDisplayOrder);
+            RestoreRemainingBatchSelection(selectedItems);
             StatusText.Text = message;
         }
 
@@ -271,9 +292,9 @@ namespace DesktopOrganizer
 
         private void MoveToManualGroup_Click(object sender, RoutedEventArgs e)
         {
-            InboxListItemView? selected = Selected;
+            List<InboxListItemView> selectedItems = GetSelectedItemsInDisplayOrder();
             ManualGroupChoice? group = ManualGroupSelector.SelectedItem as ManualGroupChoice;
-            if (selected == null || group == null)
+            if (selectedItems.Count == 0 || group == null)
             {
                 StatusText.Text = "请先选择待整理项目和一个手工分组。";
                 return;
@@ -284,23 +305,46 @@ namespace DesktopOrganizer
                 return;
             }
 
-            string selectedName = selected.DisplayName;
             int selectedIndex = InboxList.SelectedIndex;
-            bool succeeded = _mainWindow.TryMoveInboxItemToManualGroup(
-                selectedName,
-                group.Id,
-                selected.ExpectedIdentity,
-                out string message);
-            if (succeeded)
+            List<string> previousDisplayOrder = InboxList.Items.Cast<InboxListItemView>()
+                .Select(item => item.DisplayName).ToList();
+            string message;
+            if (selectedItems.Count == 1)
             {
-                StatusText.Text = message;
-                Refresh(fallbackIndex: selectedIndex);
+                InboxListItemView selected = selectedItems[0];
+                bool succeeded = _mainWindow.TryMoveInboxItemToManualGroup(
+                    selected.DisplayName, group.Id, selected.ExpectedIdentity, out message);
+                Refresh(succeeded ? null : selected.DisplayName, selectedIndex);
             }
             else
             {
-                Refresh(selectedName, selectedIndex);
-                StatusText.Text = message;
+                _ = _mainWindow.TryMoveInboxItemsToManualGroup(selectedItems, group.Id, out message);
+                Refresh(fallbackIndex: selectedIndex, previousDisplayOrder: previousDisplayOrder);
+                RestoreRemainingBatchSelection(selectedItems);
             }
+            if (InboxList.SelectedItem != null)
+            {
+                InboxList.ScrollIntoView(InboxList.SelectedItem);
+                InboxList.Focus();
+            }
+            StatusText.Text = message;
+        }
+
+        private void RestoreRemainingBatchSelection(IReadOnlyList<InboxListItemView> previousSelection)
+        {
+            var names = previousSelection.Select(item => item.DisplayName)
+                .ToHashSet(StringComparer.OrdinalIgnoreCase);
+            List<InboxListItemView> survivors = InboxList.Items.Cast<InboxListItemView>()
+                .Where(item => names.Contains(item.DisplayName)).ToList();
+            if (survivors.Count == 0) return;
+            _suppressInboxSelectionChange = true;
+            try
+            {
+                InboxList.SelectedItems.Clear();
+                foreach (InboxListItemView item in survivors) InboxList.SelectedItems.Add(item);
+            }
+            finally { _suppressInboxSelectionChange = false; }
+            UpdateButtons();
         }
 
         private delegate bool InboxAction(
