@@ -11,7 +11,7 @@ namespace DesktopOrganizer
     public partial class InboxWindow : Window
     {
         private const string UnsavedTagEditorMessage =
-            "标签尚未保存；请先按 Ctrl+S 保存，或恢复原内容后再继续。";
+            "标签尚未保存；请按 Ctrl+S 保存，或点击“放弃修改”后继续。";
 
         private readonly MainWindow _mainWindow;
         private string _loadedTagEditorText = string.Empty;
@@ -21,6 +21,7 @@ namespace DesktopOrganizer
         {
             _mainWindow = mainWindow;
             InitializeComponent();
+            TagEditorBox.TextChanged += (_, _) => UpdateDiscardTagsAvailability();
             Refresh();
         }
 
@@ -150,6 +151,7 @@ namespace DesktopOrganizer
             TagEditorBox.IsEnabled = selected != null;
             _loadedTagEditorText = selected?.TagsText ?? string.Empty;
             TagEditorBox.Text = _loadedTagEditorText;
+            UpdateDiscardTagsAvailability();
             if (InboxList.Items.Count == 0)
             {
                 StatusText.Text = "当前没有待整理项目。";
@@ -232,6 +234,37 @@ namespace DesktopOrganizer
                 TagEditorBox.Focus();
             }
             StatusText.Text = message;
+        }
+
+        private void UpdateDiscardTagsAvailability() =>
+            DiscardTagsButton.IsEnabled = Selected != null &&
+                HasUnsavedTagEditorText(_loadedTagEditorText, TagEditorBox.Text);
+
+        private void DiscardTags_Click(object sender, RoutedEventArgs e)
+        {
+            InboxListItemView? selected = Selected;
+            if (selected == null ||
+                !HasUnsavedTagEditorText(_loadedTagEditorText, TagEditorBox.Text))
+            {
+                return;
+            }
+
+            // 重新读取已保存内容，也让保存失败后留下的过期项目恢复到当前状态。
+            List<string> previousDisplayOrder = InboxList.Items
+                .Cast<InboxListItemView>()
+                .Select(item => item.DisplayName)
+                .ToList();
+            Refresh(
+                fallbackIndex: InboxList.SelectedIndex,
+                previousDisplayOrder: previousDisplayOrder);
+            if (Selected is { } refreshedSelection)
+            {
+                InboxList.ScrollIntoView(refreshedSelection);
+                InboxList.Focus();
+            }
+            StatusText.Text = InboxList.Items.Count == 0
+                ? "已放弃未保存的标签修改；当前没有待整理项目。"
+                : "已放弃未保存的标签修改，可以继续审阅。";
         }
 
         private void MoveToManualGroup_Click(object sender, RoutedEventArgs e)

@@ -63,6 +63,7 @@
         </Border>
 
         <ListBox x:Name="ResultsList" Grid.Row="3"
+                 PreviewMouseLeftButtonDown="ResultsList_PreviewMouseLeftButtonDown"
                  MouseDoubleClick="ResultsList_MouseDoubleClick"
                  SelectionChanged="ResultsList_SelectionChanged"
                  PreviewKeyDown="ResultsList_PreviewKeyDown"

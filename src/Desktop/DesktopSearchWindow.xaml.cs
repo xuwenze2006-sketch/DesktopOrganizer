@@ -194,6 +194,7 @@ namespace DesktopOrganizer
                 if (nextIndex >= 0)
                 {
                     ResultsList.SelectedIndex = nextIndex;
+                    _explicitSelectionDisplayName = Selected?.DisplayName;
                     ResultsList.ScrollIntoView(ResultsList.Items[nextIndex]);
                     e.Handled = true;
                 }
@@ -206,8 +207,28 @@ namespace DesktopOrganizer
 
         private void ResultsList_PreviewKeyDown(object sender, KeyEventArgs e)
         {
+            // 在首尾行继续按方向键也表达了选择意图，即使 WPF 不触发 SelectionChanged。
+            if (Keyboard.Modifiers == ModifierKeys.None &&
+                e.Key is Key.Up or Key.Down or Key.Home or Key.End or Key.PageUp or Key.PageDown)
+            {
+                _explicitSelectionDisplayName = Selected?.DisplayName;
+            }
             e.Handled = TryExecuteSelectedAction(
                 ResolveKeyboardAction(e.Key, Keyboard.Modifiers, e.IsRepeat));
+        }
+
+        private void ResultsList_PreviewMouseLeftButtonDown(object sender, MouseButtonEventArgs e)
+        {
+            if (e.ChangedButton == MouseButton.Left &&
+                e.OriginalSource is DependencyObject source &&
+                ItemsControl.ContainerFromElement(ResultsList, source) is ListBoxItem
+                {
+                    Content: SearchListItem item
+                })
+            {
+                // 单击已选中的第一行不会改变选择，仍须记住用户明确点选的项目。
+                _explicitSelectionDisplayName = item.DisplayName;
+            }
         }
 
         private void ResultsList_SelectionChanged(object sender, SelectionChangedEventArgs e)
