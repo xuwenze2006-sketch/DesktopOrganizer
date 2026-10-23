@@ -111,7 +111,7 @@ public sealed class FolderPortalKeyboardTests
     [DataRow("", true, false, 1, false)]
     public void ShouldRetainPreferredSelection_UntilReadyListCanApplyIt(
         string? preferredSelectionPath,
-        bool isLoading,
+        bool waitingForSelectionDirectory,
         bool hasReplacementList,
         int restoredSelectionIndex,
         bool expected)
@@ -120,7 +120,7 @@ public sealed class FolderPortalKeyboardTests
             expected,
             MainWindow.ShouldRetainFolderPortalPreferredSelection(
                 preferredSelectionPath,
-                isLoading,
+                waitingForSelectionDirectory,
                 hasReplacementList,
                 restoredSelectionIndex));
     }

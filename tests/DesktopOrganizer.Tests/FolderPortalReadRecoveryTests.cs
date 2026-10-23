@@ -104,10 +104,148 @@ public sealed class FolderPortalReadRecoveryTests
         Assert.AreEqual(child, ((PortalDirectoryEntry)((FrameworkElement)fixture.List.SelectedItem).Tag).FullPath);
     }
 
+    [STATestMethod]
+    public void CollapseExpand_RestoresOrdinarySelectionWithoutReadingAgain()
+    {
+        using var fixture = new Fixture();
+        Assert.IsTrue(fixture.Coordinator.TryBind(fixture.Portal.Id, fixture.Root));
+        fixture.Read();
+        fixture.Read();
+        fixture.List.SelectedIndex = 1;
+        string selectedPath = SelectedPath(fixture);
+        int readCount = fixture.ReadCount;
+
+        fixture.ToggleCollapsed();
+        Assert.IsFalse(fixture.HasList);
+        fixture.EnsureVisuals();
+        fixture.ToggleCollapsed();
+
+        Assert.AreEqual(selectedPath, SelectedPath(fixture));
+        Assert.AreEqual(readCount, fixture.ReadCount, "收起展开不应额外枚举目录。");
+        Assert.IsNull(fixture.PendingSelectionPath, "恢复完成后应消费待恢复选择。");
+    }
+
+    [STATestMethod]
+    [DataRow(false)]
+    [DataRow(true)]
+    public void CollapsedRefresh_FollowsFullPathAndClearsRemovedSelection(bool removeSelected)
+    {
+        using var fixture = new Fixture();
+        Assert.IsTrue(fixture.Coordinator.TryBind(fixture.Portal.Id, fixture.Root));
+        fixture.Read();
+        fixture.List.SelectedIndex = 0;
+        string selectedPath = SelectedPath(fixture);
+        fixture.ToggleCollapsed();
+        File.WriteAllText(Path.Combine(fixture.Root, "000.txt"), "reordered");
+        if (removeSelected) File.Delete(selectedPath);
+
+        fixture.Read();
+        fixture.ToggleCollapsed();
+
+        if (removeSelected) Assert.IsNull(fixture.List.SelectedItem, "原条目消失后不能选中占用原位置的项目。");
+        else
+        {
+            Assert.AreEqual(selectedPath, SelectedPath(fixture));
+            Assert.IsGreaterThan(0, fixture.List.SelectedIndex, "刷新增加了排在前面的条目。");
+        }
+        Assert.IsNull(fixture.PendingSelectionPath);
+    }
+
+    [STATestMethod]
+    [DataRow("NavigateFolderPortalUp", false)]
+    [DataRow("NavigateFolderPortalRoot", false)]
+    [DataRow("NavigateFolderPortalUp", true)]
+    [DataRow("NavigateFolderPortalRoot", true)]
+    public void CollapsedNavigation_PrefersDirectoryLeftOverOrdinarySelection(string navigation, bool expandBeforeCompletion)
+    {
+        using var fixture = new Fixture();
+        Assert.IsTrue(fixture.Coordinator.TryBind(fixture.Portal.Id, fixture.Root));
+        string child = Path.Combine(fixture.Root, "Child");
+        string nested = Path.Combine(child, "Nested");
+        Directory.CreateDirectory(nested);
+        File.WriteAllText(Path.Combine(nested, "selected.txt"), "selected");
+        fixture.Read(Path.Combine("Child", "Nested"));
+        fixture.List.SelectedIndex = 0;
+        fixture.ToggleCollapsed();
+
+        fixture.Navigate(navigation, () =>
+        {
+            if (!expandBeforeCompletion) return;
+            fixture.ToggleCollapsed();
+            Assert.IsNotNull(fixture.PendingSelectionPath, "跨目录导航应等待读取结果再恢复选择。");
+            Assert.IsNull(fixture.List.SelectedItem);
+            fixture.List.SelectedIndex = 0;
+        });
+        if (!expandBeforeCompletion) fixture.ToggleCollapsed();
+
+        Assert.AreEqual(navigation == "NavigateFolderPortalUp" ? nested : child, SelectedPath(fixture));
+        Assert.IsNull(fixture.PendingSelectionPath);
+    }
+
+    [STATestMethod]
+    [DataRow("Refresh")]
+    [DataRow("Failure")]
+    [DataRow("EnterChild")]
+    public void CollapseDuringRead_PreservesSelectionOnlyInItsOriginalDirectory(string scenario)
+    {
+        using var fixture = new Fixture();
+        Assert.IsTrue(fixture.Coordinator.TryBind(fixture.Portal.Id, fixture.Root));
+        fixture.Read();
+        fixture.List.SelectedIndex = 0;
+        string selectedPath = SelectedPath(fixture);
+        string child = Path.Combine(fixture.Root, "Child");
+        Directory.CreateDirectory(child);
+        File.WriteAllText(Path.Combine(child, "before.txt"), "same name in another directory");
+        fixture.FailRead = scenario == "Failure";
+
+        fixture.Read(scenario == "EnterChild" ? "Child" : "", fixture.ToggleCollapsed);
+        Assert.IsFalse(fixture.HasList);
+        fixture.ToggleCollapsed();
+
+        if (scenario == "EnterChild")
+            Assert.IsNull(fixture.List.SelectedItem, "新目录里的同名文件不能继承旧选择。");
+        else
+            Assert.AreEqual(selectedPath, SelectedPath(fixture));
+        Assert.AreEqual(scenario == "Failure", fixture.IsStale);
+        Assert.IsNull(fixture.PendingSelectionPath);
+    }
+
+    [STATestMethod]
+    public void ExpandDuringRefresh_RestoresImmediatelyAndHonorsLaterSelection()
+    {
+        using var fixture = new Fixture();
+        Assert.IsTrue(fixture.Coordinator.TryBind(fixture.Portal.Id, fixture.Root));
+        fixture.Read();
+        fixture.Read();
+        fixture.List.SelectedIndex = 0;
+        string firstPath = SelectedPath(fixture);
+        string? newSelection = null;
+
+        fixture.Read(afterQueued: () =>
+        {
+            fixture.ToggleCollapsed();
+            fixture.ToggleCollapsed();
+            Assert.AreEqual(firstPath, SelectedPath(fixture), "当前目录的缓存内容可立即恢复选择。");
+            Assert.IsNull(fixture.PendingSelectionPath);
+            fixture.List.SelectedIndex = 1;
+            newSelection = SelectedPath(fixture);
+        });
+
+        Assert.AreNotEqual(firstPath, newSelection);
+        Assert.AreEqual(newSelection, SelectedPath(fixture), "读取完成后不得覆盖用户刚改选的条目。");
+    }
+
+    private static string SelectedPath(Fixture fixture)
+    {
+        Assert.IsNotNull(fixture.List.SelectedItem, "应保留用户明确选择的条目。");
+        return ((PortalDirectoryEntry)((FrameworkElement)fixture.List.SelectedItem).Tag).FullPath;
+    }
+
     private sealed class Fixture : IDisposable
     {
         private const BindingFlags PrivateInstance = BindingFlags.Instance | BindingFlags.NonPublic;
         private int _readCount;
+        private ManualResetEventSlim? _readGate;
         public string Root { get; } = Path.Combine(Path.GetTempPath(), "DesktopOrganizer.Tests", Guid.NewGuid().ToString("N"));
         public MainWindow Window { get; }
         public AppLayoutData Layout => Field<AppLayoutData>("_appLayout");
@@ -118,6 +256,9 @@ public sealed class FolderPortalReadRecoveryTests
         public PortalReadResult Result => (PortalReadResult)State.GetType().GetProperty("LastSuccessfulResult")!.GetValue(State)!;
         public bool IsStale => (bool)State.GetType().GetProperty("IsStale")!.GetValue(State)!;
         public ListBox List => (ListBox)State.GetType().GetProperty("CurrentList")!.GetValue(State)!;
+        public bool HasList => State.GetType().GetProperty("CurrentList")!.GetValue(State) != null;
+        public string? PendingSelectionPath => State.GetType().GetProperty("PendingSelectionPath")!.GetValue(State) as string;
+        public bool FailRead { get; set; }
         public FileSystemWatcher Watcher
         {
             get
@@ -133,6 +274,7 @@ public sealed class FolderPortalReadRecoveryTests
             Directory.CreateDirectory(Root);
             File.WriteAllText(Path.Combine(Root, "before.txt"), "before");
             Window = new MainWindow(false, backgroundLayoutWriter: _ => { });
+            Set("_layoutWriteProtected", true);
             Field<ShellIconLoadService>("_shellIconLoadService").Dispose();
             Set("_shellIconLoadService", new ShellIconLoadService((_, _) => null));
             Field<FolderPortalWatcherCoordinator>("_folderPortalWatcherCoordinator").Dispose();
@@ -147,6 +289,9 @@ public sealed class FolderPortalReadRecoveryTests
 
         private IEnumerable<string> Enumerate(string directory)
         {
+            if (_readGate is { } gate && !gate.Wait(TimeSpan.FromSeconds(5)))
+                throw new TimeoutException("测试未释放读取门。");
+            if (FailRead) throw new IOException("isolated read failure");
             string[] snapshot = Directory.GetFileSystemEntries(directory);
             if (Interlocked.Increment(ref _readCount) == 1)
             {
@@ -161,24 +306,40 @@ public sealed class FolderPortalReadRecoveryTests
         private void Set(string name, object value) => typeof(MainWindow).GetField(name, PrivateInstance)!.SetValue(Window, value);
         public void EnsureVisuals() => typeof(MainWindow).GetMethod("EnsureFolderPortalVisuals", PrivateInstance)!.Invoke(Window, null);
 
-        public void Read(string relativePath = "") => CompleteRead(() =>
+        public void ToggleCollapsed() => typeof(MainWindow).GetMethod("ToggleFolderPortalCollapsed", PrivateInstance)!.Invoke(Window, [Portal]);
+
+        public void Read(string relativePath = "", Action? afterQueued = null) => CompleteRead(() =>
             typeof(MainWindow).GetMethod("QueueFolderPortalRead", PrivateInstance)!
-                .Invoke(Window, [Portal, relativePath, null]));
+                .Invoke(Window, [Portal, relativePath, null]), afterQueued);
 
-        public void Navigate(string methodName) => CompleteRead(() =>
-            typeof(MainWindow).GetMethod(methodName, PrivateInstance)!.Invoke(Window, [Portal]));
+        public void Navigate(string methodName, Action? afterQueued = null) => CompleteRead(() =>
+            typeof(MainWindow).GetMethod(methodName, PrivateInstance)!.Invoke(Window, [Portal]), afterQueued);
 
-        private void CompleteRead(Action startRead)
+        private void CompleteRead(Action startRead, Action? afterQueued = null)
         {
             SynchronizationContext? previous = SynchronizationContext.Current;
             SynchronizationContext.SetSynchronizationContext(new DispatcherSynchronizationContext(Window.Dispatcher));
+            _readGate = afterQueued == null ? null : new ManualResetEventSlim(false);
             try
             {
                 startRead();
-                PumpUntil(() => Field<IDictionary>("_folderPortalReadCts").Count == 0 &&
-                    !(bool)State.GetType().GetProperty("IsLoading")!.GetValue(State)!);
+                try
+                {
+                    afterQueued?.Invoke();
+                }
+                finally
+                {
+                    _readGate?.Set();
+                    PumpUntil(() => Field<IDictionary>("_folderPortalReadCts").Count == 0 &&
+                        !(bool)State.GetType().GetProperty("IsLoading")!.GetValue(State)!);
+                }
             }
-            finally { SynchronizationContext.SetSynchronizationContext(previous); }
+            finally
+            {
+                _readGate?.Dispose();
+                _readGate = null;
+                SynchronizationContext.SetSynchronizationContext(previous);
+            }
         }
 
         private static void PumpUntil(Func<bool> completed)

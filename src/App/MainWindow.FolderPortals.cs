@@ -1155,6 +1155,15 @@ namespace DesktopOrganizer
 
             string? selectedEntryPath =
                 GetSelectedFolderPortalEntryPath(state.CurrentList);
+            if (portal.IsCollapsed &&
+                !string.IsNullOrWhiteSpace(selectedEntryPath) &&
+                string.IsNullOrWhiteSpace(state.PendingSelectionPath))
+            {
+                // 收起后列表会被移除，沿用待恢复选择；导航指定的目录优先。
+                state.PendingSelectionPath = selectedEntryPath;
+                state.PendingSelectionRelativePath =
+                    state.LastSuccessfulResult?.CurrentRelativePath ?? portal.CurrentRelativePath;
+            }
             bool previousListHadFocus = state.CurrentList?.IsKeyboardFocusWithin == true;
             RemoveFolderPortalVisual(portal.Id, cancelRead: false, removeRuntimeState: false);
             FrameworkElement visual = CreateFolderPortalVisual(portal, state);
@@ -1172,7 +1181,13 @@ namespace DesktopOrganizer
                     out FolderPortalRuntimeState? currentState) &&
                 ReferenceEquals(currentState, state);
             ListBox? replacementList = state.CurrentList;
-            string? preferredSelectionPath = state.IsLoading
+            // 同目录刷新仍显示缓存内容，可立即恢复并消费选择，避免稍后覆盖用户新选项。
+            bool waitingForSelectionDirectory = state.IsLoading &&
+                !string.Equals(
+                    state.PendingSelectionRelativePath,
+                    state.LastSuccessfulResult?.CurrentRelativePath,
+                    StringComparison.OrdinalIgnoreCase);
+            string? preferredSelectionPath = waitingForSelectionDirectory
                 ? null
                 : state.PendingSelectionPath;
             int restoredSelectionIndex = FindFolderPortalRestoredSelectionIndex(
@@ -1192,7 +1207,7 @@ namespace DesktopOrganizer
             if (isCurrentState &&
                 !ShouldRetainFolderPortalPreferredSelection(
                     state.PendingSelectionPath,
-                    state.IsLoading,
+                    waitingForSelectionDirectory,
                     replacementList != null,
                     restoredSelectionIndex))
             {
@@ -1244,11 +1259,11 @@ namespace DesktopOrganizer
 
         internal static bool ShouldRetainFolderPortalPreferredSelection(
             string? preferredSelectionPath,
-            bool isLoading,
+            bool waitingForSelectionDirectory,
             bool hasReplacementList,
             int restoredSelectionIndex) =>
             !string.IsNullOrWhiteSpace(preferredSelectionPath) &&
-            (isLoading ||
+            (waitingForSelectionDirectory ||
              (!hasReplacementList && restoredSelectionIndex >= 0));
 
         internal static bool ShouldPreserveFolderPortalPendingSelection(
