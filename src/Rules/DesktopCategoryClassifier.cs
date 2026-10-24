@@ -1,3 +1,5 @@
+using System.IO.Enumeration;
+
 namespace DesktopOrganizer
 {
     /// <summary>桌面项目识别结果。Key 用于稳定匹配自动分组，DisplayName 用于界面显示。</summary>
@@ -54,6 +56,19 @@ namespace DesktopOrganizer
             "*.vcxproj", "*.xcodeproj", "*.code-workspace"
         };
 
+        private static readonly string[] ProjectMarkerExpressions = ProjectMarkerPatterns
+            .Select(FileSystemName.TranslateWin32Expression).ToArray();
+
+        private static readonly EnumerationOptions ProjectMarkerEnumerationOptions = new()
+        {
+            AttributesToSkip = 0,
+            IgnoreInaccessible = false,
+            RecurseSubdirectories = false,
+            ReturnSpecialDirectories = false,
+            MatchType = MatchType.Win32,
+            MatchCasing = MatchCasing.CaseInsensitive
+        };
+
         public static DesktopCategoryDefinition ClassifyShellNamespace() => SystemItems;
 
         public static DesktopCategoryDefinition Classify(string fullPath) =>
@@ -65,10 +80,7 @@ namespace DesktopOrganizer
             {
                 return ClassifyDirectory(
                     fullPath,
-                    pattern => Directory.EnumerateFileSystemEntries(
-                        fullPath,
-                        pattern,
-                        SearchOption.TopDirectoryOnly));
+                    _ => EnumerateProjectMarkerEntries(fullPath));
             }
 
             string extension = Path.GetExtension(fullPath).ToLowerInvariant();
@@ -98,12 +110,20 @@ namespace DesktopOrganizer
                     return new DesktopCategoryClassification(DevelopmentProjects, IsReliable: true);
                 }
 
-                foreach (string pattern in ProjectMarkerPatterns)
+                bool lowerPriorityMarkerFound = false;
+                foreach (string entry in enumerateEntries("*"))
                 {
-                    if (enumerateEntries(pattern).Any())
+                    int patternIndex = GetProjectMarkerPatternIndex(Path.GetFileName(entry.AsSpan()));
+                    // 保留旧首轮扫描的提前命中；低优先级命中不能掩盖本轮后续读取失败。
+                    if (patternIndex == 0)
                     {
                         return new DesktopCategoryClassification(DevelopmentProjects, IsReliable: true);
                     }
+                    lowerPriorityMarkerFound |= patternIndex > 0;
+                }
+                if (lowerPriorityMarkerFound)
+                {
+                    return new DesktopCategoryClassification(DevelopmentProjects, IsReliable: true);
                 }
             }
             catch (Exception exception) when (
@@ -117,6 +137,24 @@ namespace DesktopOrganizer
             }
 
             return new DesktopCategoryClassification(Folders, IsReliable: true);
+        }
+
+        private static IEnumerable<string> EnumerateProjectMarkerEntries(string path) =>
+            new FileSystemEnumerable<string>(path,
+                static (ref FileSystemEntry entry) => entry.ToFullPath(),
+                ProjectMarkerEnumerationOptions)
+            {
+                // 先按名称筛选，避免为普通文件构建随后立即丢弃的完整路径字符串。
+                ShouldIncludePredicate = static (ref FileSystemEntry entry) =>
+                    GetProjectMarkerPatternIndex(entry.FileName) >= 0
+            };
+
+        private static int GetProjectMarkerPatternIndex(ReadOnlySpan<char> name)
+        {
+            for (int index = 0; index < ProjectMarkerExpressions.Length; index++)
+                if (FileSystemName.MatchesWin32Expression(ProjectMarkerExpressions[index], name, ignoreCase: true))
+                    return index;
+            return -1;
         }
 
         private static Dictionary<string, DesktopCategoryDefinition> BuildExtensionMap()
