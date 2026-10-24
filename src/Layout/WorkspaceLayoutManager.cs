@@ -590,14 +590,16 @@ namespace DesktopOrganizer
 
         private static GroupInfo Clone(GroupInfo group)
         {
-            List<string> itemNames = (group.ItemNames ?? new List<string>())
-                .Where(item => !string.IsNullOrWhiteSpace(item))
-                .Distinct(StringComparer.OrdinalIgnoreCase)
-                .ToList();
-            var canonicalItemNames = itemNames.ToDictionary(
-                item => item,
-                item => item,
-                StringComparer.OrdinalIgnoreCase);
+            var itemNames = new List<string>();
+            var canonicalItemNames = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+            // 去重时保留首个拼写，供手工成员直接查回；另用列表保留原始顺序。
+            foreach (string item in group.ItemNames ?? [])
+            {
+                if (!string.IsNullOrWhiteSpace(item) && canonicalItemNames.Add(item))
+                {
+                    itemNames.Add(item);
+                }
+            }
             var seenManualAssignments = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
             List<string> manuallyAssignedItemNames =
                 (group.ManuallyAssignedItemNames ?? new List<string>())
