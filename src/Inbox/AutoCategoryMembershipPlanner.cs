@@ -155,6 +155,12 @@ namespace DesktopOrganizer
 
         private static void NormalizeManualAssignments(GroupInfo group)
         {
+            if (group.ManuallyAssignedItemNames == null || group.ManuallyAssignedItemNames.Count == 0)
+            {
+                group.ManuallyAssignedItemNames = new List<string>();
+                return;
+            }
+
             var canonicalNames = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
             foreach (string name in group.ItemNames)
             {

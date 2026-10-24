@@ -310,6 +310,79 @@ public sealed class AutoCategoryMembershipPlannerTests
         Assert.AreEqual(0, secondSource.ItemNames.Count);
     }
 
+    [TestMethod]
+    public void Apply_NullAndEmptyManualMarkers_ReturnsIndependentEmptyListsWithoutChangingOtherItems()
+    {
+        GroupInfo source = CreateAutoGroup("source", "folders", "Keep", "Project");
+        source.ManuallyAssignedItemNames = null!;
+        GroupInfo target = CreateAutoGroup("target", "development-projects", "Existing");
+        var unrelated = new GroupInfo
+        {
+            Id = "manual",
+            ItemNames = ["Unrelated", "UNRELATED", "", "   "],
+            ManuallyAssignedItemNames = []
+        };
+        List<string> sourceItems = source.ItemNames;
+        List<string> unrelatedItems = unrelated.ItemNames;
+        List<string> originalTargetMarkers = target.ManuallyAssignedItemNames;
+        List<string> originalUnrelatedMarkers = unrelated.ManuallyAssignedItemNames;
+        var groups = new List<GroupInfo> { source, target, unrelated };
+
+        AutoCategoryMembershipUpdateResult result = AutoCategoryMembershipPlanner.Apply(
+            groups,
+            [new AutoCategoryMembershipMove("Project", "source", DevelopmentProjects)],
+            _ => true,
+            category => CreateAutoGroup("unexpected", category.Key));
+
+        Assert.IsTrue(result.Changed);
+        CollectionAssert.AreEqual(new[] { source, target, unrelated }, groups);
+        Assert.AreSame(sourceItems, source.ItemNames);
+        CollectionAssert.AreEqual(new[] { "Keep" }, source.ItemNames);
+        CollectionAssert.AreEqual(new[] { "Existing", "Project" }, target.ItemNames);
+        Assert.AreSame(unrelatedItems, unrelated.ItemNames);
+        CollectionAssert.AreEqual(new[] { "Unrelated", "UNRELATED", "", "   " }, unrelated.ItemNames);
+        Assert.IsNotNull(source.ManuallyAssignedItemNames);
+        Assert.AreEqual(0, source.ManuallyAssignedItemNames.Count);
+        Assert.AreEqual(0, target.ManuallyAssignedItemNames.Count);
+        Assert.AreEqual(0, unrelated.ManuallyAssignedItemNames.Count);
+        Assert.AreNotSame(originalTargetMarkers, target.ManuallyAssignedItemNames);
+        Assert.AreNotSame(originalUnrelatedMarkers, unrelated.ManuallyAssignedItemNames);
+        Assert.AreNotSame(source.ManuallyAssignedItemNames, target.ManuallyAssignedItemNames);
+        Assert.AreNotSame(source.ManuallyAssignedItemNames, unrelated.ManuallyAssignedItemNames);
+        Assert.AreNotSame(target.ManuallyAssignedItemNames, unrelated.ManuallyAssignedItemNames);
+        CollectionAssert.AreEquivalent(new[] { source, target }, result.AffectedGroups.ToArray());
+    }
+
+    [TestMethod]
+    public void Apply_UnrelatedNonEmptyManualMarkers_StillNormalizesCanonicalSpellingAndOrder()
+    {
+        GroupInfo source = CreateAutoGroup("source", "folders", "Project");
+        GroupInfo target = CreateAutoGroup("target", "development-projects", "Existing");
+        var unrelated = new GroupInfo
+        {
+            Id = "manual",
+            ItemNames = ["Zulu", "Alpha", "ALPHA", "", "   "],
+            ManuallyAssignedItemNames = ["alpha", "ALPHA", "zULu", "missing", "", "   "]
+        };
+        List<string> unrelatedItems = unrelated.ItemNames;
+        List<string> originalMarkers = unrelated.ManuallyAssignedItemNames;
+        var groups = new List<GroupInfo> { source, target, unrelated };
+
+        AutoCategoryMembershipUpdateResult result = AutoCategoryMembershipPlanner.Apply(
+            groups,
+            [new AutoCategoryMembershipMove("Project", "source", DevelopmentProjects)],
+            _ => true,
+            category => CreateAutoGroup("unexpected", category.Key));
+
+        Assert.IsTrue(result.Changed);
+        CollectionAssert.AreEqual(new[] { target, unrelated }, groups);
+        Assert.AreSame(unrelatedItems, unrelated.ItemNames);
+        CollectionAssert.AreEqual(new[] { "Zulu", "Alpha", "ALPHA", "", "   " }, unrelated.ItemNames);
+        Assert.AreNotSame(originalMarkers, unrelated.ManuallyAssignedItemNames);
+        CollectionAssert.AreEqual(new[] { "Alpha", "Zulu" }, unrelated.ManuallyAssignedItemNames);
+        CollectionAssert.AreEqual(new[] { target }, result.AffectedGroups.ToArray());
+    }
+
     private static GroupInfo CreateAutoGroup(string id, string categoryKey, params string[] names) =>
         new()
         {
