@@ -115,8 +115,19 @@ namespace DesktopOrganizer
 
         private static string? FindKey(
             IReadOnlyDictionary<string, List<string>> itemTags,
-            string displayName) =>
-            itemTags.Keys.FirstOrDefault(key =>
+            string displayName)
+        {
+            if (displayName is not null &&
+                itemTags is Dictionary<string, List<string>> dictionary &&
+                ReferenceEquals(dictionary.Comparer, StringComparer.OrdinalIgnoreCase))
+            {
+                // Alias lookups retain the dictionary's original key spelling. Other
+                // comparers still use the first ordinal-ignore-case match below.
+                return dictionary.ContainsKey(displayName) ? displayName : null;
+            }
+
+            return itemTags.Keys.FirstOrDefault(key =>
                 key.Equals(displayName, StringComparison.OrdinalIgnoreCase));
+        }
     }
 }

@@ -115,4 +115,45 @@ public sealed class ItemTagPolicyTests
         Assert.AreEqual(1, normalized.Count);
         CollectionAssert.AreEqual(new[] { "alpha", "Beta" }, normalized["item.txt"]);
     }
+
+    [TestMethod]
+    public void TagEdits_CaseInsensitiveDictionary_PreservesOriginalKeySpelling()
+    {
+        var tags = new Dictionary<string, List<string>>(StringComparer.OrdinalIgnoreCase)
+        {
+            ["Report.txt"] = ["Alpha"]
+        };
+
+        Assert.IsTrue(ItemTagPolicy.SetTags(tags, "REPORT.TXT", ["Beta"]));
+        Assert.IsTrue(ItemTagPolicy.AddTags(tags, "report.txt", ["Gamma"]));
+        Assert.IsTrue(ItemTagPolicy.RemoveTags(tags, "REPORT.txt", ["BETA"]));
+        CollectionAssert.AreEqual(new[] { "Report.txt" }, tags.Keys.ToArray());
+        CollectionAssert.AreEqual(new[] { "Gamma" }, tags["Report.txt"]);
+        Assert.IsTrue(ItemTagPolicy.RemoveTags(tags, "REPORT.TXT", ["Gamma"]));
+        Assert.AreEqual(0, tags.Count);
+    }
+
+    [TestMethod]
+    [DataRow(false)]
+    [DataRow(true)]
+    public void TagEdits_OtherComparers_KeepFirstOrdinalIgnoreCaseMatch(bool useTurkishComparer)
+    {
+        StringComparer comparer = useTurkishComparer
+            ? StringComparer.Create(System.Globalization.CultureInfo.GetCultureInfo("tr-TR"), true)
+            : StringComparer.Ordinal;
+        var tags = new Dictionary<string, List<string>>(comparer)
+        {
+            ["FILE.TXT"] = ["First"],
+            ["file.txt"] = ["Second"]
+        };
+
+        // Even an exact match on the second key must retain the policy's existing
+        // first ordinal-ignore-case match when the dictionary uses another comparer.
+        Assert.IsTrue(ItemTagPolicy.SetTags(tags, "file.txt", ["Changed"]));
+        Assert.IsTrue(ItemTagPolicy.AddTags(tags, "file.txt", ["Extra"]));
+        Assert.IsTrue(ItemTagPolicy.RemoveTags(tags, "file.txt", ["Changed"]));
+        CollectionAssert.AreEqual(new[] { "FILE.TXT", "file.txt" }, tags.Keys.ToArray());
+        CollectionAssert.AreEqual(new[] { "Extra" }, tags["FILE.TXT"]);
+        CollectionAssert.AreEqual(new[] { "Second" }, tags["file.txt"]);
+    }
 }
