@@ -120,9 +120,12 @@ namespace DesktopOrganizer
                     groups.Add(target);
                 }
 
+                var targetItemNames = new HashSet<string>(
+                    target.ItemNames,
+                    StringComparer.OrdinalIgnoreCase);
                 foreach (string name in targetMoves.Select(move => move.ItemName))
                 {
-                    if (!target.ItemNames.Contains(name, StringComparer.OrdinalIgnoreCase))
+                    if (targetItemNames.Add(name))
                     {
                         target.ItemNames.Add(name);
                     }

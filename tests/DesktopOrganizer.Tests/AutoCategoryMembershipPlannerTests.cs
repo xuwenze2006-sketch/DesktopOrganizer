@@ -234,6 +234,82 @@ public sealed class AutoCategoryMembershipPlannerTests
         CollectionAssert.AreEqual(new[] { "Alpha" }, target.ManuallyAssignedItemNames);
     }
 
+    [TestMethod]
+    public void Apply_CustomTargetWithDuplicates_PreservesOrderSpellingAndExistenceChecks()
+    {
+        GroupInfo firstSource = CreateAutoGroup("first", "folders", "alpha", "Beta", "Gamma");
+        GroupInfo secondSource = CreateAutoGroup("second", "folders", "BETA");
+        GroupInfo target = CreateAutoGroup(
+            "target", "development-projects", "Zulu", "Alpha", "ALPHA", "stale");
+        target.ManuallyAssignedItemNames = ["alpha", "beta", "missing"];
+        var groups = new List<GroupInfo> { firstSource, secondSource, target };
+        var checkedNames = new List<string>();
+
+        AutoCategoryMembershipUpdateResult result = AutoCategoryMembershipPlanner.Apply(
+            groups,
+            [
+                new AutoCategoryMembershipMove("alpha", "first", DevelopmentProjects),
+                new AutoCategoryMembershipMove("Beta", "first", DevelopmentProjects),
+                new AutoCategoryMembershipMove("BETA", "second", DevelopmentProjects),
+                new AutoCategoryMembershipMove("Beta", "first", DevelopmentProjects),
+                new AutoCategoryMembershipMove("Gamma", "first", DevelopmentProjects)
+            ],
+            name =>
+            {
+                checkedNames.Add(name);
+                return name != "stale";
+            },
+            category => CreateAutoGroup("unexpected", category.Key));
+
+        Assert.IsTrue(result.Changed);
+        CollectionAssert.AreEqual(new[] { target }, groups);
+        CollectionAssert.AreEqual(new[] { "Zulu", "Alpha", "Beta", "Gamma" }, target.ItemNames);
+        CollectionAssert.AreEqual(new[] { "Alpha", "Beta" }, target.ManuallyAssignedItemNames);
+        CollectionAssert.AreEqual(new[] { target }, result.AffectedGroups.ToArray());
+        // Existing duplicate entries are checked before normalization; repeated moves are
+        // checked even when their source no longer contains the item.
+        CollectionAssert.AreEqual(
+            new[]
+            {
+                "alpha", "Beta", "BETA", "Beta", "Gamma",
+                "Zulu", "Alpha", "ALPHA", "stale", "Beta", "Gamma"
+            },
+            checkedNames);
+    }
+
+    [TestMethod]
+    public void Apply_BulkMovesFromMultipleSources_KeepsEveryItemInMoveOrder()
+    {
+        string[] names = Enumerable.Range(0, 300)
+            .Select(index => $"Project-{index:D3}")
+            .ToArray();
+        GroupInfo firstSource = CreateAutoGroup(
+            "first", "folders", names.Where((_, index) => index % 2 == 0).ToArray());
+        GroupInfo secondSource = CreateAutoGroup(
+            "second", "folders", names.Where((_, index) => index % 2 != 0).ToArray());
+        GroupInfo target = CreateAutoGroup("target", "development-projects", "Existing");
+        var groups = new List<GroupInfo> { firstSource, secondSource, target };
+        AutoCategoryMembershipMove[] moves = names
+            .Select((name, index) => new AutoCategoryMembershipMove(
+                name, index % 2 == 0 ? "first" : "second", DevelopmentProjects))
+            .ToArray();
+
+        AutoCategoryMembershipUpdateResult result = AutoCategoryMembershipPlanner.Apply(
+            groups,
+            moves,
+            _ => true,
+            category => CreateAutoGroup("unexpected", category.Key));
+
+        Assert.IsTrue(result.Changed);
+        CollectionAssert.AreEqual(new[] { target }, groups);
+        Assert.AreEqual(301, target.ItemNames.Count);
+        Assert.AreEqual("Existing", target.ItemNames[0]);
+        CollectionAssert.AreEqual(names, target.ItemNames.Skip(1).ToArray());
+        CollectionAssert.AreEqual(new[] { target }, result.AffectedGroups.ToArray());
+        Assert.AreEqual(0, firstSource.ItemNames.Count);
+        Assert.AreEqual(0, secondSource.ItemNames.Count);
+    }
+
     private static GroupInfo CreateAutoGroup(string id, string categoryKey, params string[] names) =>
         new()
         {
