@@ -66,6 +66,43 @@ public sealed class FileOperationJournalTests
     }
 
     [TestMethod]
+    [DataRow(0, true, true)]
+    [DataRow(1, true, true)]
+    [DataRow(-1, true, false)]
+    [DataRow(2, true, false)]
+    [DataRow(1, false, false)]
+    public void Store_UndoLayoutReplayContractRoundTripsOrRejectsUnsupportedValues(
+        int replayVersion, bool undo, bool valid)
+    {
+        string root = CreateTestDirectory();
+        try
+        {
+            string path = Path.Combine(root, "operation-journal.json");
+            FileOperationJournalEntry entry = RunningMove();
+            entry.Kind = undo ? FileOperationJournalKind.UndoMove : FileOperationJournalKind.MoveIntoFolder;
+            entry.UndoOfEntryId = "original-move";
+            entry.UndoLayoutReplayVersion = replayVersion;
+            var journal = new FileOperationJournalData { Entries = [entry] };
+            var store = new FileOperationJournalStore(path);
+            Assert.AreEqual(valid, store.TrySave(journal, out string? error), error);
+            if (valid)
+            {
+                FileOperationJournalLoadResult loaded = new FileOperationJournalStore(path).Load();
+                Assert.AreEqual(FileOperationJournalLoadState.Ready, loaded.State);
+                Assert.AreEqual(replayVersion, loaded.Journal!.Entries.Single().UndoLayoutReplayVersion);
+            }
+            else
+            {
+                Assert.IsFalse(File.Exists(path), "Unsupported recovery contracts must not become persisted evidence.");
+            }
+        }
+        finally
+        {
+            Directory.Delete(root, recursive: true);
+        }
+    }
+
+    [TestMethod]
     public void Store_AtomicRoundTripPreservesItemizedFieldsAndLayoutSnapshot()
     {
         string root = CreateTestDirectory();

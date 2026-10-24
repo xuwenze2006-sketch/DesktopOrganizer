@@ -283,6 +283,12 @@ namespace DesktopOrganizer
                     errorMessage = $"撤销账本条目 {entry.Id} 缺少原操作引用。";
                     return false;
                 }
+                if (entry.UndoLayoutReplayVersion is < 0 or > 1 ||
+                    (entry.UndoLayoutReplayVersion != 0 && entry.Kind != FileOperationJournalKind.UndoMove))
+                {
+                    errorMessage = $"操作账本条目 {entry.Id} 包含不支持的撤销布局恢复契约。";
+                    return false;
+                }
                 if (entry.LayoutSnapshot is { ItemTags: null })
                 {
                     errorMessage = $"操作账本条目 {entry.Id} 的布局快照缺少标签集合。";

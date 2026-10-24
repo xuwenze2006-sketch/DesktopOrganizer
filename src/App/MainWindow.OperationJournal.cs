@@ -9,7 +9,8 @@ namespace DesktopOrganizer
             DateTime? CompletedUtc,
             string? ErrorCode,
             string? ErrorMessage,
-            string? ResultIdentity);
+            string? ResultIdentity,
+            int UndoLayoutReplayVersion);
 
         private void InitializeFileOperationJournal()
         {
@@ -32,7 +33,8 @@ namespace DesktopOrganizer
                     entry.CompletedUtc,
                     entry.ErrorCode,
                     entry.ErrorMessage,
-                    entry.ResultIdentity))
+                    entry.ResultIdentity,
+                    entry.UndoLayoutReplayVersion))
                 .ToList();
             var recoveryEvaluator = new FileOperationRecoveryEvaluator();
             IReadOnlyList<FileOperationJournalRecoveryChange> recoveryChanges =
@@ -40,6 +42,14 @@ namespace DesktopOrganizer
                     _fileOperationJournal,
                     recoveryEvaluator,
                     DateTime.UtcNow);
+            // Persist the replay contract with the recovered terminal state, before touching layout.
+            // A second crash can then resume even though recovery no longer changes that terminal entry.
+            foreach (FileOperationRecoveryBackup backup in recoveryBackups.Where(backup =>
+                         backup.Entry.Kind == FileOperationJournalKind.UndoMove &&
+                         backup.Entry.State == FileOperationJournalState.Succeeded))
+            {
+                backup.Entry.UndoLayoutReplayVersion = 1;
+            }
             if (recoveryChanges.Count > 0 && !_fileOperationJournalStore.TrySave(
                     _fileOperationJournal,
                     out string? recoverySaveError))
@@ -51,37 +61,73 @@ namespace DesktopOrganizer
                     backup.Entry.ErrorCode = backup.ErrorCode;
                     backup.Entry.ErrorMessage = backup.ErrorMessage;
                     backup.Entry.ResultIdentity = backup.ResultIdentity;
+                    backup.Entry.UndoLayoutReplayVersion = backup.UndoLayoutReplayVersion;
                 }
-                recoveryChanges = Array.Empty<FileOperationJournalRecoveryChange>();
                 ProtectFileOperationJournal(
                     recoverySaveError ?? "恢复核验结果无法写入操作账本。");
             }
 
-            bool restoredRecoveredUndoLayout = false;
-            foreach (FileOperationJournalRecoveryChange change in recoveryChanges.Where(change =>
-                         change.Kind == FileOperationJournalKind.UndoMove &&
-                         change.RecoveredState == FileOperationJournalState.Succeeded))
+            bool processedUndoLayout = false;
+            var processedIds = new HashSet<string>(
+                _appLayout.ProcessedUndoLayoutEntryIds ?? new(), StringComparer.OrdinalIgnoreCase);
+            foreach (FileOperationJournalEntry undo in _fileOperationJournal.Entries.Where(entry =>
+                         entry.Kind == FileOperationJournalKind.UndoMove &&
+                         entry.State == FileOperationJournalState.Succeeded &&
+                         entry.UndoLayoutReplayVersion == 1))
             {
-                FileOperationJournalEntry? undo = _fileOperationJournal.Entries.FirstOrDefault(entry =>
-                    entry.Id.Equals(change.EntryId, StringComparison.OrdinalIgnoreCase));
-                FileOperationJournalEntry? original = FindOriginalMoveEntry(undo?.UndoOfEntryId);
-                FileMoveUndoRecord? record = original == null
-                    ? null
-                    : CreateUndoRecordFromJournalEntry(original);
-                if (record != null)
-                {
-                    RestoreLayoutAfterUndo(record);
-                    restoredRecoveredUndoLayout = true;
-                }
+                processedUndoLayout |= TryProcessUndoLayout(undo, processedIds);
             }
 
             RebuildFileMoveHistoryFromJournal();
             PublishFileOperationJournalSnapshot();
-            if (restoredRecoveredUndoLayout)
+            if (processedUndoLayout)
             {
                 SaveLayout();
                 SaveLayoutNow();
             }
+        }
+
+        private bool TryProcessUndoLayout(
+            FileOperationJournalEntry undo,
+            HashSet<string>? processedIds = null)
+        {
+            _appLayout.ProcessedUndoLayoutEntryIds ??= new();
+            processedIds ??= new HashSet<string>(
+                _appLayout.ProcessedUndoLayoutEntryIds, StringComparer.OrdinalIgnoreCase);
+            if (processedIds.Contains(undo.Id))
+            {
+                return false;
+            }
+
+            FileOperationJournalEntry? original = FindOriginalMoveEntry(undo.UndoOfEntryId);
+            if (original?.State != FileOperationJournalState.Succeeded ||
+                original.LayoutSnapshot == null ||
+                !PathsEqual(undo.SourcePath, original.DestinationPath) ||
+                !PathsEqual(undo.DestinationPath, original.SourcePath) ||
+                !string.Equals(undo.ExpectedIdentity,
+                    original.ResultIdentity ?? original.ExpectedIdentity, StringComparison.Ordinal) ||
+                (!string.IsNullOrWhiteSpace(undo.ResultIdentity) &&
+                 !string.Equals(undo.ResultIdentity, undo.ExpectedIdentity, StringComparison.Ordinal)))
+            {
+                _diagnostics.Log($"UNDO_MOVE layout restore skipped: original move evidence mismatch entry={undo.Id}");
+                return false;
+            }
+
+            FileMoveUndoRecord? record = CreateUndoRecordFromJournalEntry(original);
+            if (record == null)
+            {
+                return false;
+            }
+            RestoreLayoutAfterUndoCore(record, out bool handled);
+            if (!handled)
+            {
+                return false;
+            }
+
+            // No separate journal acknowledgement: restored state and receipt enter the same atomic layout JSON.
+            processedIds.Add(undo.Id);
+            _appLayout.ProcessedUndoLayoutEntryIds.Add(undo.Id);
+            return true;
         }
 
         private bool EnsureFileOperationJournalAvailable(string operationDescription)
@@ -203,6 +249,7 @@ namespace DesktopOrganizer
             ErrorCode = entry.ErrorCode,
             ErrorMessage = entry.ErrorMessage,
             UndoOfEntryId = entry.UndoOfEntryId,
+            UndoLayoutReplayVersion = entry.UndoLayoutReplayVersion,
             IsAggregate = entry.IsAggregate
         };
 

@@ -816,7 +816,8 @@ namespace DesktopOrganizer
                 SourcePath = record.DestinationPath,
                 DestinationPath = record.SourcePath,
                 ExpectedIdentity = record.ItemIdentity,
-                UndoOfEntryId = record.JournalEntryId
+                UndoOfEntryId = record.JournalEntryId,
+                UndoLayoutReplayVersion = 1
             };
 
             if (HasPendingFileOperations ||
@@ -884,7 +885,10 @@ namespace DesktopOrganizer
             {
                 // A scan taken before undo can still be waiting to apply and remove the restored group item.
                 CancelActiveDesktopRefresh();
-                RestoreLayoutAfterUndo(record);
+                if (completion.JournalEntry != null)
+                {
+                    TryProcessUndoLayout(completion.JournalEntry);
+                }
                 SaveLayout();
                 string status = completion.JournalPersisted &&
                                 completion.JournalEntry?.State == FileOperationJournalState.Succeeded
@@ -1063,9 +1067,16 @@ namespace DesktopOrganizer
             return new UndoMoveCompletion(UndoMoveCompletionKind.Success, null);
         }
 
-        private bool RestoreLayoutAfterUndo(FileMoveUndoRecord record)
+        private bool RestoreLayoutAfterUndo(FileMoveUndoRecord record) =>
+            RestoreLayoutAfterUndoCore(record, out _);
+
+        private bool RestoreLayoutAfterUndoCore(FileMoveUndoRecord record, out bool handled)
         {
-            if (_fileMoveHistory.First?.Value == record)
+            handled = false;
+            if (_fileMoveHistory.First?.Value is FileMoveUndoRecord first &&
+                (first == record ||
+                 (!string.IsNullOrWhiteSpace(record.JournalEntryId) &&
+                  string.Equals(first.JournalEntryId, record.JournalEntryId, StringComparison.OrdinalIgnoreCase))))
             {
                 _fileMoveHistory.RemoveFirst();
             }
@@ -1075,10 +1086,13 @@ namespace DesktopOrganizer
             if (!knownIsDirectory.HasValue || string.IsNullOrWhiteSpace(restoredIdentity.FileId) ||
                 !string.Equals(restoredIdentity.FileId, record.ItemIdentity, StringComparison.Ordinal))
             {
+                // A verified replacement is a final safe skip; an unavailable identity can be checked next startup.
+                handled = knownIsDirectory.HasValue && !string.IsNullOrWhiteSpace(restoredIdentity.FileId);
                 _diagnostics.Log($"UNDO_MOVE layout restore skipped: source identity changed or unavailable path={record.SourcePath}");
                 return false;
             }
 
+            handled = true;
             RestoreItemMetadataAfterUndo(record, restoredIdentity);
             bool workspaceRestoreHandled = RestoreWorkspacePlacementsAfterUndo(
                 record,

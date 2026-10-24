@@ -466,6 +466,10 @@ namespace DesktopOrganizer
         {
             int loadedVersion = _appLayout.Version;
             _appLayout.Version = 19;
+            _appLayout.ProcessedUndoLayoutEntryIds = (_appLayout.ProcessedUndoLayoutEntryIds ?? new())
+                .Where(id => !string.IsNullOrWhiteSpace(id))
+                .Distinct(StringComparer.OrdinalIgnoreCase)
+                .ToList();
             _appLayout.FreeIcons ??= new Dictionary<string, IconPosition>();
             _appLayout.Groups ??= new List<GroupInfo>();
             var normalizedScrollOffsets = new Dictionary<string, double>(StringComparer.OrdinalIgnoreCase);

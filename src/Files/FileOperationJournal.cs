@@ -94,6 +94,8 @@ namespace DesktopOrganizer
         public string? ErrorCode { get; set; }
         public string? ErrorMessage { get; set; }
         public string? UndoOfEntryId { get; set; }
+        /// <summary>1 表示成功撤销需要布局内处理回执；旧账本缺省 0，不重放既有成功历史。</summary>
+        public int UndoLayoutReplayVersion { get; set; }
         public FileOperationLayoutSnapshot? LayoutSnapshot { get; set; }
         public bool IsAggregate { get; set; }
     }

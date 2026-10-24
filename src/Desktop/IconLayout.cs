@@ -149,6 +149,9 @@ namespace DesktopOrganizer
         public int Version { get; set; } = 19;
         public long SaveGeneration { get; set; }
 
+        /// <summary>已回填或因身份替换而跳过的撤销条目；与布局同一快照保存，防止崩溃后重复回填。</summary>
+        public List<string> ProcessedUndoLayoutEntryIds { get; set; } = new();
+
         // Per stable group ID, independent of workspace layout snapshots.
         public Dictionary<string, double> GroupScrollOffsets { get; set; } = new(StringComparer.OrdinalIgnoreCase);
         public bool SnapToGrid { get; set; } = true;

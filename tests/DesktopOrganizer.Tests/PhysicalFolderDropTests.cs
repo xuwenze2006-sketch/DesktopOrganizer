@@ -327,6 +327,287 @@ public sealed class PhysicalFolderDropTests
     }
 
     [STATestMethod]
+    public void Undo_SuccessConsumesHistoryAfterReconstructingJournalSnapshot()
+    {
+        using var fixture = new CompletionFixture();
+        fixture.PrepareGroupedDrag();
+        fixture.Invoke("ResetAllInteractionState", true);
+        fixture.Synchronize();
+        fixture.DetachGroupedSource();
+        fixture.Complete((_, _, _, _, _) => MessageBoxResult.OK);
+        fixture.WaitForOperationsAndRefresh();
+        Assert.AreEqual(1, ((System.Collections.ICollection)fixture.Field<object>("_fileMoveHistory")).Count);
+
+        Assert.IsTrue((bool)fixture.Invoke("QueueUndoLastFileMove")!);
+        fixture.WaitForOperationsAndRefresh();
+
+        Assert.AreEqual(0, ((System.Collections.ICollection)fixture.Field<object>("_fileMoveHistory")).Count,
+            "成功撤销必须消费相同账本ID的历史，不能再次尝试已经移回的项目。");
+        Assert.AreEqual("source content", File.ReadAllText(fixture.SourcePath));
+    }
+
+    [STATestMethod]
+    public void Undo_StartupReplaysSucceededJournalWhenCrashPrecededLayoutSave()
+    {
+        using var fixture = new CompletionFixture();
+        PrepareUndoCrash(fixture, FileOperationJournalState.Succeeded, replayVersion: 1);
+
+        fixture.Invoke("InitializeFileOperationJournal");
+        fixture.Synchronize();
+
+        AssertCrashUndoOrganizationRestored(fixture);
+    }
+
+    [STATestMethod]
+    public void Undo_SavedReplayReceiptPreservesLaterTagsAndGroupEditsAfterReload()
+    {
+        using var fixture = new CompletionFixture();
+        FileOperationJournalEntry undo = PrepareUndoCrash(fixture, FileOperationJournalState.Succeeded, replayVersion: 1);
+        fixture.Invoke("InitializeFileOperationJournal");
+        AssertCrashUndoOrganizationRestored(fixture);
+        fixture.ReloadSavedLayout();
+        Assert.Contains(undo.Id, fixture.Layout.ProcessedUndoLayoutEntryIds);
+
+        const string name = CompletionFixture.SourceName;
+        fixture.Layout.Groups.Single().ItemNames.Remove(name);
+        fixture.Layout.Groups.Single().ManuallyAssignedItemNames.Remove(name);
+        fixture.Layout.Groups.Add(new GroupInfo
+        {
+            Id = "later-group", Name = "恢复后的新分组", X = 450, Y = 40,
+            Width = 360, Height = 240, ItemNames = [name], ManuallyAssignedItemNames = [name]
+        });
+        fixture.Layout.ItemTags[name] = ["恢复后修改"];
+        fixture.PersistLayout();
+        fixture.ReloadSavedLayout();
+        fixture.Invoke("InitializeFileOperationJournal");
+        fixture.Synchronize();
+
+        CollectionAssert.AreEqual(new[] { "恢复后修改" }, fixture.Layout.ItemTags[name]);
+        Assert.IsFalse(fixture.Layout.Groups.Single(group => group.Id == "nonempty").ItemNames.Contains(name));
+        CollectionAssert.AreEqual(new[] { name }, fixture.Layout.Groups.Single(group => group.Id == "later-group").ItemNames);
+        Assert.AreEqual(1, fixture.Layout.ProcessedUndoLayoutEntryIds.Count(id => id == undo.Id));
+    }
+
+    [STATestMethod]
+    public void Undo_StartupDoesNotReplayLegacySucceededEntry()
+    {
+        using var fixture = new CompletionFixture();
+        FileOperationJournalEntry undo = PrepareUndoCrash(fixture, FileOperationJournalState.Succeeded, replayVersion: 0);
+
+        fixture.Invoke("InitializeFileOperationJournal");
+
+        AssertReplacementHasNoRestoredPlacement(fixture, beforeRefresh: true);
+        Assert.IsFalse(fixture.Layout.ItemTags.ContainsKey(CompletionFixture.SourceName));
+        Assert.IsFalse(fixture.Layout.ProcessedUndoLayoutEntryIds.Contains(undo.Id));
+        Assert.AreEqual(0, fixture.Field<FileOperationJournalData>("_fileOperationJournal").Entries
+            .Single(entry => entry.Id == undo.Id).UndoLayoutReplayVersion);
+        Assert.AreEqual("source content", File.ReadAllText(fixture.SourcePath));
+    }
+
+    [STATestMethod]
+    public void Undo_StartupRecordsReplacementSkipAndDoesNotReplayWhenOriginalReturns()
+    {
+        using var fixture = new CompletionFixture();
+        FileOperationJournalEntry undo = PrepareUndoCrash(fixture, FileOperationJournalState.Succeeded, replayVersion: 1);
+        string originalPath = Path.Combine(fixture.Root, "original-awaiting-return.txt");
+        File.Move(fixture.SourcePath, originalPath);
+        File.WriteAllText(fixture.SourcePath, "replacement content");
+
+        fixture.Invoke("InitializeFileOperationJournal");
+
+        AssertReplacementHasNoRestoredPlacement(fixture, beforeRefresh: true);
+        Assert.IsFalse(fixture.Layout.ItemTags.ContainsKey(CompletionFixture.SourceName));
+        Assert.Contains(undo.Id, fixture.Layout.ProcessedUndoLayoutEntryIds);
+        File.Delete(fixture.SourcePath);
+        File.Move(originalPath, fixture.SourcePath);
+        fixture.ReloadSavedLayout();
+        Assert.Contains(undo.Id, fixture.Layout.ProcessedUndoLayoutEntryIds);
+        fixture.Invoke("InitializeFileOperationJournal");
+
+        AssertReplacementHasNoRestoredPlacement(fixture, beforeRefresh: true);
+        Assert.IsFalse(fixture.Layout.ItemTags.ContainsKey(CompletionFixture.SourceName));
+        Assert.AreEqual("source content", File.ReadAllText(fixture.SourcePath));
+    }
+
+    [STATestMethod]
+    public void Undo_StartupRetriesTemporarilyMissingSourceWhenOriginalReturns()
+    {
+        using var fixture = new CompletionFixture();
+        FileOperationJournalEntry undo = PrepareUndoCrash(fixture, FileOperationJournalState.Succeeded, replayVersion: 1);
+        string originalPath = Path.Combine(fixture.Root, "temporarily-unavailable.txt");
+        File.Move(fixture.SourcePath, originalPath);
+
+        fixture.Invoke("InitializeFileOperationJournal");
+
+        Assert.IsFalse(fixture.Layout.ProcessedUndoLayoutEntryIds.Contains(undo.Id));
+        AssertReplacementHasNoRestoredPlacement(fixture, beforeRefresh: true);
+        File.Move(originalPath, fixture.SourcePath);
+        fixture.Invoke("InitializeFileOperationJournal");
+        fixture.Synchronize();
+
+        AssertCrashUndoOrganizationRestored(fixture);
+        Assert.Contains(undo.Id, fixture.Layout.ProcessedUndoLayoutEntryIds);
+    }
+
+    [STATestMethod]
+    public void Undo_RecoveredLegacyRunningEntrySurvivesSecondCrashBeforeLayoutSave()
+    {
+        using var fixture = new CompletionFixture();
+        FileOperationJournalEntry undo = PrepareUndoCrash(fixture, FileOperationJournalState.Running, replayVersion: 0);
+        fixture.PersistLayout();
+        string beforeReplay = File.ReadAllText(fixture.LayoutPath);
+        using (var heldTemporaryLayout = new FileStream(fixture.LayoutPath + ".tmp",
+                   FileMode.Create, FileAccess.ReadWrite, FileShare.None))
+        {
+            fixture.Invoke("InitializeFileOperationJournal");
+
+            FileOperationJournalEntry savedUndo = new FileOperationJournalStore(fixture.JournalPath).Load()
+                .Journal!.Entries.Single(entry => entry.Id == undo.Id);
+            Assert.AreEqual(FileOperationJournalState.Succeeded, savedUndo.State);
+            Assert.AreEqual(1, savedUndo.UndoLayoutReplayVersion,
+                "恢复的终态必须和重放契约一起先保存到账本。");
+            Assert.IsTrue(fixture.Field<bool>("_layoutDirty"), "独占锁必须确实阻止布局保存。");
+            Assert.AreEqual(beforeReplay, File.ReadAllText(fixture.LayoutPath));
+        }
+        // 丢弃仅内存中的回填和回执，模拟终态账本已保存后再次崩溃。
+        fixture.ReloadSavedLayout();
+        Assert.IsFalse(fixture.Layout.ProcessedUndoLayoutEntryIds.Contains(undo.Id));
+        fixture.Invoke("InitializeFileOperationJournal");
+        fixture.Synchronize();
+
+        AssertCrashUndoOrganizationRestored(fixture);
+        fixture.ReloadSavedLayout();
+        Assert.Contains(undo.Id, fixture.Layout.ProcessedUndoLayoutEntryIds);
+    }
+
+    [STATestMethod]
+    public void Undo_StartupPersistsReceiptWhenOnlyInactiveWorkspacePlacementIsRestored()
+    {
+        using var fixture = new CompletionFixture();
+        FileOperationJournalEntry undo = PrepareUndoCrash(fixture, FileOperationJournalState.Succeeded,
+            replayVersion: 1, namedWorkspace: true);
+        string sourceWorkspaceId = fixture.Layout.ActiveWorkspaceId!;
+        Assert.IsTrue(fixture.Window.TryCreateWorkspace("当前其他工作区", out string createError), createError);
+        string currentWorkspaceId = fixture.Layout.ActiveWorkspaceId!;
+
+        fixture.Invoke("InitializeFileOperationJournal");
+
+        const string name = CompletionFixture.SourceName;
+        Assert.AreEqual(currentWorkspaceId, fixture.Layout.ActiveWorkspaceId);
+        Assert.IsTrue(fixture.Layout.Groups.All(group => !group.ItemNames.Contains(name)),
+            "仅原工作区有快照时，不应把分组位置导入后来创建的工作区。");
+        GroupInfo restored = fixture.Layout.Workspaces.Single(workspace => workspace.Id == sourceWorkspaceId)
+            .Layout.Groups.Single();
+        CollectionAssert.AreEqual(new[] { "before.txt", name, "after.txt" }, restored.ItemNames);
+        Assert.Contains(name, restored.ManuallyAssignedItemNames);
+        fixture.ReloadSavedLayout();
+        Assert.Contains(undo.Id, fixture.Layout.ProcessedUndoLayoutEntryIds,
+            "当前工作区未恢复位置，也必须保存非活动工作区已恢复的回执。");
+
+        GroupInfo edited = fixture.Layout.Workspaces.Single(workspace => workspace.Id == sourceWorkspaceId)
+            .Layout.Groups.Single();
+        edited.ItemNames.Remove(name);
+        edited.ManuallyAssignedItemNames.Remove(name);
+        fixture.PersistLayout();
+        fixture.ReloadSavedLayout();
+        fixture.Invoke("InitializeFileOperationJournal");
+        Assert.IsFalse(fixture.Layout.Workspaces.Single(workspace => workspace.Id == sourceWorkspaceId)
+            .Layout.Groups.Single().ItemNames.Contains(name));
+    }
+
+    [STATestMethod]
+    [DataRow("reference")]
+    [DataRow("source")]
+    [DataRow("destination")]
+    [DataRow("identity")]
+    public void Undo_StartupRejectsMismatchedOriginalMoveEvidence(string mismatch)
+    {
+        using var fixture = new CompletionFixture();
+        FileOperationJournalEntry undo = PrepareUndoCrash(fixture, FileOperationJournalState.Succeeded, replayVersion: 1);
+        var store = new FileOperationJournalStore(fixture.JournalPath);
+        FileOperationJournalData journal = store.Load().Journal!;
+        FileOperationJournalEntry invalidUndo = journal.Entries.Single(entry => entry.Id == undo.Id);
+        switch (mismatch)
+        {
+            case "reference": invalidUndo.UndoOfEntryId = "missing-original-move"; break;
+            case "source": invalidUndo.SourcePath = Path.Combine(fixture.TargetPath, "other.txt"); break;
+            case "destination": invalidUndo.DestinationPath = Path.Combine(fixture.DesktopPath, "other.txt"); break;
+            case "identity": invalidUndo.ExpectedIdentity = "other-file-identity"; break;
+        }
+        Assert.IsTrue(store.TrySave(journal, out string? saveError), saveError);
+
+        fixture.Invoke("InitializeFileOperationJournal");
+
+        AssertReplacementHasNoRestoredPlacement(fixture, beforeRefresh: true);
+        Assert.IsFalse(fixture.Layout.ItemTags.ContainsKey(CompletionFixture.SourceName));
+        Assert.IsFalse(fixture.Layout.ProcessedUndoLayoutEntryIds.Contains(undo.Id));
+        Assert.AreEqual("source content", File.ReadAllText(fixture.SourcePath));
+    }
+
+    private static FileOperationJournalEntry PrepareUndoCrash(
+        CompletionFixture fixture, FileOperationJournalState state, int replayVersion, bool namedWorkspace = false)
+    {
+        const string name = CompletionFixture.SourceName;
+        fixture.PrepareGroupedDrag();
+        fixture.Invoke("ResetAllInteractionState", true);
+        fixture.Synchronize();
+        DesktopItemIdentityInfo identity = fixture.Layout.ItemIdentities[name];
+        fixture.Layout.Groups.Single().ManuallyAssignedItemNames.Add(name);
+        fixture.Layout.ItemTags[name] = ["崩溃前标签", "资料"];
+        fixture.Layout.ItemFirstSeenUtcTicks[name] = CrashInboxDetectedUtc.AddDays(-2).Ticks;
+        fixture.Layout.ItemLastMovedUtcTicks[name] = CrashInboxDetectedUtc.AddDays(1).Ticks;
+        fixture.Layout.InboxItems[name] = new InboxItemInfo
+        {
+            Identity = identity, ReviewState = InboxReviewState.Deferred,
+            DetectedUtc = CrashInboxDetectedUtc, UpdatedUtc = CrashInboxDetectedUtc
+        };
+        if (namedWorkspace)
+        {
+            fixture.Layout.Workspaces.Clear();
+            fixture.Layout.ActiveWorkspaceId = null;
+            Assert.IsTrue(fixture.Window.TryCreateWorkspace("移动来源工作区", out string createError), createError);
+        }
+        fixture.DetachGroupedSource();
+        fixture.Complete((_, _, _, _, _) => MessageBoxResult.OK);
+        fixture.WaitForOperationsAndRefresh();
+        AssertReplacementHasNoRestoredPlacement(fixture, beforeRefresh: true);
+        Assert.IsFalse(fixture.Layout.ItemTags.ContainsKey(name));
+
+        FileOperationJournalData journal = fixture.Field<FileOperationJournalData>("_fileOperationJournal");
+        FileOperationJournalEntry move = journal.Entries.Single();
+        var undo = new FileOperationJournalEntry
+        {
+            Kind = FileOperationJournalKind.UndoMove, State = state,
+            DisplayName = name, SourcePath = move.DestinationPath, DestinationPath = move.SourcePath,
+            ExpectedIdentity = move.ResultIdentity, ResultIdentity = move.ResultIdentity,
+            UndoOfEntryId = move.Id, StartedUtc = DateTime.UtcNow,
+            UndoLayoutReplayVersion = replayVersion,
+            CompletedUtc = state == FileOperationJournalState.Succeeded ? DateTime.UtcNow : null
+        };
+        journal.Entries.Add(undo);
+        Assert.IsTrue(new FileOperationJournalStore(fixture.JournalPath).TrySave(journal, out string? error), error);
+        File.Move(move.DestinationPath!, fixture.SourcePath);
+        return undo;
+    }
+
+    private static readonly DateTime CrashInboxDetectedUtc = new(2026, 1, 2, 3, 4, 5, DateTimeKind.Utc);
+
+    private static void AssertCrashUndoOrganizationRestored(CompletionFixture fixture)
+    {
+        const string name = CompletionFixture.SourceName;
+        CollectionAssert.AreEqual(new[] { "before.txt", name, "after.txt" }, fixture.Layout.Groups.Single().ItemNames);
+        Assert.Contains(name, fixture.Layout.Groups.Single().ManuallyAssignedItemNames);
+        CollectionAssert.AreEqual(new[] { "崩溃前标签", "资料" }, fixture.Layout.ItemTags[name]);
+        Assert.AreEqual(CrashInboxDetectedUtc.AddDays(-2).Ticks, fixture.Layout.ItemFirstSeenUtcTicks[name]);
+        Assert.AreEqual(CrashInboxDetectedUtc.AddDays(1).Ticks, fixture.Layout.ItemLastMovedUtcTicks[name]);
+        Assert.AreEqual(InboxReviewState.Deferred, fixture.Layout.InboxItems[name].ReviewState);
+        Assert.AreEqual(CrashInboxDetectedUtc, fixture.Layout.InboxItems[name].DetectedUtc);
+        Assert.AreEqual(40d, fixture.Layout.AutoClassificationOriginalPositions[name].X);
+        Assert.AreEqual(50d, fixture.Layout.AutoClassificationOriginalPositions[name].Y);
+        Assert.AreEqual("source content", File.ReadAllText(fixture.SourcePath));
+    }
+
+    [STATestMethod]
     [DataRow(false, false)]
     [DataRow(false, true)]
     [DataRow(true, false)]
@@ -774,6 +1055,7 @@ public sealed class PhysicalFolderDropTests
         public string SourcePath => Path.Combine(DesktopPath, SourceName);
         public string TargetPath => Path.Combine(DesktopPath, "target");
         public string JournalPath => Path.Combine(Root, "operation-journal.json");
+        public string LayoutPath => Path.Combine(Root, "layout.json");
         public MainWindow Window { get; }
         public AppLayoutData Layout => Field<AppLayoutData>("_appLayout");
         public string LayoutJson => JsonSerializer.Serialize(Layout);
@@ -799,7 +1081,7 @@ public sealed class PhysicalFolderDropTests
             Set("_desktopSnapshotInitialized", true);
             Set("_isSafeModeActive", true);
             Set("_desktopGeometry", new DesktopGeometry([new DesktopMonitorRegion { DeviceName = "test", Bounds = new Rect(0, 0, 1200, 800), WorkArea = new Rect(0, 0, 1200, 800), IsPrimary = true }]));
-            Set("_layoutFilePath", Path.Combine(Root, "layout.json"));
+            Set("_layoutFilePath", LayoutPath);
             Set("_layoutExitRecoveryPath", Path.Combine(Root, "layout-recovery.json"));
             Set("_sessionMarkerPath", Path.Combine(Root, "session.json"));
             Set("_fileOperationJournalPath", JournalPath);
@@ -964,6 +1246,15 @@ public sealed class PhysicalFolderDropTests
         public T Field<T>(string name) => (T)typeof(MainWindow).GetField(name, PrivateInstance)!.GetValue(Window)!;
         private void Set(string name, object value) => typeof(MainWindow).GetField(name, PrivateInstance)!.SetValue(Window, value);
         public object? Invoke(string name, params object[] args) => typeof(MainWindow).GetMethod(name, PrivateInstance)!.Invoke(Window, args);
+        public void PersistLayout()
+        {
+            Set("_layoutDirty", true);
+            Invoke("SaveLayoutNow");
+            Assert.IsFalse(Field<bool>("_layoutDirty"), "临时布局应已同步保存。");
+        }
+
+        public void ReloadSavedLayout() => Invoke("ApplyLayoutJson", File.ReadAllText(LayoutPath));
+
         public void Rebuild()
         {
             Invoke("RebuildDesktopIconsCore", new HashSet<string>(), false);
