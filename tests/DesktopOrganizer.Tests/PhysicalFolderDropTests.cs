@@ -1076,6 +1076,9 @@ public sealed class PhysicalFolderDropTests
                 beforePathRead?.Invoke();
                 return DesktopPath;
             }));
+            // 拖放断言不依赖原生位图；保留真实 STA 队列，隔离 Shell 提取及其迟到诊断。
+            Field<ShellIconLoadService>("_shellIconLoadService").Dispose();
+            Set("_shellIconLoadService", new ShellIconLoadService((_, _) => null));
             _previousSynchronizationContext = SynchronizationContext.Current;
             SynchronizationContext.SetSynchronizationContext(new DispatcherSynchronizationContext(Window.Dispatcher));
             Set("_desktopSnapshotInitialized", true);
