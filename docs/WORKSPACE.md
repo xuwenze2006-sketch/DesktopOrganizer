@@ -33,11 +33,14 @@
 
 # 将明确列出的构建缓存移入回收站
 .\scripts\clean-workspace.ps1 -Apply
+
+# 真正释放磁盘空间：永久删除同一白名单内可重建的构建缓存
+.\scripts\clean-workspace.ps1 -Apply -PermanentlyDelete
 ```
 
-脚本只处理目录表中的常规缓存及 `artifacts/build/bin`、`artifacts/build/obj`，不遍历查找所有名为 `bin` 或 `obj` 的目录。移入回收站前检查主线分支、目录边界、Git 跟踪与忽略状态、链接或目录联接，以及从目标目录运行的进程。也可使用 `-Apply -WhatIf` 查看操作。
+脚本只处理目录表中的常规缓存及 `artifacts/build/bin`、`artifacts/build/obj`，不遍历查找所有名为 `bin` 或 `obj` 的目录。清理前检查主线分支、目录边界、Git 跟踪与忽略状态、链接或目录联接，以及从目标目录运行的进程。也可使用 `-Apply -WhatIf` 或 `-Apply -PermanentlyDelete -WhatIf` 查看操作。单独传入 `-PermanentlyDelete` 仍只预览，实际执行必须同时传入 `-Apply`。
 
-下一次构建会重新生成缓存；回收站中的文件仍占磁盘空间，可恢复，需要释放磁盘空间时由本人清空。不要为了日常清理执行发布流程，也不要清空整个 `artifacts/` 或 `release/`。
+下一次构建会重新生成缓存。`-Apply` 默认移入回收站，文件仍占磁盘空间且可恢复；`-Apply -PermanentlyDelete` 直接删除缓存，无法从回收站恢复，报告大小为文件逻辑大小，实际释放量取决于磁盘分配。两种方式都不处理回收站已有内容。不要为了日常清理执行发布流程，也不要清空整个 `artifacts/` 或 `release/`。
 
 ## 临时验证输出
 

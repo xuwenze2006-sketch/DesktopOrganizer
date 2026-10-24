@@ -1,5 +1,8 @@
 [CmdletBinding(SupportsShouldProcess = $true)]
-param([switch]$Apply)
+param(
+    [switch]$Apply,
+    [switch]$PermanentlyDelete
+)
 
 $ErrorActionPreference = "Stop"
 $repositoryRoot = [IO.Path]::GetFullPath((Split-Path -Parent $PSScriptRoot))
@@ -69,7 +72,7 @@ function Get-CheckedBuildDirectory {
     [pscustomobject]@{ Path = $RelativePath; FullPath = $fullPath; Files = $files; Bytes = $bytes }
 }
 
-# Validate every target before recycling any target.
+# Validate every target before removing any target.
 $targets = @($relativePaths | ForEach-Object { Get-CheckedBuildDirectory $_ })
 if ($targets.Count -eq 0) {
     Write-Host "No build caches to clean."
@@ -79,7 +82,7 @@ $targets | Select-Object Path, Files, @{Name = "MiB"; Expression = { [math]::Rou
     Format-Table -AutoSize | Out-Host
 
 if (-not $Apply) {
-    Write-Host "Preview only. Stop project builds/tests, then rerun with -Apply to recycle these caches."
+    Write-Host "Preview only. Use -Apply to recycle, or -Apply -PermanentlyDelete to release disk space."
     return
 }
 
@@ -100,20 +103,33 @@ foreach ($target in $targets) {
     }
 }
 
-Add-Type -AssemblyName Microsoft.VisualBasic
+if (-not $PermanentlyDelete) { Add-Type -AssemblyName Microsoft.VisualBasic }
+$action = if ($PermanentlyDelete) {
+    "Permanently delete rebuildable build cache"
+} else {
+    "Move rebuildable build cache to Recycle Bin"
+}
 [long]$removedBytes = 0
 foreach ($target in $targets) {
-    if ($PSCmdlet.ShouldProcess($target.FullPath, "Move rebuildable build cache to Recycle Bin")) {
-        # Recheck after preview/process inspection, immediately before recycling.
+    if ($PSCmdlet.ShouldProcess($target.FullPath, $action)) {
+        # Recheck after preview/process inspection, immediately before removal.
         $checked = Get-CheckedBuildDirectory $target.Path
         if ($null -ne $checked) {
-            [Microsoft.VisualBasic.FileIO.FileSystem]::DeleteDirectory(
-                $checked.FullPath,
-                [Microsoft.VisualBasic.FileIO.UIOption]::OnlyErrorDialogs,
-                [Microsoft.VisualBasic.FileIO.RecycleOption]::SendToRecycleBin,
-                [Microsoft.VisualBasic.FileIO.UICancelOption]::ThrowException)
+            if ($PermanentlyDelete) {
+                Remove-Item -LiteralPath $checked.FullPath -Recurse -Force
+            } else {
+                [Microsoft.VisualBasic.FileIO.FileSystem]::DeleteDirectory(
+                    $checked.FullPath,
+                    [Microsoft.VisualBasic.FileIO.UIOption]::OnlyErrorDialogs,
+                    [Microsoft.VisualBasic.FileIO.RecycleOption]::SendToRecycleBin,
+                    [Microsoft.VisualBasic.FileIO.UICancelOption]::ThrowException)
+            }
             $removedBytes += $checked.Bytes
         }
     }
 }
-Write-Host ("Moved {0:N2} MiB of build caches to Recycle Bin." -f ($removedBytes / 1MB))
+if ($PermanentlyDelete) {
+    Write-Host ("Permanently deleted {0:N2} MiB of build cache files (logical size)." -f ($removedBytes / 1MB))
+} else {
+    Write-Host ("Moved {0:N2} MiB of build caches to Recycle Bin; disk space is not released." -f ($removedBytes / 1MB))
+}
