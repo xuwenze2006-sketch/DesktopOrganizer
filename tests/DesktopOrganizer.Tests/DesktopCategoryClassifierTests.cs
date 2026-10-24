@@ -1,5 +1,6 @@
 using System.IO;
 using System.IO.Enumeration;
+using System.Reflection;
 using Microsoft.VisualStudio.TestTools.UnitTesting;
 
 namespace DesktopOrganizer.Tests;
@@ -230,6 +231,83 @@ public sealed class DesktopCategoryClassifierTests
         Assert.AreEqual("development-projects", classification.Category.Key);
         Assert.IsTrue(classification.IsReliable);
         Assert.AreEqual(0, requests);
+    }
+
+    [TestMethod]
+    public void ClassifyDirectory_EdgeNamesKeepOriginalPatternPriorityAndFailureRules()
+    {
+        using var directory = new TemporaryDirectory();
+        string[] names =
+        [
+            "", ".", "..", "n", "x", "j", "e",
+            ".sln", ".csproj", "a..sln", "a.b.sln", "a.sln.", "a.sln..", ".slnx",
+            "ordinary.json", "ordinary.xlsx", "ordinary.exe", "a.notproj", "a.slnx2",
+            "a.sln.bak", "a.csproj.old", "*.sln", "?.SLNX", "a<.csproj", "a>.fsproj",
+            "a\".vbproj", "a.cspro", "中文.sln", "😀.xcodeproj", "a.slｎ", "a.csproј",
+            "a.sln\u0301", "a.sl\uD800", "a.sl\uDC00", "ſ", "K", "ı"
+        ];
+        names = names.Concat(LegacyMarkerExpressions.SelectMany(expression =>
+            new[] { "sample" + expression[1..], "sample" + expression[1..].ToUpperInvariant() })).ToArray();
+        foreach (string name in names)
+        {
+            int expectedIndex = LegacyMarkerIndex(name);
+            foreach (bool failAtEnd in new[] { false, true })
+            {
+                DesktopCategoryClassification result = DesktopCategoryClassifier.ClassifyDirectory(directory.Path,
+                    _ => RawEntryThenOptionalFailure(name, failAtEnd));
+                bool project = failAtEnd ? expectedIndex == 0 : expectedIndex >= 0;
+                Assert.AreEqual(project ? "development-projects" : "folders", result.Category.Key,
+                    $"错误处理或匹配结果改变，name={name}, failAtEnd={failAtEnd}。");
+                Assert.AreEqual(!failAtEnd || expectedIndex == 0, result.IsReliable,
+                    $"不能把非首模式命中后的枚举失败标为可靠，name={name}。");
+            }
+        }
+    }
+
+    [TestMethod]
+    public void MarkerPatternIndex_EveryBmpEndingMatchesOriginalWin32Rules()
+    {
+        var matcher = typeof(DesktopCategoryClassifier).GetMethod("GetProjectMarkerPatternIndex",
+            BindingFlags.Static | BindingFlags.NonPublic)!.CreateDelegate<SpanMarkerMatcher>();
+        int checkedNames = 0;
+        foreach (string expression in LegacyMarkerExpressions)
+        {
+            string prefix = "sample" + expression[1..^1];
+            for (int value = char.MinValue; value <= char.MaxValue; value++)
+            {
+                string name = prefix + (char)value;
+                int expected = LegacyMarkerIndex(name);
+                int actual = matcher(name);
+                if (expected != actual)
+                    Assert.Fail($"末字符 U+{value:X4} 改变模式优先级：expected={expected}, actual={actual}。");
+                checkedNames++;
+            }
+        }
+        Assert.AreEqual(8 * 65536, checkedNames);
+        Console.WriteLine($"Original Win32 oracle comparison: {checkedNames} BMP-ending names.");
+    }
+
+    private delegate int SpanMarkerMatcher(ReadOnlySpan<char> name);
+
+    // 作为兼容性 oracle 保留原来的模式集合与顺序，不复制新的候选筛选逻辑。
+    private static readonly string[] LegacyMarkerExpressions = new[]
+    {
+        "*.sln", "*.slnx", "*.csproj", "*.fsproj", "*.vbproj",
+        "*.vcxproj", "*.xcodeproj", "*.code-workspace"
+    }.Select(FileSystemName.TranslateWin32Expression).ToArray();
+
+    private static int LegacyMarkerIndex(ReadOnlySpan<char> name)
+    {
+        for (int index = 0; index < LegacyMarkerExpressions.Length; index++)
+            if (FileSystemName.MatchesWin32Expression(LegacyMarkerExpressions[index], name, ignoreCase: true))
+                return index;
+        return -1;
+    }
+
+    private static IEnumerable<string> RawEntryThenOptionalFailure(string name, bool failAtEnd)
+    {
+        yield return name;
+        if (failAtEnd) throw new IOException("simulated failure after a raw name");
     }
 
     private static IEnumerable<string> SimulatedEntries(string pattern, IEnumerable<string> entries,

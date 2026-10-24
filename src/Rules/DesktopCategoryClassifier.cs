@@ -59,6 +59,12 @@ namespace DesktopOrganizer
         private static readonly string[] ProjectMarkerExpressions = ProjectMarkerPatterns
             .Select(FileSystemName.TranslateWin32Expression).ToArray();
 
+        // 当前固定模式均以 ASCII 字母结尾；这里只缩小候选，仍由原 Win32 规则决定命中。
+        private static readonly Dictionary<char, int[]> ProjectMarkerIndicesByLastCharacter =
+            Enumerable.Range(0, ProjectMarkerExpressions.Length)
+                .GroupBy(index => char.ToUpperInvariant(ProjectMarkerExpressions[index][^1]))
+                .ToDictionary(group => group.Key, group => group.ToArray());
+
         private static readonly EnumerationOptions ProjectMarkerEnumerationOptions = new()
         {
             AttributesToSkip = 0,
@@ -151,7 +157,12 @@ namespace DesktopOrganizer
 
         private static int GetProjectMarkerPatternIndex(ReadOnlySpan<char> name)
         {
-            for (int index = 0; index < ProjectMarkerExpressions.Length; index++)
+            if (name.IsEmpty || !ProjectMarkerIndicesByLastCharacter.TryGetValue(
+                    char.ToUpperInvariant(name[^1]), out int[]? candidates))
+            {
+                return -1;
+            }
+            foreach (int index in candidates)
                 if (FileSystemName.MatchesWin32Expression(ProjectMarkerExpressions[index], name, ignoreCase: true))
                     return index;
             return -1;
