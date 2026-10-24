@@ -2,6 +2,8 @@ using System.IO;
 using System.Reflection;
 using System.Text.Json;
 using System.Windows;
+using System.Windows.Controls;
+using System.Windows.Media.Imaging;
 using System.Windows.Threading;
 
 namespace DesktopOrganizer.Tests;
@@ -214,6 +216,207 @@ public sealed class DesktopRefreshStagePerformanceTests
         }
         return samples;
     }
+
+    [STATestMethod]
+    public void ActualGroupedRefresh_RecordsStagesAndReusesUnaffectedGroupsAndVisibleIcons()
+    {
+        string? outputDirectory = Environment.GetEnvironmentVariable("DESKTOPORGANIZER_REFRESH_PROFILE_DIR");
+        bool export = !string.IsNullOrWhiteSpace(outputDirectory);
+        int count = export ? 83 : 12;
+        int groupCount = export ? 8 : 3;
+        bool observeOnly = export && Environment.GetEnvironmentVariable("DESKTOPORGANIZER_GROUPED_OBSERVE_ONLY") == "1";
+        string[] scenarios = ["grouped-unchanged", "single-group-item-replacement", "single-group-item-rename"];
+        List<GroupedRefreshSample> samples = scenarios.SelectMany(scenario =>
+            MeasureGroupedScenario(count, groupCount, scenario, export ? 3 : 1, export ? 9 : 1, enforceReuse: !observeOnly)).ToList();
+        if (export)
+        {
+            Directory.CreateDirectory(outputDirectory!);
+            File.WriteAllText(Path.Combine(outputDirectory!, $"refresh-grouped-{count}.json"), JsonSerializer.Serialize(new
+            {
+                MeasuredUtc = DateTime.UtcNow,
+                Runtime = Environment.Version.ToString(),
+                Environment.ProcessorCount,
+                Count = count,
+                GroupCount = groupCount,
+                WarmupsPerScenario = 3,
+                ReuseAssertionsEnabled = !observeOnly,
+                Profile = "separate fixture per scenario; temporary local files; four extensions; synthetic manual groups; safe mode; no watcher events; controlled frozen bitmap with real queue and UI completion; fixed 1920x1080 geometry; no Show/Loaded; layout and icon completion drained outside recorded refresh stages; deferred persistence excluded",
+                IconReuseDefinition = "reference equality of stable groups and materialized IconTag containers intersecting each panel viewport; unmaterialized items and offscreen cache rows excluded",
+                IconExtractionDefinition = "ControlledIconLoader.LoadCount delta: actual extraction delegate calls, not application request count",
+                ReplacementDefinition = "delete one temporary file, create a differently named replacement and explicitly assign it to the same synthetic manual group before refreshing; total item count remains fixed",
+                Samples = samples
+            }, new JsonSerializerOptions { WriteIndented = true }));
+        }
+        foreach (var scenario in samples.GroupBy(sample => sample.Scenario))
+        {
+            TestContext.WriteLine($"{count} items / {groupCount} groups / {scenario.Key}: total median " +
+                $"{Median(scenario.Select(sample => sample.Stages.Single(stage => stage.Stage == "refresh-total").Milliseconds)):F3} ms; " +
+                $"UI median {Median(scenario.Select(sample => sample.Stages.Single(stage => stage.Stage == "ui-total").Milliseconds)):F3} ms; " +
+                $"groups created/reused {scenario.First().GroupsCreated}/{scenario.First().GroupsReused}; " +
+                $"visible icons created/reused {scenario.First().VisibleIconsCreated}/{scenario.First().VisibleIconsReused}; " +
+                $"extractions {scenario.First().IconExtractions}");
+        }
+    }
+
+    private static List<GroupedRefreshSample> MeasureGroupedScenario(
+        int count, int groupCount, string scenario, int warmups, int iterations, bool enforceReuse)
+    {
+        using var loader = new ControlledIconLoader();
+        using var fixture = new DesktopPathRefreshTests.Fixture(iconLoadService: loader.Service);
+        fixture.Field<DispatcherTimer>("_layoutSaveTimer").Interval = TimeSpan.FromHours(1);
+        fixture.Set("_desktopGeometry", new DesktopGeometry([new DesktopMonitorRegion
+        {
+            DeviceName = "GROUPED-PERFORMANCE-TEST", IsPrimary = true,
+            Bounds = new Rect(0, 0, 1920, 1080), WorkArea = new Rect(0, 0, 1920, 1080)
+        }]));
+        for (int index = 0; index < groupCount; index++)
+            fixture.Layout.Groups.Add(new GroupInfo
+            {
+                Id = $"performance-group-{index}", Name = $"Synthetic group {index}",
+                X = 20 + index % 4 * 470, Y = 20 + index / 4 * 500,
+                Width = 440, Height = 420, IsSizeLocked = true, IsCollapsed = false
+            });
+        for (int index = 0; index < count; index++)
+        {
+            string name = $"A{index:D4}{Extensions[index % Extensions.Length]}";
+            File.WriteAllText(Path.Combine(fixture.UserA, name), "fixture");
+            fixture.Layout.Groups[index % groupCount].ItemNames.Add(name);
+        }
+        fixture.Refresh();
+        CompleteGroupedLayoutAndIcons(fixture);
+        Assert.HasCount(count, fixture.Items);
+        Assert.IsGreaterThan(0, loader.LoadCount, "夹具必须真实经过受控图标提取和 UI 回填。");
+        GroupInfo changedGroup = fixture.Layout.Groups[0];
+        string changedName = changedGroup.ItemNames[0];
+        var samples = new List<GroupedRefreshSample>();
+        for (int round = -warmups; round < iterations; round++)
+        {
+            var beforeGroups = new Dictionary<string, FrameworkElement>(
+                fixture.Field<Dictionary<string, FrameworkElement>>("_groupVisuals"));
+            Dictionary<string, Dictionary<string, FrameworkElement>> beforeIcons = VisibleGroupIcons(fixture);
+            string? renamedFileId = null;
+            string? replacementName = null;
+            if (scenario != "grouped-unchanged")
+            {
+                replacementName = $"changed-{round + warmups:D4}{Path.GetExtension(changedName)}";
+                string previousPath = Path.Combine(fixture.UserA, changedName);
+                string replacementPath = Path.Combine(fixture.UserA, replacementName);
+                if (scenario == "single-group-item-replacement")
+                {
+                    File.Delete(previousPath);
+                    File.WriteAllText(replacementPath, "replacement fixture");
+                    changedGroup.ItemNames.Remove(changedName);
+                    changedGroup.ItemNames.Add(replacementName);
+                }
+                else
+                {
+                    renamedFileId = fixture.Layout.ItemIdentities[changedName].FileId;
+                    Assert.IsFalse(string.IsNullOrWhiteSpace(renamedFileId), "改名测量依赖临时磁盘的稳定 FileId。");
+                    File.Move(previousPath, replacementPath);
+                }
+                changedName = replacementName;
+            }
+
+            var recorder = new DesktopRefreshPerformanceRecorder();
+            int extractionsBefore = loader.LoadCount;
+            fixture.Window.RefreshPerformanceRecorder = recorder;
+            fixture.Refresh();
+            fixture.Window.RefreshPerformanceRecorder = null;
+            CompleteGroupedLayoutAndIcons(fixture);
+            Assert.IsTrue(recorder.Completed, $"{scenario} / round {round}: 提前退出不得计为性能样本。");
+            Assert.HasCount(count, fixture.Items);
+            Assert.HasCount(groupCount, fixture.Layout.Groups);
+            Assert.HasCount(count, fixture.Layout.Groups.SelectMany(group => group.ItemNames).ToArray());
+            if (replacementName != null)
+            {
+                Assert.IsTrue(changedGroup.ItemNames.Contains(replacementName), "变更必须落在原目标组。");
+                if (renamedFileId != null)
+                    Assert.AreEqual(renamedFileId, fixture.Layout.ItemIdentities[replacementName].FileId);
+            }
+            foreach (string stageName in new[] { "scan", "refresh-total", "ui-total", "compare" })
+                Assert.HasCount(1, recorder.Samples.Where(stage => stage.Stage == stageName).ToArray());
+            Assert.AreEqual(scenario != "grouped-unchanged", recorder.Samples.Any(stage => stage.Stage == "visuals"));
+            Assert.IsTrue(recorder.Samples.All(stage => stage.Milliseconds >= 0 && (stage.AllocatedBytes ?? 0) >= 0));
+            if (scenario != "grouped-unchanged")
+            {
+                foreach (string stageName in new[] { "targets", "prune", "materialize", "finalize" })
+                    Assert.HasCount(1, recorder.Samples.Where(stage => stage.Stage == "visuals/" + stageName).ToArray());
+                Assert.IsTrue(recorder.Samples.Any(stage => stage.Stage == "save-request"));
+            }
+
+            Dictionary<string, FrameworkElement> afterGroups = fixture.Field<Dictionary<string, FrameworkElement>>("_groupVisuals");
+            Dictionary<string, Dictionary<string, FrameworkElement>> afterIcons = VisibleGroupIcons(fixture);
+            var groupSamples = new List<GroupReuseSample>();
+            foreach (GroupInfo group in fixture.Layout.Groups)
+            {
+                bool expectedChange = scenario != "grouped-unchanged" && group.Id == changedGroup.Id;
+                bool reusedGroup = ReferenceEquals(beforeGroups[group.Id], afterGroups[group.Id]);
+                if (enforceReuse)
+                    Assert.AreEqual(!expectedChange, reusedGroup, $"{scenario}: 只有目标组应重建，组 {group.Id}。");
+                Dictionary<string, FrameworkElement> before = beforeIcons[group.Id];
+                Dictionary<string, FrameworkElement> after = afterIcons[group.Id];
+                int reusedIcons = after.Count(pair => before.TryGetValue(pair.Key, out FrameworkElement? previous) &&
+                    ReferenceEquals(previous, pair.Value));
+                if (!expectedChange && (enforceReuse || reusedGroup))
+                {
+                    Assert.AreEqual(before.Count, after.Count, "未变化组的可见图标集合应保持不变。");
+                    Assert.AreEqual(before.Count, reusedIcons, "未变化组应复用全部实际可见图标控件。");
+                }
+                groupSamples.Add(new GroupReuseSample(group.Id, expectedChange, reusedGroup,
+                    before.Count, after.Count, after.Count - reusedIcons, reusedIcons, before.Count - reusedIcons));
+            }
+            if (enforceReuse)
+                Assert.AreEqual(0, loader.LoadCount - extractionsBefore, "扩展名不变时应复用已完成的共享图标提取。");
+            if (round >= 0)
+                samples.Add(new GroupedRefreshSample(count, groupCount, scenario, round,
+                    groupSamples.Count(group => !group.GroupReused), groupSamples.Count(group => group.GroupReused),
+                    groupSamples.Sum(group => group.VisibleIconsCreated), groupSamples.Sum(group => group.VisibleIconsReused),
+                    groupSamples.Sum(group => group.VisibleIconsRemoved), loader.LoadCount - extractionsBefore,
+                    groupSamples, recorder.Samples));
+        }
+        return samples;
+    }
+
+    private static void CompleteGroupedLayoutAndIcons(DesktopPathRefreshTests.Fixture fixture)
+    {
+        fixture.Window.IconCanvas.Measure(new Size(1920, 1080));
+        fixture.Window.IconCanvas.Arrange(new Rect(0, 0, 1920, 1080));
+        fixture.Window.IconCanvas.UpdateLayout();
+        fixture.WaitForIcons();
+        fixture.Field<DispatcherTimer>("_layoutSaveTimer").Stop();
+    }
+
+    private static Dictionary<string, Dictionary<string, FrameworkElement>> VisibleGroupIcons(DesktopPathRefreshTests.Fixture fixture)
+    {
+        var result = new Dictionary<string, Dictionary<string, FrameworkElement>>();
+        foreach (var pair in fixture.Field<Dictionary<string, VirtualizingGroupPanel>>("_groupItemPanels"))
+        {
+            VirtualizingGroupPanel panel = pair.Value;
+            Assert.IsTrue(panel.IsStable, "只比较已完成布局的稳定组。");
+            var viewport = new Rect(0, 0, panel.ViewportWidth, panel.ViewportHeight);
+            var icons = new Dictionary<string, FrameworkElement>();
+            foreach (FrameworkElement visual in panel.Children.OfType<FrameworkElement>())
+            {
+                if (visual.Tag is not IconTag tag || visual.Visibility != Visibility.Visible ||
+                    !visual.TransformToAncestor(panel).TransformBounds(new Rect(visual.RenderSize)).IntersectsWith(viewport))
+                    continue;
+                Image image = ((Grid)((StackPanel)((Border)visual).Child).Children[0]).Children.OfType<Image>().Single();
+                Assert.IsInstanceOfType<BitmapSource>(image.Source, "实际可见图标必须完成受控位图回填。");
+                Assert.IsTrue(((BitmapSource)image.Source).IsFrozen);
+                icons.Add(tag.DisplayName, visual);
+            }
+            Assert.IsGreaterThan(0, icons.Count, "组内必须实际物化可见图标，不能用空集合证明复用。");
+            result.Add(pair.Key, icons);
+        }
+        return result;
+    }
+
+    private sealed record GroupedRefreshSample(int Count, int GroupCount, string Scenario, int Iteration,
+        int GroupsCreated, int GroupsReused, int VisibleIconsCreated, int VisibleIconsReused, int VisibleIconsRemoved,
+        int IconExtractions, IReadOnlyList<GroupReuseSample> Groups, IReadOnlyList<DesktopRefreshStageSample> Stages);
+
+    private sealed record GroupReuseSample(string GroupId, bool ExpectedChange, bool GroupReused,
+        int VisibleIconsBefore, int VisibleIconsAfter, int VisibleIconsCreated, int VisibleIconsReused, int VisibleIconsRemoved);
 
     private static DesktopRefreshStageSample Stage(RefreshSample sample, string name) => sample.Stages.Single(stage => stage.Stage == name);
     private static double Median(IEnumerable<double> values)

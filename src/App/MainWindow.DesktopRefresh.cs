@@ -1256,7 +1256,9 @@ namespace DesktopOrganizer
                             _appLayout.ItemIdentities,
                             snapshot.Items,
                             snapshot.Identities);
-                        int invalidatedKeyCount = InvalidateIconCacheLocations(changedIconLocations);
+                        int invalidatedKeyCount = InvalidateIconCacheLocations(
+                            changedIconLocations,
+                            preserveSharedExtensionIcons: true);
                         if (invalidatedKeyCount > 0)
                         {
                             _diagnostics.Log(

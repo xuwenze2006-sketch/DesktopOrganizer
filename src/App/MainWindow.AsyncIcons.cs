@@ -196,13 +196,27 @@ namespace DesktopOrganizer
                 ? version
                 : 0;
 
-        private int InvalidateIconCacheLocations(IEnumerable<string> locations)
+        private int InvalidateIconCacheLocations(
+            IEnumerable<string> locations,
+            bool preserveSharedExtensionIcons = false)
         {
             ArgumentNullException.ThrowIfNull(locations);
             var invalidatedKeys = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
             foreach (string location in locations.Where(value => !string.IsNullOrWhiteSpace(value)))
             {
-                invalidatedKeys.UnionWith(IconCacheInvalidation.GetCandidateCacheKeys(location));
+                foreach (string cacheKey in IconCacheInvalidation.GetCandidateCacheKeys(location))
+                {
+                    // ext: loads use SHGFI_USEFILEATTRIBUTES, so filesystem changes cannot alter
+                    // a successful type icon. Keep failed (null) entries eligible for retry.
+                    if (preserveSharedExtensionIcons &&
+                        cacheKey.StartsWith("ext:", StringComparison.OrdinalIgnoreCase) &&
+                        DesktopItemTypeLookup.UsesSharedExtensionIcon(cacheKey[4..]) &&
+                        (!_iconCache.TryGetValue(cacheKey, out BitmapSource? cached) || cached != null))
+                    {
+                        continue;
+                    }
+                    invalidatedKeys.Add(cacheKey);
+                }
             }
 
             foreach (string cacheKey in invalidatedKeys)

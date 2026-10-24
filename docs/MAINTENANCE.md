@@ -68,6 +68,16 @@ Portal 是只读目录查看器：复核根身份，拒绝越界与重解析点�
 
 `KNOWN_ISSUES.md` 只按现有协作规则维护；本次全局理解不等同于全项目未解决问题审计。
 
+## 分组刷新离线测量
+
+`DesktopRefreshStagePerformanceTests.ActualGroupedRefresh_RecordsStagesAndReusesUnaffectedGroupsAndVisibleIcons` 在常规回归中使用 12 个临时项目、3 个合成分组，检查不变组及实际可见图标复用，不设置机器相关的耗时阈值。
+
+需要测量时，先完成 Release 构建，再将进程环境变量 `DESKTOPORGANIZER_REFRESH_PROFILE_DIR` 设为本次独立的 `artifacts/` 输出目录，运行 `dotnet test tests/DesktopOrganizer.Tests/DesktopOrganizer.Tests.csproj -c Release --no-build --filter FullyQualifiedName~ActualGroupedRefresh_RecordsStagesAndReusesUnaffectedGroupsAndVisibleIcons`。测量使用 83 项、8 组，分别预热 3 次、采样 9 次，输出 `refresh-grouped-83.json`；与构建、全量回归及其他基准串行执行，结束后恢复环境变量。
+
+报告包含刷新阶段耗时和同步分配、分组与视口内已物化图标的引用复用、实际图标提取委托调用次数。文件替换场景显式把新文件安排在同一合成组。设 `DESKTOPORGANIZER_GROUPED_OBSERVE_ONLY=1` 且同时启用导出时，可记录旧实现的复用现象；此时 `ReuseAssertionsEnabled=false`，不能作为优化验收通过的证据。正式回归与优化后测量保持该选项关闭。
+
+夹具只用临时目录、受控图标提取和离线 WPF 控件，不显示主窗口或修改真实桌面；这些结果不能证明实际桌面交互或原生 Shell 提取速度。
+
 ## understand 图谱
 
 本地数据位于 `.ua/`，由 Git 忽略。图谱保留源码、测试、工程配置、当前说明和素材清单的文本关系，排除生成物、运行数据、二进制素材及历史报告；后者仍保留在原目录。输出为中文，自动更新关闭。
