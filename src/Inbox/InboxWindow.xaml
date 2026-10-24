@@ -75,7 +75,7 @@
                 <TextBox x:Name="TagEditorBox" Grid.Column="1" Height="32" Padding="8,4"
                          VerticalContentAlignment="Center"
                          PreviewKeyDown="TagEditorBox_PreviewKeyDown"
-                         ToolTip="用逗号、分号或换行分隔；标签内部可以包含空格；Ctrl+S 保存并返回列表继续审阅"/>
+                         ToolTip="用逗号、分号或换行分隔；含分隔符的标签用英文双引号包围，内部双引号写成两个；普通引号文本按字面保留；留空清除全部标签；Ctrl+S 保存并返回列表继续审阅"/>
                 <Button x:Name="SaveTagsButton" Grid.Column="2" Content="保存标签"
                         MinWidth="88" Margin="10,0,0,0" ToolTip="Ctrl+S；保存成功后返回列表继续审阅"
                         Click="SaveTags_Click"/>

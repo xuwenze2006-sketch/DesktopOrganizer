@@ -85,7 +85,10 @@ namespace DesktopOrganizer
                 return false;
             }
 
-            List<string> normalized = ItemTagPolicy.ParseEditorText(editorText);
+            if (!ItemTagPolicy.TryParseEditorText(editorText, out List<string> normalized, out message))
+            {
+                return false;
+            }
             bool changed = ItemTagPolicy.SetTags(
                 _appLayout.ItemTags,
                 displayName,

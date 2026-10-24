@@ -4,10 +4,96 @@ namespace DesktopOrganizer
     {
         private static readonly char[] EditorSeparators = [',', '，', ';', '；', '\t', '\r', '\n'];
 
-        public static List<string> ParseEditorText(string? text) => Normalize(
-            (text ?? string.Empty).Split(
-                EditorSeparators,
-                StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries));
+        public static List<string> ParseEditorText(string? text)
+        {
+            if (TryParseEditorText(text, out List<string> tags, out string message))
+            {
+                return tags;
+            }
+            throw new FormatException(message);
+        }
+
+        public static bool TryParseEditorText(string? text, out List<string> tags, out string message)
+        {
+            text ??= string.Empty;
+            tags = new List<string>();
+            message = string.Empty;
+            var parsed = new List<string>();
+            int index = 0;
+            while (index < text.Length)
+            {
+                while (index < text.Length &&
+                       (IsEditorSeparator(text[index]) || char.IsWhiteSpace(text[index])))
+                {
+                    index++;
+                }
+                if (index == text.Length) break;
+
+                int start = index;
+                if (text[index] == '"')
+                {
+                    int cursor = index + 1;
+                    var decoded = new System.Text.StringBuilder();
+                    bool encoded = false;
+                    bool closed = false;
+                    while (cursor < text.Length)
+                    {
+                        char value = text[cursor++];
+                        if (value == '"')
+                        {
+                            if (cursor < text.Length && text[cursor] == '"')
+                            {
+                                cursor++;
+                                decoded.Append('"');
+                                encoded = true;
+                            }
+                            else
+                            {
+                                closed = true;
+                                break;
+                            }
+                        }
+                        else
+                        {
+                            encoded |= IsEditorSeparator(value);
+                            decoded.Append(value);
+                        }
+                    }
+
+                    // Plain quotes were historically literal tag content. Recognize a
+                    // quoted field only when it protects a separator or escapes a quote.
+                    if (encoded)
+                    {
+                        if (!closed)
+                        {
+                            message = "标签的英文双引号未闭合；请补全后再保存。";
+                            return false;
+                        }
+                        while (cursor < text.Length && char.IsWhiteSpace(text[cursor]) &&
+                               !IsEditorSeparator(text[cursor]))
+                        {
+                            cursor++;
+                        }
+                        if (cursor < text.Length && !IsEditorSeparator(text[cursor]))
+                        {
+                            message = "标签的结束双引号后只能输入分隔符；标签内的双引号请写成两个。";
+                            return false;
+                        }
+                        parsed.Add(decoded.ToString());
+                        index = cursor;
+                        continue;
+                    }
+                }
+
+                while (index < text.Length && !IsEditorSeparator(text[index])) index++;
+                parsed.Add(text[start..index]);
+            }
+
+            tags = Normalize(parsed);
+            return true;
+        }
+
+        private static bool IsEditorSeparator(char value) => Array.IndexOf(EditorSeparators, value) >= 0;
 
         public static List<string> Normalize(IEnumerable<string>? tags) =>
             (tags ?? Array.Empty<string>())
@@ -18,7 +104,10 @@ namespace DesktopOrganizer
                 .ToList();
 
         public static string FormatEditorText(IEnumerable<string>? tags) =>
-            string.Join("，", Normalize(tags));
+            string.Join("，", Normalize(tags).Select(tag =>
+                tag.IndexOfAny(EditorSeparators) >= 0 || tag.Contains('"')
+                    ? "\"" + tag.Replace("\"", "\"\"") + "\""
+                    : tag));
 
         public static Dictionary<string, List<string>> NormalizeDictionary(
             IEnumerable<KeyValuePair<string, List<string>>> source)

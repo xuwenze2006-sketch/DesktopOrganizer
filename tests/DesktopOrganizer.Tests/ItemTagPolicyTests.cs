@@ -6,6 +6,102 @@ namespace DesktopOrganizer.Tests;
 public sealed class ItemTagPolicyTests
 {
     [TestMethod]
+    [DataRow("alpha,beta")]
+    [DataRow("alpha，beta")]
+    [DataRow("alpha;beta")]
+    [DataRow("alpha；beta")]
+    [DataRow("alpha\tbeta")]
+    [DataRow("alpha\rbeta")]
+    [DataRow("alpha\nbeta")]
+    [DataRow("alpha\r\nbeta")]
+    [DataRow("\"alpha,beta\"")]
+    [DataRow("\"")]
+    [DataRow("a\"b")]
+    [DataRow("\"ordinary\"")]
+    [DataRow("\"\"")]
+    public void EditorRoundTrip_PreservesCompleteSpecialTag(string tag)
+    {
+        string formatted = ItemTagPolicy.FormatEditorText([tag]);
+
+        CollectionAssert.AreEqual(new[] { tag }, ItemTagPolicy.ParseEditorText(formatted));
+    }
+
+    [TestMethod]
+    public void ParseEditorText_DecodesProtectedSeparatorsAndEscapedQuotes()
+    {
+        List<string> tags = ItemTagPolicy.ParseEditorText(
+            "first，\"alpha,beta\";\"a\"\"b\"；He said \"Hello\"");
+
+        CollectionAssert.AreEquivalent(new[] { "first", "alpha,beta", "a\"b", "He said \"Hello\"" }, tags);
+    }
+
+    [TestMethod]
+    [DataRow("\"")]
+    [DataRow("\"ordinary")]
+    [DataRow("\"ordinary\"")]
+    [DataRow("a\"b")]
+    [DataRow("\"\"")]
+    [DataRow("\"ordinary\"tail")]
+    public void ParseEditorText_OrdinaryQuotesRemainLiteral(string tag)
+    {
+        CollectionAssert.AreEqual(new[] { tag }, ItemTagPolicy.ParseEditorText(tag));
+    }
+
+    [TestMethod]
+    [DataRow("before，\"alpha,beta")]
+    [DataRow("\"alpha,beta\"tail")]
+    [DataRow("\"a\"\"b")]
+    public void ParseEditorText_InvalidProtectedField_RejectsPartialResult(string text)
+    {
+        Assert.Throws<FormatException>(() => ItemTagPolicy.ParseEditorText(text));
+    }
+
+    [TestMethod]
+    [DataRow("before，\"alpha,beta")]
+    [DataRow("\"alpha,beta\"tail")]
+    [DataRow("\"a\"\"b")]
+    public void TryParseEditorText_InvalidProtectedField_ReturnsNoPartialTags(string text)
+    {
+        Assert.IsFalse(ItemTagPolicy.TryParseEditorText(text, out List<string> tags, out string message));
+        Assert.IsEmpty(tags);
+        Assert.IsFalse(string.IsNullOrWhiteSpace(message));
+    }
+
+    [TestMethod]
+    public void EditorRoundTrip_MixedTagsCanRemoveOnlyCompleteSpecialTag()
+    {
+        var tags = new Dictionary<string, List<string>>(StringComparer.OrdinalIgnoreCase)
+        {
+            ["item.txt"] = ["alpha", "beta", "alpha,beta", "a\"b"]
+        };
+        string editorText = ItemTagPolicy.FormatEditorText(["alpha,beta"]);
+
+        Assert.IsTrue(ItemTagPolicy.RemoveTags(tags, "ITEM.TXT", ItemTagPolicy.ParseEditorText(editorText)));
+        CollectionAssert.AreEquivalent(new[] { "alpha", "beta", "a\"b" }, tags["item.txt"]);
+    }
+
+    [TestMethod]
+    public void EditorRoundTrip_QuoteSeparatorAndWhitespaceCombinations_AreLossless()
+    {
+        char[] alphabet = ['a', ',', '"', ' '];
+        for (int length = 1; length <= 4; length++)
+        {
+            int combinations = 1 << (length * 2);
+            for (int pattern = 0; pattern < combinations; pattern++)
+            {
+                var characters = new char[length];
+                for (int index = 0; index < length; index++)
+                    characters[index] = alphabet[(pattern >> (index * 2)) & 3];
+                string original = new string(characters).Trim();
+                List<string> parsed = ItemTagPolicy.ParseEditorText(ItemTagPolicy.FormatEditorText([original]));
+
+                Assert.AreEqual(original.Length == 0 ? 0 : 1, parsed.Count, original);
+                if (original.Length > 0) Assert.AreEqual(original, parsed[0]);
+            }
+        }
+    }
+
+    [TestMethod]
     public void ParseEditorText_SupportsDelimitersAndPreservesInternalSpaces()
     {
         List<string> tags = ItemTagPolicy.ParseEditorText(

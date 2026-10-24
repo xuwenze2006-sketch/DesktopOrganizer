@@ -357,11 +357,14 @@ namespace DesktopOrganizer
                     ? tags
                     : null);
             SimpleInputDialog dialog = CreateInputDialog(
-                "用逗号或分号分隔标签；标签内部可含空格，留空将清除全部标签：",
+                "用逗号或分号分隔标签；留空清除全部标签。\n" +
+                "含分隔符的标签用英文双引号包围，内部双引号写成两个。\n" +
+                "普通引号文本按字面保留；标签内部可含空格：",
                 current);
             dialog.AllowEmpty = true;
             dialog.Title = "编辑本地标签";
             dialog.Width = 480;
+            ConfigureTagEditorValidation(dialog);
             if ((confirm != null ? confirm(dialog) : dialog.ShowDialog()) != true)
             {
                 return;
@@ -382,7 +385,11 @@ namespace DesktopOrganizer
             }
             displayName = currentName;
 
-            List<string> normalized = ItemTagPolicy.ParseEditorText(dialog.ResultText);
+            if (!ItemTagPolicy.TryParseEditorText(dialog.ResultText, out List<string> normalized, out string message))
+            {
+                StatusText.Text = message;
+                return;
+            }
             bool changed = ItemTagPolicy.SetTags(
                 _appLayout.ItemTags,
                 displayName,
@@ -399,7 +406,7 @@ namespace DesktopOrganizer
                     : $"已保存“{displayName}”的本地标签：{string.Join("、", normalized)}";
         }
 
-        private void EditSelectedItemTags(bool remove)
+        internal void EditSelectedItemTags(bool remove, Func<SimpleInputDialog, bool?>? confirm = null)
         {
             if (_selectedItemNames.Count(_desktopItems.ContainsKey) < 2)
             {
@@ -407,19 +414,25 @@ namespace DesktopOrganizer
                 return;
             }
 
+            string prompt = remove ? "输入要从所选项目移除的标签。" : "输入要为所选项目添加的标签。";
             SimpleInputDialog dialog = CreateInputDialog(
-                remove
-                    ? "输入要从所选项目移除的标签，用逗号或分号分隔："
-                    : "输入要为所选项目添加的标签，用逗号或分号分隔：",
+                prompt + "用逗号或分号分隔。\n" +
+                "含分隔符的标签用英文双引号包围，内部双引号写成两个。\n" +
+                "普通引号文本按字面保留：",
                 string.Empty);
             dialog.Title = remove ? "批量移除本地标签" : "批量添加本地标签";
-            dialog.Width = 460;
-            if (dialog.ShowDialog() != true)
+            dialog.Width = 480;
+            ConfigureTagEditorValidation(dialog);
+            if ((confirm != null ? confirm(dialog) : dialog.ShowDialog()) != true)
             {
                 return;
             }
 
-            List<string> tags = ItemTagPolicy.ParseEditorText(dialog.ResultText);
+            if (!ItemTagPolicy.TryParseEditorText(dialog.ResultText, out List<string> tags, out string message))
+            {
+                StatusText.Text = message;
+                return;
+            }
             if (tags.Count == 0)
             {
                 StatusText.Text = "未输入有效标签，本次没有修改";
@@ -461,6 +474,11 @@ namespace DesktopOrganizer
                     ? $"已从所选项目移除标签：{formatted}；实际更新 {changedCount}/{selectedNames.Count} 项"
                     : $"已为所选项目添加标签：{formatted}；实际更新 {changedCount}/{selectedNames.Count} 项";
         }
+
+        private static void ConfigureTagEditorValidation(SimpleInputDialog dialog) =>
+            dialog.ConfigureValidation(
+                text => ItemTagPolicy.TryParseEditorText(text, out _, out _),
+                "请输入有效标签；含分隔符时请补全英文双引号，内部双引号写成两个。");
 
         private static string GetIconDisplayName(FrameworkElement element) =>
             element.Tag is IconTag tag ? tag.DisplayName : string.Empty;
