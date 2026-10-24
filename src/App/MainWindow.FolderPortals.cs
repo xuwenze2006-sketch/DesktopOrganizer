@@ -528,7 +528,18 @@ namespace DesktopOrganizer
                 eventArgs.Handled = true;
                 OpenFolderPortalEntry(portal, entry);
             };
-            row.ContextMenu = CreateFolderPortalEntryContextMenu(portal, entry);
+            // 沿用图标菜单的非空占位，首次打开时才创建操作控件和点击闭包。
+            ContextMenu? entryMenu = null;
+            row.ContextMenu = new ContextMenu { Items = { new Separator() } };
+            row.ContextMenuOpening += (_, _) =>
+            {
+                if (entryMenu != null)
+                {
+                    return;
+                }
+                entryMenu = CreateFolderPortalEntryContextMenu(portal, entry);
+                row.ContextMenu = entryMenu;
+            };
             row.PreviewDragEnter += FolderPortal_BlockDrop;
             row.PreviewDragOver += FolderPortal_BlockDrop;
             row.PreviewDrop += FolderPortal_BlockDrop;
