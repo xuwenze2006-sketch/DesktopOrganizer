@@ -20,18 +20,25 @@ namespace DesktopOrganizer
 
             try
             {
-                FileAttributes attributes = File.GetAttributes(fullPath);
-                isDirectory = attributes.HasFlag(FileAttributes.Directory);
-                knownIsDirectory = isDirectory;
-                DateTime creationTimeUtc = File.GetCreationTimeUtc(fullPath);
-                if (creationTimeUtc > DateTime.UnixEpoch)
+                // 只缓存本次调用的元数据，避免类型和两个时间分别查询文件系统。
+                var metadata = new FileInfo(fullPath);
+                metadata.Refresh();
+                FileAttributes attributes = metadata.Attributes;
+                // FileInfo 对缺失路径返回 -1；其中包含 Directory 位，不能当作已知目录。
+                if (attributes != (FileAttributes)(-1))
                 {
-                    creationTimeUtcTicks = creationTimeUtc.Ticks;
-                }
-                DateTime lastWriteTimeUtc = File.GetLastWriteTimeUtc(fullPath);
-                if (lastWriteTimeUtc > DateTime.UnixEpoch)
-                {
-                    lastWriteTimeUtcTicks = lastWriteTimeUtc.Ticks;
+                    isDirectory = attributes.HasFlag(FileAttributes.Directory);
+                    knownIsDirectory = isDirectory;
+                    DateTime creationTimeUtc = metadata.CreationTimeUtc;
+                    if (creationTimeUtc > DateTime.UnixEpoch)
+                    {
+                        creationTimeUtcTicks = creationTimeUtc.Ticks;
+                    }
+                    DateTime lastWriteTimeUtc = metadata.LastWriteTimeUtc;
+                    if (lastWriteTimeUtc > DateTime.UnixEpoch)
+                    {
+                        lastWriteTimeUtcTicks = lastWriteTimeUtc.Ticks;
+                    }
                 }
             }
             catch (Exception exception) when (
