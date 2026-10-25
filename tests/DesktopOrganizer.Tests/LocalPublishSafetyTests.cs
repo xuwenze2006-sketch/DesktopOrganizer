@@ -10,6 +10,53 @@ namespace DesktopOrganizer.Tests;
 public sealed class LocalPublishSafetyTests
 {
     [TestMethod]
+    [DataRow("NU1900", false, true)]
+    [DataRow("NU1901", false, false)]
+    [DataRow("NU1902", false, false)]
+    [DataRow("NU1903", false, false)]
+    [DataRow("NU1904", false, false)]
+    [DataRow("CS0168", false, false)]
+    [DataRow("NU1301", true, false)]
+    public void PublishDiagnostics_OnlyAuditDataWarningMayActivatePackage(string code, bool isError, bool succeeds)
+    {
+        using var fixture = new Fixture();
+        string previous = fixture.Create("release/win-x64/DesktopOrganizer.exe", "previous executable");
+        string nested = fixture.Create("release/win-x64/nested/settings.txt", "previous settings");
+        string diagnosticTask = isError ? "Error" : "Warning";
+        // Exercise the real SDK's warning policy with an offline Publish target, never an application.
+        fixture.Create("DesktopOrganizer.csproj", $$"""
+            <Project>
+              <Target Name="Restore" />
+              <Target Name="Publish">
+                <{{diagnosticTask}} Code="{{code}}" Text="Isolated publish diagnostic" />
+                <MakeDir Directories="$(PublishDir)" />
+                <WriteLinesToFile File="$(PublishDir)/DesktopOrganizer.exe" Lines="new executable" Overwrite="true" />
+              </Target>
+            </Project>
+            """);
+
+        int exitCode = fixture.RunActualCore();
+
+        Assert.AreEqual(succeeds, exitCode == 0, fixture.Output);
+        StringAssert.Contains(fixture.Output, (succeeds ? "warning " : "error ") + code);
+        if (succeeds)
+        {
+            Assert.AreEqual("new executable", File.ReadAllText(previous).Trim());
+            Assert.HasCount(1, fixture.Backups);
+            Assert.AreEqual("previous executable", File.ReadAllText(Path.Combine(fixture.Backups[0], "DesktopOrganizer.exe")));
+            Assert.AreEqual("previous settings", File.ReadAllText(Path.Combine(fixture.Backups[0], "nested/settings.txt")));
+            Assert.HasCount(0, fixture.StagingDirectories);
+        }
+        else
+        {
+            Assert.AreEqual("previous executable", File.ReadAllText(previous));
+            Assert.AreEqual("previous settings", File.ReadAllText(nested));
+            Assert.HasCount(0, fixture.Backups);
+            Assert.HasCount(1, fixture.StagingDirectories);
+        }
+    }
+
+    [TestMethod]
     public void InvalidProject_PreservesPreviousRelease()
     {
         using var fixture = new Fixture();
@@ -121,6 +168,7 @@ public sealed class LocalPublishSafetyTests
                 string source = Path.Combine(TestProjectFiles.Root, "scripts", name);
                 if (File.Exists(source)) Create("scripts/" + name, File.ReadAllText(source));
             }
+            Create("global.json", File.ReadAllText(Path.Combine(TestProjectFiles.Root, "global.json")));
             Create("DesktopOrganizer.csproj", "<Project />");
         }
 
@@ -138,6 +186,16 @@ public sealed class LocalPublishSafetyTests
             {
                 Arguments = "/d /c \"\"" + Path.Combine(_root, "scripts", "publish-win-x64.cmd") + "\"\""
             };
+            return Run(start);
+        }
+
+        public int RunActualCore()
+        {
+            var start = new ProcessStartInfo("powershell.exe");
+            foreach (string argument in new[] { "-NoProfile", "-NonInteractive", "-ExecutionPolicy", "Bypass", "-File",
+                         Path.Combine(_root, "scripts", "publish-win-x64.ps1") })
+                start.ArgumentList.Add(argument);
+            start.Environment["DOTNET_CLI_UI_LANGUAGE"] = "en-US";
             return Run(start);
         }
 

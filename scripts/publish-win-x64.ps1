@@ -47,6 +47,9 @@ New-Item -ItemType Directory -Path $staging | Out-Null
 Set-Location -LiteralPath $repositoryRoot
 Write-Host 'Building DesktopOrganizer for Windows x64...'
 Write-Host "Staging output: $staging"
+# Keep audit-data failures visible without blocking local packaging. Both the
+# MSBuild switch and NuGet property are needed when CI enables TreatWarningsAsErrors.
+# Known vulnerabilities (NU1901-NU1904) and all other warnings remain errors.
 & dotnet publish $project `
     -c Release `
     -f net10.0-windows `
@@ -59,6 +62,8 @@ Write-Host "Staging output: $staging"
     -p:DebugType=None `
     -p:DebugSymbols=false `
     -warnaserror `
+    -warnNotAsError:NU1900 `
+    -p:WarningsNotAsErrors=NU1900 `
     -o $staging
 if ($LASTEXITCODE -ne 0) {
     throw "dotnet publish failed (exit $LASTEXITCODE). Previous output is unchanged. Staging: $staging"
