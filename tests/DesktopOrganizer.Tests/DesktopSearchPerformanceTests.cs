@@ -21,6 +21,22 @@ public sealed class DesktopSearchPerformanceTests
     }
 
     [TestMethod]
+    public void Build_ManyMembersInOneGroupStayWithinAllocationBudget()
+    {
+        var fixture = new SearchFixture();
+        GroupInfo[] groups =
+        [
+            new() { Id = "work", Name = "工作资料", ItemNames = fixture.Items.Keys.ToList() }
+        ];
+        long bytes = AllocatedBytesPerCall(() => GC.KeepAlive(DesktopSearchIndex.Build(
+            fixture.Items, fixture.Categories, groups, fixture.Metadata)));
+
+        TestContext.WriteLine($"1000 项同组索引构建分配：{bytes} 字节");
+        Assert.IsLessThan(512 * 1024L, bytes,
+            "同组成员应复用不可变分组信息，并复用已有的按项目与分组编号去重。");
+    }
+
+    [TestMethod]
     public void Search_BlankQueryWithSmallLimitStaysWithinAllocationBudget()
     {
         var fixture = new SearchFixture();

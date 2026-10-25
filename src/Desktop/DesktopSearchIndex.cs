@@ -268,9 +268,10 @@ namespace DesktopOrganizer
             {
                 string groupId = group.Id ?? string.Empty;
                 string groupName = group.Name ?? string.Empty;
+                DesktopSearchGroup? copiedGroup = null;
+                // result 的项目键与下方的分组 ID 已共同去重，无需再建成员 HashSet。
                 foreach (string itemName in (group.ItemNames ?? new List<string>())
-                             .Where(name => !string.IsNullOrWhiteSpace(name))
-                             .Distinct(StringComparer.OrdinalIgnoreCase))
+                             .Where(name => !string.IsNullOrWhiteSpace(name)))
                 {
                     if (!result.TryGetValue(itemName, out List<DesktopSearchGroup>? itemGroups))
                     {
@@ -281,7 +282,8 @@ namespace DesktopOrganizer
                     if (!itemGroups.Any(existing =>
                             existing.Id.Equals(groupId, StringComparison.OrdinalIgnoreCase)))
                     {
-                        itemGroups.Add(new DesktopSearchGroup(groupId, groupName));
+                        // 同一组的描述不可变；只在本组首次实际加入成员时创建。
+                        itemGroups.Add(copiedGroup ??= new DesktopSearchGroup(groupId, groupName));
                     }
                 }
             }
