@@ -239,7 +239,7 @@ public sealed class DesktopSearchWindowKeyboardTests
 
         XElement locateButton = FindButton(document, "定位并高亮");
         XElement openButton = FindButton(document, "打开");
-        XElement revealButton = FindButton(document, "在资源管理器中显示");
+        XElement revealButton = FindButton(document, "打开所在文件夹");
         Assert.AreEqual(resultActionPanel, locateButton.Parent);
         Assert.AreEqual(resultActionPanel, openButton.Parent);
         Assert.AreEqual(resultActionPanel, revealButton.Parent);
@@ -250,7 +250,7 @@ public sealed class DesktopSearchWindowKeyboardTests
             "Enter（定位后返回桌面）",
             locateButton.Attribute("ToolTip")?.Value);
         Assert.AreEqual("Ctrl+Enter", openButton.Attribute("ToolTip")?.Value);
-        Assert.AreEqual("Shift+Enter", revealButton.Attribute("ToolTip")?.Value);
+        StringAssert.Contains(revealButton.Attribute("ToolTip")?.Value, "Shift+Enter");
         StringAssert.Contains(queryBox.Attribute("ToolTip")?.Value, "Enter 定位并返回桌面");
         StringAssert.Contains(queryBox.Attribute("ToolTip")?.Value, "Ctrl+Enter 打开");
         StringAssert.Contains(queryBox.Attribute("ToolTip")?.Value, "Shift+Enter");

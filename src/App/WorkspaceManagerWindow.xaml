@@ -17,86 +17,106 @@
             </ResourceDictionary.MergedDictionaries>
         </ResourceDictionary>
     </Window.Resources>
-    <Grid Margin="16">
+    <Grid Margin="20,18,20,16">
         <Grid.RowDefinitions>
             <RowDefinition Height="Auto"/>
             <RowDefinition Height="*"/>
             <RowDefinition Height="Auto"/>
         </Grid.RowDefinitions>
 
-        <Border Padding="12" CornerRadius="8" Background="{StaticResource WarmDialogHeaderBrush}" BorderBrush="{StaticResource WarmDialogBorderBrush}" BorderThickness="1">
-            <TextBlock TextWrapping="Wrap"
-                       Text="工作区只保存分组、自由图标、收起状态、面板、回收站组件和显示器拓扑。切换时只恢复视觉布局，不移动、重命名或删除真实文件。"/>
-        </Border>
+        <DockPanel LastChildFill="True">
+            <Button x:Name="CreateWorkspaceButton" DockPanel.Dock="Right" VerticalAlignment="Center"
+                    Style="{StaticResource WarmDialogSecondaryButtonStyle}" Content="新建当前快照" MinWidth="105"
+                    Margin="16,0,0,0" Click="Create_Click"
+                    ToolTip="Ctrl+N；从当前屏幕布局创建并激活新的视觉快照"/>
+            <StackPanel>
+                <TextBlock Text="工作区" FontSize="20" FontWeight="SemiBold"/>
+                <TextBlock Text="保存桌面的不同布局，按需要切换。" Margin="0,4,0,0"
+                           Foreground="{StaticResource WarmDialogSecondaryTextBrush}" FontSize="12"/>
+            </StackPanel>
+        </DockPanel>
 
-        <Grid Grid.Row="1" Margin="0,14,0,14">
+        <Grid Grid.Row="1" Margin="0,18,0,16">
             <Grid.ColumnDefinitions>
-                <ColumnDefinition Width="2*"/>
+                <ColumnDefinition Width="2*" MinWidth="170"/>
                 <ColumnDefinition Width="3*"/>
             </Grid.ColumnDefinitions>
-            <ListBox Style="{StaticResource WarmDialogListBoxStyle}" x:Name="WorkspaceList"
-                     MouseDoubleClick="WorkspaceList_MouseDoubleClick"
-                     PreviewKeyDown="WorkspaceList_PreviewKeyDown"
-                     ToolTip="双击或按 Enter 可确认并切换非当前工作区；F2 重命名；Ctrl+D 复制；Ctrl+S 用当前布局覆盖；Delete 删除所选快照；列表快捷键返回后可继续键盘操作"
-                     SelectionChanged="WorkspaceList_SelectionChanged">
-                <ListBox.ItemTemplate>
-                    <DataTemplate>
-                        <StackPanel Margin="1,4">
-                            <TextBlock Text="{Binding Name}" TextTrimming="CharacterEllipsis" FontWeight="SemiBold" ToolTip="{Binding Name}"/>
-                            <Border Background="{StaticResource WarmDialogSelectedBrush}" CornerRadius="4" Padding="6,2" Margin="0,5,0,0" HorizontalAlignment="Left">
-                                <Border.Style>
-                                    <Style TargetType="Border">
-                                        <Setter Property="Visibility" Value="Collapsed"/>
-                                        <Style.Triggers><DataTrigger Binding="{Binding IsActive}" Value="True"><Setter Property="Visibility" Value="Visible"/></DataTrigger></Style.Triggers>
-                                    </Style>
-                                </Border.Style>
-                                <TextBlock Text="当前工作区" FontSize="11"/>
-                            </Border>
-                        </StackPanel>
-                    </DataTemplate>
-                </ListBox.ItemTemplate>
-            </ListBox>
-            <Border Grid.Column="1" Margin="12,0,0,0" Padding="14" Background="{StaticResource WarmDialogHeaderBrush}" CornerRadius="8">
-                <ScrollViewer VerticalScrollBarVisibility="Auto"
-                              HorizontalScrollBarVisibility="Disabled">
-                    <StackPanel>
-                        <TextBlock Text="快照摘要" FontWeight="SemiBold" FontSize="15"/>
-                        <TextBlock x:Name="PreviewText" Margin="0,10,0,0" TextWrapping="Wrap" Foreground="{StaticResource WarmDialogTextBrush}"/>
-                        <Border BorderBrush="{StaticResource WarmDialogBorderBrush}" BorderThickness="0,1,0,0" Margin="0,12,0,0" Padding="0,10,0,0">
-                            <StackPanel>
-                                <TextBlock Text="切换影响" FontWeight="SemiBold"/>
-                                <TextBlock x:Name="SwitchImpactText" Margin="0,6,0,0" TextWrapping="Wrap" Foreground="{StaticResource WarmDialogSecondaryTextBrush}"/>
+            <Grid Margin="0,0,18,0">
+                <Grid.RowDefinitions>
+                    <RowDefinition Height="Auto"/>
+                    <RowDefinition Height="*"/>
+                </Grid.RowDefinitions>
+                <TextBlock Text="已保存的布局" FontSize="11" Margin="3,0,0,8"
+                           Foreground="{StaticResource WarmDialogSecondaryTextBrush}"/>
+                <ListBox Style="{StaticResource WarmDialogListBoxStyle}" x:Name="WorkspaceList" Grid.Row="1"
+                         BorderThickness="0" Background="Transparent" Padding="0"
+                         MouseDoubleClick="WorkspaceList_MouseDoubleClick"
+                         PreviewKeyDown="WorkspaceList_PreviewKeyDown"
+                         ToolTip="双击或按 Enter 可确认并切换非当前工作区；F2 重命名；Ctrl+D 复制；Ctrl+S 用当前布局覆盖；Delete 删除所选快照；列表快捷键返回后可继续键盘操作"
+                         SelectionChanged="WorkspaceList_SelectionChanged">
+                    <ListBox.ItemTemplate>
+                        <DataTemplate>
+                            <StackPanel Margin="3,5">
+                                <TextBlock Text="{Binding Name}" TextTrimming="CharacterEllipsis" FontSize="13"
+                                           FontWeight="SemiBold" ToolTip="{Binding Name}"/>
+                                <TextBlock Text="当前使用" FontSize="11" Margin="0,5,0,0"
+                                           Foreground="{StaticResource WarmDialogAccentBrush}">
+                                    <TextBlock.Style>
+                                        <Style TargetType="TextBlock">
+                                            <Setter Property="Visibility" Value="Collapsed"/>
+                                            <Style.Triggers>
+                                                <DataTrigger Binding="{Binding IsActive}" Value="True"><Setter Property="Visibility" Value="Visible"/></DataTrigger>
+                                            </Style.Triggers>
+                                        </Style>
+                                    </TextBlock.Style>
+                                </TextBlock>
                             </StackPanel>
-                        </Border>
+                        </DataTemplate>
+                    </ListBox.ItemTemplate>
+                </ListBox>
+            </Grid>
+            <Border Grid.Column="1" BorderBrush="{StaticResource WarmDialogBorderBrush}" BorderThickness="1,0,0,0" Padding="20,0,0,0">
+                <ScrollViewer VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Disabled">
+                    <StackPanel Margin="0,0,8,0">
+                        <TextBlock x:Name="SelectedSnapshotNameText" FontWeight="SemiBold" FontSize="17" TextTrimming="CharacterEllipsis"
+                                   Text="{Binding SelectedItem.Name, ElementName=WorkspaceList, TargetNullValue=尚未选择工作区, FallbackValue=尚未选择工作区}"
+                                   ToolTip="{Binding SelectedItem.Name, ElementName=WorkspaceList}"/>
+                        <TextBlock x:Name="PreviewText" Margin="0,10,0,0" TextWrapping="Wrap" LineHeight="22"
+                                   Foreground="{StaticResource WarmDialogSecondaryTextBrush}"/>
+                        <TextBlock Text="切换说明" FontWeight="SemiBold" Margin="0,18,0,6"/>
+                        <TextBlock x:Name="SwitchImpactText" TextWrapping="Wrap" LineHeight="20"
+                                   Foreground="{StaticResource WarmDialogSecondaryTextBrush}"/>
                     </StackPanel>
                 </ScrollViewer>
             </Border>
         </Grid>
 
-        <Grid Grid.Row="2">
-            <Grid.RowDefinitions>
-                <RowDefinition Height="Auto"/>
-                <RowDefinition Height="Auto"/>
-            </Grid.RowDefinitions>
-            <Grid.ColumnDefinitions>
-                <ColumnDefinition Width="*"/>
-                <ColumnDefinition Width="Auto"/>
-            </Grid.ColumnDefinitions>
-            <WrapPanel Grid.ColumnSpan="2" Margin="0,0,0,6">
-                <Button x:Name="CreateWorkspaceButton" Style="{StaticResource WarmDialogPrimaryButtonStyle}" Content="新建当前快照" MinWidth="105" Margin="0,0,8,0" Click="Create_Click"
-                        ToolTip="Ctrl+N；从当前屏幕布局创建并激活新的视觉快照"/>
-                <Button Style="{StaticResource WarmDialogPrimaryButtonStyle}" x:Name="ActivateWorkspaceButton" Content="切换并恢复…" MinWidth="100" Click="Activate_Click"/>
-            </WrapPanel>
-            <WrapPanel Grid.Row="1">
-                <Button Style="{StaticResource WarmDialogSecondaryButtonStyle}" x:Name="DuplicateWorkspaceButton" Content="复制快照…" MinWidth="88" Margin="0,0,8,0" Click="Duplicate_Click"
-                        ToolTip="Ctrl+D；从所选工作区创建独立副本，不切换当前布局"/>
-                <Button Style="{StaticResource WarmDialogSecondaryButtonStyle}" x:Name="OverwriteWorkspaceButton" Content="用当前布局覆盖…" MinWidth="115" Margin="0,0,8,0" Click="Overwrite_Click"
-                        ToolTip="Ctrl+S；确认后用当前视觉布局覆盖所选快照，不修改真实文件"/>
-                <Button Style="{StaticResource WarmDialogSecondaryButtonStyle}" x:Name="RenameWorkspaceButton" Content="重命名" MinWidth="76" Margin="0,0,8,0" Click="Rename_Click"/>
-                <Button Style="{StaticResource WarmDialogDangerButtonStyle}" x:Name="DeleteWorkspaceButton" Content="删除…" MinWidth="70" Click="Delete_Click"
-                        ToolTip="Delete；确认后只删除所选视觉快照，不改变当前屏幕布局或真实文件"/>
-            </WrapPanel>
-            <Button Style="{StaticResource WarmDialogSecondaryButtonStyle}" Grid.Row="1" Grid.Column="1" Content="关闭" MinWidth="76" IsCancel="True" Click="Close_Click"/>
-        </Grid>
+        <Border Grid.Row="2" BorderBrush="{StaticResource WarmDialogBorderBrush}" BorderThickness="0,1,0,0" Padding="0,12,0,0">
+            <Grid>
+                <Grid.ColumnDefinitions>
+                    <ColumnDefinition Width="*"/>
+                    <ColumnDefinition Width="Auto"/>
+                </Grid.ColumnDefinitions>
+                <WrapPanel VerticalAlignment="Center" Margin="0,0,6,0">
+                    <Button Style="{StaticResource WarmDialogQuietButtonStyle}" x:Name="DuplicateWorkspaceButton" Content="复制快照…"
+                            Padding="6,6" Margin="0,0,2,0" Click="Duplicate_Click"
+                            ToolTip="Ctrl+D；从所选工作区创建独立副本，不切换当前布局"/>
+                    <Button Style="{StaticResource WarmDialogQuietButtonStyle}" x:Name="RenameWorkspaceButton" Content="重命名"
+                            Padding="6,6" Margin="0,0,2,0" Click="Rename_Click"/>
+                    <Button Style="{StaticResource WarmDialogQuietButtonStyle}" x:Name="OverwriteWorkspaceButton" Content="用当前布局覆盖…"
+                            Padding="6,6" Margin="0,0,2,0" Click="Overwrite_Click"
+                            ToolTip="Ctrl+S；确认后用当前视觉布局覆盖所选快照，不修改真实文件"/>
+                    <Button Style="{StaticResource WarmDialogQuietButtonStyle}" x:Name="DeleteWorkspaceButton" Content="删除…"
+                            Foreground="#FF854D3A" Padding="6,6" Click="Delete_Click"
+                            ToolTip="Delete；确认后只删除所选视觉快照，不改变当前屏幕布局或真实文件"/>
+                </WrapPanel>
+                <StackPanel Grid.Column="1" Orientation="Horizontal" VerticalAlignment="Center">
+                    <Button Style="{StaticResource WarmDialogQuietButtonStyle}" Content="关闭" Padding="10,6" MinWidth="56"
+                            IsCancel="True" Click="Close_Click" Margin="0,0,6,0"/>
+                    <Button Style="{StaticResource WarmDialogPrimaryButtonStyle}" x:Name="ActivateWorkspaceButton"
+                            Content="切换并恢复…" MinWidth="100" Click="Activate_Click"/>
+                </StackPanel>
+            </Grid>
+        </Border>
     </Grid>
 </Window>

@@ -125,6 +125,7 @@ namespace DesktopOrganizer
             string query = QueryBox.Text.TrimStart();
             _isCalculatorMode = query.StartsWith('=');
             CalculatorCard.Visibility = _isCalculatorMode ? Visibility.Visible : Visibility.Collapsed;
+            SearchHeadingPanel.Visibility = _isCalculatorMode ? Visibility.Collapsed : Visibility.Visible;
             EmptyResultsCard.Visibility = Visibility.Collapsed;
             ResultsList.Visibility = _isCalculatorMode ? Visibility.Collapsed : Visibility.Visible;
             ResultActionPanel.Visibility = _isCalculatorMode ? Visibility.Collapsed : Visibility.Visible;

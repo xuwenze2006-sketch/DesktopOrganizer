@@ -264,12 +264,9 @@ namespace DesktopOrganizer
                   "切换时仍会按当前显示器和现存桌面项目校正。";
             PreviewText.Text = item == null
                 ? "尚未创建命名工作区。当前兼容布局仍会照常保存。"
-                : $"名称：{item.Name}\n" +
-                  $"状态：{(item.IsActive ? "当前工作区" : "可恢复快照")}\n" +
-                  $"分组：{item.GroupCount}\n" +
-                  $"自由图标坐标：{item.FreeIconCount}\n" +
-                  $"只读文件夹入口：{item.PortalCount}\n" +
-                  $"显示器拓扑：{item.MonitorCount} 个显示器\n" +
+                : $"{(item.IsActive ? "当前工作区" : "可恢复快照")}\n" +
+                  $"分组：{item.GroupCount}  ·  自由图标：{item.FreeIconCount}\n" +
+                  $"文件夹入口：{item.PortalCount}  ·  显示器：{item.MonitorCount}\n" +
                   $"最近更新：{item.UpdatedUtc.ToLocalTime():yyyy-MM-dd HH:mm:ss}";
             SwitchImpactText.Text = item == null
                 ? "新建快照后，可在这里查看与当前布局的差异。切换只恢复视觉布局，不修改真实文件。"

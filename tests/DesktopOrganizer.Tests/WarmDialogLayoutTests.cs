@@ -18,6 +18,8 @@ public sealed class WarmDialogLayoutTests
     [DataRow(2d)]
     public void Search_RealControlsKeepQueryResultsAndActionsInsideMinimumAndDefaultSize(double scale)
     {
+        if (scale == 1 && !string.IsNullOrWhiteSpace(Environment.GetEnvironmentVariable("DESKTOPORGANIZER_DIALOG_QA_DIR")))
+            SaveNormalPreviews();
         var (main, window, layout) = DesktopSearchFilterFlowTests.CreateWindow();
         try
         {
@@ -34,6 +36,9 @@ public sealed class WarmDialogLayoutTests
                     Assert.IsTrue(Bounds(window.QueryBox, root).Bottom <= Bounds(window.ActiveFilterPanel, root).Top);
                     Assert.IsTrue(Bounds(window.ActiveFilterPanel, root).Bottom <= Bounds(window.ResultsList, root).Top);
                     Assert.IsNotNull(window.QueryBox.FocusVisualStyle);
+                    var inputHost = (ScrollViewer)window.QueryBox.Template.FindName("PART_ContentHost", window.QueryBox);
+                    Assert.IsTrue(inputHost.ViewportHeight >= window.QueryBox.FontSize,
+                        $"查询文字与光标必须具有完整行高，实际视口：{inputHost.ViewportHeight}");
                 });
             }
             window.ViewSelector.SelectedIndex = 3;
@@ -109,6 +114,7 @@ public sealed class WarmDialogLayoutTests
                 WithLayout(window, size, scale, root =>
                 {
                     Assert.IsFalse(window.KeyboardHelpExpander.IsExpanded);
+                    Assert.AreEqual("共 3 项", window.InboxCountText.Text);
                     Assert.IsTrue(window.InboxList.ActualHeight >= 80, $"收件箱高度：{window.InboxList.ActualHeight}");
                     foreach (string name in new[] { "InboxCountText", "SelectionSummaryText", "TagEditorBox", "SaveTagsButton", "DiscardTagsButton", "AcceptButton", "LeaveButton", "DeferButton", "ManualGroupSelector", "MoveToManualGroupButton", "AcceptAllReliableButton" })
                         Inside((FrameworkElement)window.FindName(name), root);
@@ -139,14 +145,21 @@ public sealed class WarmDialogLayoutTests
             Assert.IsFalse(window.ActivateWorkspaceButton.IsEnabled);
             window.WorkspaceList.SelectedIndex = 1;
             Assert.IsTrue(window.ActivateWorkspaceButton.IsEnabled);
+            // Long names are now a single-line title; use actual multiline detail
+            // content to exercise the independently scrollable summary region.
+            window.PreviewText.Text += "\n" + string.Join("\n", Enumerable.Range(1, 14)
+                .Select(index => $"分组 {index}：课程笔记和本周作业会恢复到保存的位置。"));
             foreach (Size size in new[] { new Size(600, 360), new Size(710, 430) })
                 WithLayout(window, size, scale, root =>
                 {
                     Assert.IsTrue(window.WorkspaceList.ActualHeight >= 50);
                     foreach (string name in new[] { "WorkspaceList", "CreateWorkspaceButton", "ActivateWorkspaceButton", "DuplicateWorkspaceButton", "OverwriteWorkspaceButton", "RenameWorkspaceButton", "DeleteWorkspaceButton" })
                         Inside((FrameworkElement)window.FindName(name), root);
+                    var title = (TextBlock)window.FindName("SelectedSnapshotNameText");
+                    Assert.AreEqual(TextTrimming.CharacterEllipsis, title.TextTrimming);
+                    Assert.AreEqual(new string('长', 120), title.ToolTip);
                     var scroll = Ancestors(window.PreviewText).OfType<ScrollViewer>().Single();
-                    Assert.IsTrue(scroll.ScrollableHeight > 0, "长摘要须在预览区滚动，不能挤出底部操作。");
+                    Assert.IsTrue(scroll.ScrollableHeight > 0, $"长摘要须滚动；viewport={scroll.ViewportHeight}, extent={scroll.ExtentHeight}, text={window.PreviewText.Text.Length}, render={window.PreviewText.RenderSize}");
                     Assert.IsTrue(Bounds(window.CreateWorkspaceButton, root).Bottom <= Bounds(window.DuplicateWorkspaceButton, root).Top);
                     Assert.IsNotNull(window.ActivateWorkspaceButton.FocusVisualStyle);
                 });
@@ -154,22 +167,37 @@ public sealed class WarmDialogLayoutTests
         finally { main.DisposeFocusCountdown(); }
     }
 
-    private static void WithLayout(Window window, Size windowSize, double scale, Action<FrameworkElement> verify)
+    private static void WithLayout(Window window, Size windowSize, double scale, Action<FrameworkElement> verify, string? previewName = null)
     {
         var root = (FrameworkElement)window.Content;
+        Thickness margin = root.Margin;
+        double originalWidth = root.Width, originalHeight = root.Height;
+        System.Windows.Documents.TextElement.SetFontFamily(root, window.FontFamily);
+        System.Windows.Documents.TextElement.SetFontSize(root, window.FontSize);
+        System.Windows.Documents.TextElement.SetForeground(root, window.Foreground);
         root.Margin = new Thickness(0);
-        using var source = new FocusCountdownUiTests.OffscreenSource(root);
-        VisualTreeHelper.SetRootDpi(root, new DpiScale(scale, scale));
-        var contentSize = new Size(windowSize.Width - 32, windowSize.Height - 64);
-        root.Measure(contentSize);
-        root.Arrange(new Rect(new Point(), contentSize));
-        root.UpdateLayout();
-        Dispatcher.CurrentDispatcher.Invoke(() => { }, DispatcherPriority.ContextIdle);
-        verify(root);
-        SaveRender(window, root, windowSize, scale);
+        try
+        {
+            using var source = new FocusCountdownUiTests.OffscreenSource(root);
+            VisualTreeHelper.SetRootDpi(root, new DpiScale(scale, scale));
+            // Reserve native window borders/caption, then honor the actual content inset.
+            var contentSize = new Size(windowSize.Width - 16 - margin.Left - margin.Right,
+                windowSize.Height - 40 - margin.Top - margin.Bottom);
+            root.Width = contentSize.Width;
+            root.Height = contentSize.Height;
+            root.Measure(contentSize);
+            root.Arrange(new Rect(new Point(), contentSize));
+            root.UpdateLayout();
+            Dispatcher.CurrentDispatcher.Invoke(() => { }, DispatcherPriority.ContextIdle);
+            Assert.AreEqual(contentSize.Width, root.ActualWidth, 1, "离屏内容宽度必须对应目标窗口");
+            Assert.AreEqual(contentSize.Height, root.ActualHeight, 1, "离屏内容高度必须对应目标窗口");
+            verify(root);
+            SaveRender(window, root, windowSize, scale, margin, previewName);
+        }
+        finally { root.Width = originalWidth; root.Height = originalHeight; root.Margin = margin; }
     }
 
-    private static void SaveRender(Window window, FrameworkElement root, Size size, double scale)
+    private static void SaveRender(Window window, FrameworkElement root, Size size, double scale, Thickness margin, string? previewName = null)
     {
         string? directory = Environment.GetEnvironmentVariable("DESKTOPORGANIZER_DIALOG_QA_DIR");
         if (string.IsNullOrWhiteSpace(directory)) return;
@@ -184,18 +212,75 @@ public sealed class WarmDialogLayoutTests
             WorkspaceManagerWindow workspace when workspace.WorkspaceList.Items.Count == 0 => "empty",
             _ => "long"
         };
-        var bitmap = new RenderTargetBitmap((int)Math.Ceiling(root.ActualWidth * scale),
-            (int)Math.Ceiling(root.ActualHeight * scale), 96 * scale, 96 * scale, PixelFormats.Pbgra32);
+        var outerSize = new Size(root.ActualWidth + margin.Left + margin.Right, root.ActualHeight + margin.Top + margin.Bottom);
+        var bitmap = new RenderTargetBitmap((int)Math.Ceiling(outerSize.Width * scale),
+            (int)Math.Ceiling(outerSize.Height * scale), 96 * scale, 96 * scale, PixelFormats.Pbgra32);
         var backdrop = new DrawingVisual();
         using (DrawingContext drawing = backdrop.RenderOpen())
-            drawing.DrawRectangle(window.Background ?? Brushes.White, null, new Rect(root.RenderSize));
+        {
+            drawing.DrawRectangle(window.Background ?? Brushes.White, null, new Rect(outerSize));
+            drawing.DrawRectangle(new VisualBrush(root) { Stretch = Stretch.None, AlignmentX = AlignmentX.Left,
+                AlignmentY = AlignmentY.Top }, null, new Rect(new Point(margin.Left, margin.Top), root.RenderSize));
+        }
         bitmap.Render(backdrop);
-        bitmap.Render(root);
         var encoder = new PngBitmapEncoder();
         encoder.Frames.Add(BitmapFrame.Create(bitmap));
-        string name = FormattableString.Invariant($"{window.GetType().Name}-{state}-{size.Width}x{size.Height}-{scale}.png");
+        string name = previewName ?? FormattableString.Invariant($"{window.GetType().Name}-{state}-{size.Width}x{size.Height}-{scale}.png");
         using var output = File.Create(Path.Combine(directory, name));
         encoder.Save(output);
+    }
+
+    private static void SaveNormalPreviews()
+    {
+        // Representative display-only fixtures, separate from long-text stress cases.
+        // These windows are never shown and their default stores are in memory.
+        var (main, search, layout) = DesktopSearchFilterFlowTests.CreateWindow();
+        try
+        {
+            search.QueryBox.Text = "作业";
+            WithLayout(search, new Size(760, 520), 1, _ => { }, "normal-search.png");
+
+            layout.InboxItems.Clear();
+            layout.Groups.Clear();
+            layout.ItemTags.Clear();
+            var desktopItems = Field<Dictionary<string, string>>(main, "_desktopItems");
+            desktopItems.Clear();
+            layout.Groups.Add(new GroupInfo { Id = "course", Name = "课程资料" });
+            foreach (var (name, reason) in new[]
+            {
+                ("计算物理·第五周作业.pdf", "PDF 文档，建议归入课程资料。"),
+                ("读书笔记.docx", "文字文档，等待确认分类。"),
+                ("课程时间表.png", "图片文件，可以归入学习资料。")
+            })
+            {
+                desktopItems[name] = @"C:\Desktop\" + name;
+                layout.InboxItems[name] = new InboxItemInfo
+                {
+                    SuggestedCategoryName = name.EndsWith("png") ? "图片" : "文档",
+                    MatchReason = reason,
+                    ReviewState = InboxReviewState.Pending
+                };
+            }
+            layout.ItemTags["计算物理·第五周作业.pdf"] = ["课程", "本周"];
+            var inbox = new InboxWindow(main);
+            WithLayout(inbox, new Size(760, 570), 1, _ => { }, "normal-inbox.png");
+
+            layout.Workspaces.Clear();
+            layout.Workspaces.Add(new WorkspaceProfileInfo
+            {
+                Id = "daily", Name = "日常桌面", UpdatedUtc = new DateTime(2026, 10, 25, 1, 30, 0, DateTimeKind.Utc)
+            });
+            layout.Workspaces.Add(new WorkspaceProfileInfo
+            {
+                Id = "study", Name = "学习专注", UpdatedUtc = new DateTime(2026, 10, 25, 2, 0, 0, DateTimeKind.Utc),
+                Layout = new WorkspaceLayoutState { Groups = [new GroupInfo { Name = "课程资料" }, new GroupInfo { Name = "本周作业" }] }
+            });
+            layout.ActiveWorkspaceId = "daily";
+            var workspace = new WorkspaceManagerWindow(main);
+            workspace.WorkspaceList.SelectedIndex = 1;
+            WithLayout(workspace, new Size(710, 430), 1, _ => { }, "normal-workspaces.png");
+        }
+        finally { main.DisposeFocusCountdown(); }
     }
 
     private static Rect Bounds(FrameworkElement element, Visual root) =>
@@ -204,8 +289,12 @@ public sealed class WarmDialogLayoutTests
     private static void Inside(FrameworkElement element, FrameworkElement root)
     {
         Rect bounds = Bounds(element, root);
-        Assert.IsTrue(bounds.Width > 0 && bounds.Height > 0 && bounds.Left >= -0.1 && bounds.Top >= -0.1 &&
-                      bounds.Right <= root.ActualWidth + 0.1 && bounds.Bottom <= root.ActualHeight + 0.1,
+        // Parent and child layout rounding may differ by one physical pixel.
+        DpiScale dpi = VisualTreeHelper.GetDpi(root);
+        double toleranceX = 1 / dpi.DpiScaleX + 0.01;
+        double toleranceY = 1 / dpi.DpiScaleY + 0.01;
+        Assert.IsTrue(bounds.Width > 0 && bounds.Height > 0 && bounds.Left >= -toleranceX && bounds.Top >= -toleranceY &&
+                      bounds.Right <= root.ActualWidth + toleranceX && bounds.Bottom <= root.ActualHeight + toleranceY,
             $"{element.Name}: {bounds}; available: {root.RenderSize}");
     }
 
