@@ -125,6 +125,7 @@ namespace DesktopOrganizer
             string query = QueryBox.Text.TrimStart();
             _isCalculatorMode = query.StartsWith('=');
             CalculatorCard.Visibility = _isCalculatorMode ? Visibility.Visible : Visibility.Collapsed;
+            EmptyResultsCard.Visibility = Visibility.Collapsed;
             ResultsList.Visibility = _isCalculatorMode ? Visibility.Collapsed : Visibility.Visible;
             ResultActionPanel.Visibility = _isCalculatorMode ? Visibility.Collapsed : Visibility.Visible;
             ResultPagingPanel.Visibility = _isCalculatorMode ? Visibility.Collapsed : Visibility.Visible;
@@ -210,6 +211,7 @@ namespace DesktopOrganizer
                 _explicitSelectionDisplayName = null;
             }
             _totalMatches = page.TotalMatches;
+            EmptyResultsCard.Visibility = page.TotalMatches == 0 ? Visibility.Visible : Visibility.Collapsed;
             ResultCountText.Text = page.HasMore ? $"已显示 {items.Count} / 共 {page.TotalMatches} 项" : $"共 {page.TotalMatches} 项";
             bool loadButtonHadFocus = LoadMoreButton.IsKeyboardFocusWithin;
             LoadMoreButton.Content = $"再显示 {Math.Min(ResultBatchSize, page.TotalMatches - items.Count)} 项";

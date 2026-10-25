@@ -160,12 +160,14 @@ public sealed class DesktopSearchClipboardTests
         }
         Grid footer = (Grid)search.ResultActionPanel.Parent;
         FrameworkElement closePanel = footer.Children.OfType<FrameworkElement>()
-            .Single(element => Grid.GetColumn(element) == 1);
+            .Single(element => Grid.GetRow(element) == 1);
         Rect closeBounds = closePanel.TransformToAncestor(root).TransformBounds(new Rect(closePanel.RenderSize));
         Rect actionBounds = search.ResultActionPanel.TransformToAncestor(root)
             .TransformBounds(new Rect(search.ResultActionPanel.RenderSize));
-        Assert.IsTrue(actionBounds.Right <= closeBounds.Left + 1, "Actions must not overlap Close.");
+        Assert.IsTrue(actionBounds.Bottom <= closeBounds.Top + 1, "Action rows must not overlap Close.");
+        Assert.IsTrue(closeBounds.Left >= 0);
         Assert.IsTrue(closeBounds.Right <= root.ActualWidth + 1);
+        Assert.IsTrue(closeBounds.Bottom <= root.ActualHeight + 1);
 
         string? outputDirectory = Environment.GetEnvironmentVariable("DESKTOPORGANIZER_SEARCH_COPY_QA_DIR");
         if (!string.IsNullOrWhiteSpace(outputDirectory))

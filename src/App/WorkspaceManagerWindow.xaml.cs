@@ -270,8 +270,10 @@ namespace DesktopOrganizer
                   $"自由图标坐标：{item.FreeIconCount}\n" +
                   $"只读文件夹入口：{item.PortalCount}\n" +
                   $"显示器拓扑：{item.MonitorCount} 个显示器\n" +
-                  $"最近更新：{item.UpdatedUtc.ToLocalTime():yyyy-MM-dd HH:mm:ss}\n\n" +
-                  impactText;
+                  $"最近更新：{item.UpdatedUtc.ToLocalTime():yyyy-MM-dd HH:mm:ss}";
+            SwitchImpactText.Text = item == null
+                ? "新建快照后，可在这里查看与当前布局的差异。切换只恢复视觉布局，不修改真实文件。"
+                : impactText;
         }
 
         private void Create_Click(object sender, RoutedEventArgs e)

@@ -8,7 +8,15 @@
         MinHeight="420"
         WindowStartupLocation="CenterOwner"
         PreviewKeyDown="DesktopSearchWindow_PreviewKeyDown"
-        ShowInTaskbar="False">
+        ShowInTaskbar="False"
+        Style="{DynamicResource WarmDialogWindowStyle}">
+    <Window.Resources>
+        <ResourceDictionary>
+            <ResourceDictionary.MergedDictionaries>
+                <ResourceDictionary Source="/DesktopOrganizer;component/src/App/WarmDialogResources.xaml"/>
+            </ResourceDictionary.MergedDictionaries>
+        </ResourceDictionary>
+    </Window.Resources>
     <Grid Margin="16">
         <Grid.RowDefinitions>
             <RowDefinition Height="Auto"/>
@@ -19,10 +27,10 @@
             <RowDefinition Height="Auto"/>
         </Grid.RowDefinitions>
 
-        <Border Padding="12" CornerRadius="8" Background="#FFF0F7FF"
-                BorderBrush="#FF9CC8F2" BorderThickness="1">
+        <Border Grid.Row="1" Padding="10,8" Margin="0,0,0,10" CornerRadius="8" Background="{StaticResource WarmDialogHeaderBrush}"
+                BorderBrush="{StaticResource WarmDialogBorderBrush}" BorderThickness="1">
             <Grid>
-            <TextBlock x:Name="SearchHelpText" TextWrapping="Wrap">
+            <TextBlock x:Name="SearchHelpText" TextWrapping="Wrap" FontSize="11" Foreground="{StaticResource WarmDialogSecondaryTextBrush}">
                 <Run Text="只搜索已加载的桌面项目。 "/>
                 <Hyperlink x:Name="CalculatorExampleLink" Click="CalculatorExample_Click">
                     <Run Text="试试随手算"/>
@@ -37,47 +45,47 @@
                 </Hyperlink>
             </TextBlock>
             <DockPanel x:Name="ActiveFilterPanel" Visibility="Collapsed">
-                <Button x:Name="ClearFiltersButton" DockPanel.Dock="Right" Content="清除筛选" Margin="12,0,0,0"
+                <Button Style="{StaticResource WarmDialogSecondaryButtonStyle}" x:Name="ClearFiltersButton" DockPanel.Dock="Right" Content="清除筛选" Margin="12,0,0,0"
                         Click="ClearFilters_Click" ToolTip="仅清除类型、分组和标签；保留关键词与智能视图"/>
                 <TextBlock x:Name="ActiveFilterText" VerticalAlignment="Center" TextTrimming="CharacterEllipsis"/>
             </DockPanel>
             </Grid>
         </Border>
 
-        <Grid Grid.Row="1" Margin="0,12,0,10">
+        <Grid Margin="0,0,0,10">
             <Grid.ColumnDefinitions>
                 <ColumnDefinition Width="*"/>
                 <ColumnDefinition Width="170"/>
                 <ColumnDefinition Width="Auto"/>
             </Grid.ColumnDefinitions>
-            <TextBox x:Name="QueryBox" Height="34" Padding="9,5"
+            <TextBox Style="{StaticResource WarmDialogTextBoxStyle}" x:Name="QueryBox" Height="36" Padding="9,5" FontSize="15" AutomationProperties.Name="搜索关键词或以等号开头的算式"
                      VerticalContentAlignment="Center"
                      TextChanged="QueryBox_TextChanged"
                      PreviewKeyDown="QueryBox_PreviewKeyDown"
                      ToolTip="以 = 开头随手计算，Enter 复制结果；搜索时上下方向键选择，Enter 定位并返回桌面；Ctrl+Enter 打开；Shift+Enter 在资源管理器中显示；Ctrl+Shift+C 复制所选路径或计算结果；Ctrl+F 全选查询文本"/>
-            <ComboBox x:Name="ViewSelector" Grid.Column="1" Margin="10,0,0,0"
+            <ComboBox Style="{StaticResource WarmDialogComboBoxStyle}" x:Name="ViewSelector" Grid.Column="1" Margin="10,0,0,0"
                       DisplayMemberPath="Name" SelectionChanged="ViewSelector_SelectionChanged"/>
-            <Button x:Name="FilterButton" Grid.Column="2" Margin="8,0,0,0" MinWidth="74" Content="筛选"
+            <Button Style="{StaticResource WarmDialogSecondaryButtonStyle}" x:Name="FilterButton" Grid.Column="2" Margin="8,0,0,0" MinWidth="74" Content="筛选"
                     Click="Filters_Click" ToolTip="按类型、分组和完整标签组合筛选"/>
             <Popup x:Name="FilterPopup" PlacementTarget="{Binding ElementName=FilterButton}" Placement="Bottom"
                    StaysOpen="False" Focusable="False" Opened="FilterPopup_Opened">
-                <Border x:Name="FilterPopupContent" Width="320" Padding="14" BorderThickness="1" BorderBrush="#FF9CC8F2"
-                        Background="#FFF8FAFC" PreviewKeyDown="FilterPopup_PreviewKeyDown">
+                <Border x:Name="FilterPopupContent" Width="320" Padding="14" BorderThickness="1" BorderBrush="{StaticResource WarmDialogBorderBrush}"
+                        Background="{StaticResource WarmDialogSurfaceBrush}" PreviewKeyDown="FilterPopup_PreviewKeyDown">
                     <StackPanel>
                         <TextBlock Text="组合筛选" FontSize="15" FontWeight="SemiBold"/>
-                        <TextBlock Text="条件共同生效；选项数量为全桌面数量。" TextWrapping="Wrap" Foreground="#FF64748B" Margin="0,4,0,8"/>
+                        <TextBlock Text="条件共同生效；选项数量为全桌面数量。" TextWrapping="Wrap" Foreground="{StaticResource WarmDialogSecondaryTextBrush}" Margin="0,4,0,8"/>
                         <Label Content="类型" Target="{Binding ElementName=TypeFilterSelector}" Padding="0,4"/>
-                        <ComboBox x:Name="TypeFilterSelector" DisplayMemberPath="Display" SelectedValuePath="Value" MinHeight="28"
+                        <ComboBox Style="{StaticResource WarmDialogComboBoxStyle}" x:Name="TypeFilterSelector" DisplayMemberPath="Display" SelectedValuePath="Value" MinHeight="28"
                                   MaxDropDownHeight="240" SelectionChanged="FilterSelector_SelectionChanged"/>
                         <Label Content="分组" Target="{Binding ElementName=GroupFilterSelector}" Padding="0,8,0,4"/>
-                        <ComboBox x:Name="GroupFilterSelector" DisplayMemberPath="Display" SelectedValuePath="Value" MinHeight="28"
+                        <ComboBox Style="{StaticResource WarmDialogComboBoxStyle}" x:Name="GroupFilterSelector" DisplayMemberPath="Display" SelectedValuePath="Value" MinHeight="28"
                                   MaxDropDownHeight="240" SelectionChanged="FilterSelector_SelectionChanged"/>
                         <Label Content="标签" Target="{Binding ElementName=TagFilterSelector}" Padding="0,8,0,4"/>
-                        <ComboBox x:Name="TagFilterSelector" DisplayMemberPath="Display" SelectedValuePath="Value" MinHeight="28"
+                        <ComboBox Style="{StaticResource WarmDialogComboBoxStyle}" x:Name="TagFilterSelector" DisplayMemberPath="Display" SelectedValuePath="Value" MinHeight="28"
                                   MaxDropDownHeight="240" SelectionChanged="FilterSelector_SelectionChanged"/>
                         <StackPanel Orientation="Horizontal" HorizontalAlignment="Right" Margin="0,14,0,0">
-                            <Button x:Name="ClearPopupFiltersButton" Content="清除筛选" Click="ClearFilters_Click" Margin="0,0,8,0"/>
-                            <Button Content="完成" MinWidth="64" Click="CloseFilters_Click"/>
+                            <Button Style="{StaticResource WarmDialogSecondaryButtonStyle}" x:Name="ClearPopupFiltersButton" Content="清除筛选" Click="ClearFilters_Click" Margin="0,0,8,0"/>
+                            <Button Style="{StaticResource WarmDialogSecondaryButtonStyle}" Content="完成" MinWidth="64" Click="CloseFilters_Click"/>
                         </StackPanel>
                     </StackPanel>
                 </Border>
@@ -85,17 +93,16 @@
         </Grid>
 
         <Border x:Name="LocateFeedbackCard" Grid.Row="2" Visibility="Collapsed"
-                Padding="12" Margin="0,0,0,10" CornerRadius="8"
-                Background="#FFF0F7FF" BorderBrush="#FF9CC8F2" BorderThickness="1">
-            <StackPanel>
-                <TextBlock Text="暂时无法定位" FontSize="14" FontWeight="SemiBold"
-                           Foreground="#FF334155" Margin="0,0,0,6"/>
+                Padding="10" Margin="0,0,0,8" CornerRadius="8"
+                Background="{StaticResource WarmDialogHeaderBrush}" BorderBrush="{StaticResource WarmDialogBorderBrush}" BorderThickness="1">
+            <ScrollViewer MaxHeight="72" VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Disabled"
+                          AutomationProperties.Name="定位反馈">
                 <TextBlock x:Name="LocateFeedbackText" FontSize="12.5" LineHeight="19"
-                           Foreground="#FF334155" TextWrapping="Wrap"/>
-            </StackPanel>
+                           Foreground="{StaticResource WarmDialogTextBrush}" TextWrapping="Wrap"/>
+            </ScrollViewer>
         </Border>
 
-        <ListBox x:Name="ResultsList" Grid.Row="3"
+        <ListBox Style="{StaticResource WarmDialogListBoxStyle}" x:Name="ResultsList" Grid.Row="3"
                  VirtualizingPanel.IsVirtualizing="True" VirtualizingPanel.VirtualizationMode="Recycling"
                  ScrollViewer.CanContentScroll="True"
                  PreviewMouseLeftButtonDown="ResultsList_PreviewMouseLeftButtonDown"
@@ -110,13 +117,22 @@
                             <RowDefinition Height="Auto"/>
                             <RowDefinition Height="Auto"/>
                         </Grid.RowDefinitions>
-                        <TextBlock Text="{Binding DisplayName}" FontWeight="SemiBold" FontSize="14"/>
+                        <TextBlock Text="{Binding DisplayName}" FontWeight="SemiBold" FontSize="14" TextTrimming="CharacterEllipsis"/>
                         <TextBlock Grid.Row="1" Text="{Binding Summary}" Margin="0,3,0,0"
-                                   Foreground="#FF64748B" TextTrimming="CharacterEllipsis"/>
+                                   Foreground="{StaticResource WarmDialogSecondaryTextBrush}" TextTrimming="CharacterEllipsis"/>
                     </Grid>
                 </DataTemplate>
             </ListBox.ItemTemplate>
         </ListBox>
+
+        <Border x:Name="EmptyResultsCard" Grid.Row="3" Visibility="Collapsed" Padding="16">
+            <StackPanel HorizontalAlignment="Center" VerticalAlignment="Center">
+                <TextBlock Text="没有找到匹配项目" FontSize="16" FontWeight="SemiBold" TextAlignment="Center"/>
+                <TextBlock Text="试试其他关键词，或检查当前范围和筛选条件。" Margin="0,7,0,0" TextWrapping="Wrap" TextAlignment="Center" Foreground="{StaticResource WarmDialogSecondaryTextBrush}"/>
+                <Button x:Name="ClearEmptyFiltersButton" Style="{StaticResource WarmDialogSecondaryButtonStyle}" Content="清除筛选" Click="ClearFilters_Click" Margin="0,10,0,0" HorizontalAlignment="Center"
+                        Visibility="{Binding ElementName=ActiveFilterPanel, Path=Visibility}" ToolTip="保留关键词与智能视图"/>
+            </StackPanel>
+        </Border>
 
         <Border x:Name="CalculatorCard" Grid.Row="3" Visibility="Collapsed"
                 Padding="12" CornerRadius="12" Background="#FFF0FDF4"
@@ -129,7 +145,7 @@
                 </Grid.RowDefinitions>
                 <TextBlock x:Name="CalculatorTitleText" Text="随手算" FontSize="16" FontWeight="SemiBold" Foreground="#FF166534"/>
                 <StackPanel Grid.Row="1" VerticalAlignment="Center" Margin="0,2,0,2">
-                    <TextBox x:Name="CalculatorResultText" IsReadOnly="True" MinWidth="0"
+                    <TextBox Style="{StaticResource WarmDialogTextBoxStyle}" x:Name="CalculatorResultText" IsReadOnly="True" MinWidth="0"
                              FontSize="32" FontFamily="Consolas" Foreground="#FF14532D"
                              Background="Transparent" BorderThickness="0" Padding="0,4"
                              HorizontalScrollBarVisibility="Auto" VerticalScrollBarVisibility="Disabled"
@@ -138,7 +154,7 @@
                                Margin="0,4,0,0"/>
                 </StackPanel>
                 <StackPanel Grid.Row="2" Orientation="Horizontal">
-                    <Button x:Name="CopyCalculationButton" Content="复制结果" MinWidth="100" Padding="12,7"
+                    <Button Style="{StaticResource WarmDialogSecondaryButtonStyle}" x:Name="CopyCalculationButton" Content="复制结果" MinWidth="100" Padding="12,7"
                             Click="CopyCalculation_Click" ToolTip="Enter 或 Ctrl+Shift+C"/>
                     <TextBlock Text="去掉 = 即可回到文件搜索" VerticalAlignment="Center"
                                Margin="12,0,0,0" Foreground="#FF527465" FontSize="12"/>
@@ -147,40 +163,32 @@
         </Border>
 
         <TextBlock x:Name="CopyFeedbackText" Grid.Row="4" Visibility="Collapsed"
-                   Margin="0,8,0,0" TextWrapping="Wrap" Foreground="#FF334155"/>
+                   Margin="0,8,0,0" TextWrapping="Wrap" Foreground="{StaticResource WarmDialogTextBrush}"/>
 
-        <Grid Grid.Row="5" Margin="0,12,0,0">
-            <Grid.ColumnDefinitions>
-                <ColumnDefinition Width="*"/>
-                <ColumnDefinition Width="Auto"/>
-            </Grid.ColumnDefinitions>
+        <Grid Grid.Row="5" Margin="0,10,0,0">
+            <Grid.RowDefinitions>
+                <RowDefinition Height="Auto"/>
+                <RowDefinition Height="Auto"/>
+            </Grid.RowDefinitions>
             <WrapPanel x:Name="ResultActionPanel" Orientation="Horizontal" IsEnabled="False">
-                <Button Content="定位并高亮" MinWidth="96" Margin="0,0,8,4" Click="Locate_Click"
+                <Button x:Name="LocateButton" Style="{StaticResource WarmDialogPrimaryButtonStyle}" Content="定位并高亮" MinWidth="96" Margin="0,0,8,4" Click="Locate_Click"
                         ToolTip="Enter（定位后返回桌面）"/>
-                <Button Content="打开" MinWidth="72" Margin="0,0,8,4" Click="Open_Click"
+                <Button Style="{StaticResource WarmDialogSecondaryButtonStyle}" Content="打开" MinWidth="72" Margin="0,0,8,4" Click="Open_Click"
                         ToolTip="Ctrl+Enter"/>
-                <Button Content="在资源管理器中显示" MinWidth="140" Margin="0,0,8,4" Click="Reveal_Click"
+                <Button Style="{StaticResource WarmDialogSecondaryButtonStyle}" Content="在资源管理器中显示" MinWidth="140" Margin="0,0,8,4" Click="Reveal_Click"
                         ToolTip="Shift+Enter"/>
-                <Button x:Name="CopyPathButton" Content="复制路径" MinWidth="84" Margin="0,0,0,4"
+                <Button Style="{StaticResource WarmDialogSecondaryButtonStyle}" x:Name="CopyPathButton" Content="复制路径" MinWidth="84" Margin="0,0,0,4"
                         Click="CopyPath_Click" ToolTip="Ctrl+Shift+C（复制所选文件或文件夹的完整路径）"/>
             </WrapPanel>
-            <Grid Grid.Column="1" Margin="12,0,0,0" VerticalAlignment="Center">
-                <Grid.RowDefinitions>
-                    <RowDefinition Height="Auto"/>
-                    <RowDefinition Height="Auto"/>
-                </Grid.RowDefinitions>
-                <Grid.ColumnDefinitions>
-                    <ColumnDefinition Width="Auto"/>
-                    <ColumnDefinition Width="Auto"/>
-                </Grid.ColumnDefinitions>
-                <Grid x:Name="ResultPagingPanel" Grid.ColumnSpan="2" Margin="0,0,0,4">
-                    <TextBlock x:Name="ResultCountText" HorizontalAlignment="Right" Foreground="#FF64748B"/>
+            <WrapPanel Grid.Row="1" HorizontalAlignment="Right" VerticalAlignment="Center">
+                <Grid x:Name="ResultPagingPanel" Margin="0,0,12,0" VerticalAlignment="Center">
+                    <TextBlock x:Name="ResultCountText" Foreground="{StaticResource WarmDialogSecondaryTextBrush}"/>
                 </Grid>
-                <Button x:Name="LoadMoreButton" Grid.Row="1" Content="再显示 50 项" Padding="8,3" Margin="0,0,8,0"
+                <Button Style="{StaticResource WarmDialogSecondaryButtonStyle}" x:Name="LoadMoreButton" Content="再显示 50 项" Padding="8,3" Margin="0,0,8,0"
                         Click="LoadMore_Click" Visibility="Collapsed"
                         ToolTip="继续查看匹配项目，保留当前选择和浏览位置"/>
-                <Button Grid.Row="1" Grid.Column="1" Content="关闭" MinWidth="76" IsCancel="True" Click="Close_Click"/>
-            </Grid>
+                <Button Style="{StaticResource WarmDialogSecondaryButtonStyle}" Content="关闭" MinWidth="76" IsCancel="True" Click="Close_Click"/>
+            </WrapPanel>
         </Grid>
     </Grid>
 </Window>

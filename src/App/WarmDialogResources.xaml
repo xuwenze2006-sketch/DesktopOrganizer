@@ -1,0 +1,197 @@
+<ResourceDictionary xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+                    xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+                    xmlns:local="clr-namespace:DesktopOrganizer">
+    <!-- Explicit keys only: a window opts in by merging this dictionary. -->
+    <SolidColorBrush x:Key="WarmDialogSurfaceBrush" Color="{x:Static local:WarmPaperTheme.PanelSurfaceColor}"/>
+    <SolidColorBrush x:Key="WarmDialogTextBrush" Color="{x:Static local:WarmPaperTheme.PrimaryTextColor}"/>
+    <SolidColorBrush x:Key="WarmDialogSecondaryTextBrush" Color="{x:Static local:WarmPaperTheme.SecondaryTextColor}"/>
+    <SolidColorBrush x:Key="WarmDialogBorderBrush" Color="{x:Static local:WarmPaperTheme.BorderColor}"/>
+    <SolidColorBrush x:Key="WarmDialogAccentBrush" Color="{x:Static local:WarmPaperTheme.SageAccentColor}"/>
+    <SolidColorBrush x:Key="WarmDialogHeaderBrush" Color="{x:Static local:WarmPaperTheme.HeaderSurfaceColor}"/>
+    <SolidColorBrush x:Key="WarmDialogMutedBrush" Color="{x:Static local:WarmPaperTheme.MutedTextColor}"/>
+    <SolidColorBrush x:Key="WarmDialogHoverBrush" Color="{x:Static local:WarmPaperTheme.WarmHoverColor}"/>
+    <SolidColorBrush x:Key="WarmDialogPressedBrush" Color="{x:Static local:WarmPaperTheme.WarmPressedColor}"/>
+    <SolidColorBrush x:Key="WarmDialogSelectedBrush" Color="{x:Static local:WarmPaperTheme.SageSoftColor}"/>
+    <Style x:Key="WarmDialogFocusVisualStyle">
+        <Setter Property="Control.Template">
+            <Setter.Value>
+                <ControlTemplate>
+                    <Rectangle Stroke="{StaticResource WarmDialogTextBrush}" StrokeThickness="2" StrokeDashArray="2,1" Margin="2" SnapsToDevicePixels="True"/>
+                </ControlTemplate>
+            </Setter.Value>
+        </Setter>
+    </Style>
+    <Style x:Key="WarmDialogWindowStyle" TargetType="Window">
+        <Setter Property="Background" Value="{StaticResource WarmDialogSurfaceBrush}"/>
+        <Setter Property="Foreground" Value="{StaticResource WarmDialogTextBrush}"/>
+        <Setter Property="FontFamily" Value="Microsoft YaHei UI"/>
+        <Setter Property="FontSize" Value="12"/>
+        <Setter Property="UseLayoutRounding" Value="True"/>
+        <Setter Property="SnapsToDevicePixels" Value="True"/>
+    </Style>
+    <Style x:Key="WarmDialogSectionHeadingStyle" TargetType="TextBlock">
+        <Setter Property="FontSize" Value="14"/>
+        <Setter Property="FontWeight" Value="SemiBold"/>
+        <Setter Property="Foreground" Value="{StaticResource WarmDialogTextBrush}"/>
+    </Style>
+    <Style x:Key="WarmDialogCardStyle" TargetType="Border">
+        <Setter Property="Background" Value="{StaticResource WarmDialogHeaderBrush}"/>
+        <Setter Property="BorderBrush" Value="{StaticResource WarmDialogBorderBrush}"/>
+        <Setter Property="BorderThickness" Value="1"/>
+        <Setter Property="CornerRadius" Value="10"/>
+        <Setter Property="Padding" Value="12"/>
+    </Style>
+    <Style x:Key="WarmDialogSecondaryButtonStyle" TargetType="Button">
+        <Setter Property="Background" Value="{StaticResource WarmDialogSurfaceBrush}"/>
+        <Setter Property="Foreground" Value="{StaticResource WarmDialogTextBrush}"/>
+        <Setter Property="BorderBrush" Value="{StaticResource WarmDialogBorderBrush}"/>
+        <Setter Property="BorderThickness" Value="1"/>
+        <Setter Property="Padding" Value="10,6"/>
+        <Setter Property="MinHeight" Value="32"/>
+        <Setter Property="FocusVisualStyle" Value="{StaticResource WarmDialogFocusVisualStyle}"/>
+        <Setter Property="Template">
+            <Setter.Value>
+                <ControlTemplate TargetType="Button">
+                    <Border x:Name="Chrome" Background="{TemplateBinding Background}" BorderBrush="{TemplateBinding BorderBrush}" BorderThickness="{TemplateBinding BorderThickness}" CornerRadius="7" Padding="{TemplateBinding Padding}">
+                        <ContentPresenter HorizontalAlignment="Center" VerticalAlignment="Center" RecognizesAccessKey="True"/>
+                    </Border>
+                    <ControlTemplate.Triggers>
+                        <Trigger Property="IsMouseOver" Value="True"><Setter TargetName="Chrome" Property="Background" Value="{StaticResource WarmDialogHoverBrush}"/></Trigger>
+                        <Trigger Property="IsPressed" Value="True"><Setter TargetName="Chrome" Property="Background" Value="{StaticResource WarmDialogPressedBrush}"/></Trigger>
+                        <Trigger Property="IsKeyboardFocused" Value="True"><Setter TargetName="Chrome" Property="BorderBrush" Value="{StaticResource WarmDialogTextBrush}"/><Setter TargetName="Chrome" Property="BorderThickness" Value="2"/></Trigger>
+                        <Trigger Property="IsEnabled" Value="False"><Setter Property="Opacity" Value="0.5"/></Trigger>
+                    </ControlTemplate.Triggers>
+                </ControlTemplate>
+            </Setter.Value>
+        </Setter>
+    </Style>
+    <Style x:Key="WarmDialogPrimaryButtonStyle" TargetType="Button" BasedOn="{StaticResource WarmDialogSecondaryButtonStyle}">
+        <Setter Property="Background" Value="{StaticResource WarmDialogSelectedBrush}"/>
+        <Setter Property="BorderBrush" Value="{StaticResource WarmDialogAccentBrush}"/>
+        <Setter Property="FontWeight" Value="SemiBold"/>
+    </Style>
+    <Style x:Key="WarmDialogDangerButtonStyle" TargetType="Button" BasedOn="{StaticResource WarmDialogSecondaryButtonStyle}">
+        <Setter Property="Foreground" Value="#FF854D3A"/>
+    </Style>
+    <Style x:Key="WarmDialogTextBoxStyle" TargetType="TextBox">
+        <Setter Property="Background" Value="{StaticResource WarmDialogSurfaceBrush}"/>
+        <Setter Property="Foreground" Value="{StaticResource WarmDialogTextBrush}"/>
+        <Setter Property="BorderBrush" Value="{StaticResource WarmDialogBorderBrush}"/>
+        <Setter Property="Padding" Value="8,5"/>
+        <Setter Property="MinHeight" Value="32"/>
+        <Setter Property="VerticalContentAlignment" Value="Center"/>
+        <Setter Property="FocusVisualStyle" Value="{StaticResource WarmDialogFocusVisualStyle}"/>
+        <Style.Triggers><Trigger Property="IsKeyboardFocusWithin" Value="True"><Setter Property="BorderBrush" Value="{StaticResource WarmDialogTextBrush}"/><Setter Property="BorderThickness" Value="2"/></Trigger></Style.Triggers>
+    </Style>
+    <Style x:Key="WarmDialogComboBoxStyle" TargetType="ComboBox">
+        <Setter Property="Background" Value="{StaticResource WarmDialogSurfaceBrush}"/>
+        <Setter Property="Foreground" Value="{StaticResource WarmDialogTextBrush}"/>
+        <Setter Property="BorderBrush" Value="{StaticResource WarmDialogBorderBrush}"/>
+        <Setter Property="Padding" Value="7,5"/>
+        <Setter Property="MinHeight" Value="32"/>
+        <Setter Property="FocusVisualStyle" Value="{StaticResource WarmDialogFocusVisualStyle}"/>
+        <Style.Triggers><Trigger Property="IsKeyboardFocusWithin" Value="True"><Setter Property="BorderBrush" Value="{StaticResource WarmDialogTextBrush}"/><Setter Property="BorderThickness" Value="2"/></Trigger></Style.Triggers>
+    </Style>
+    <Style x:Key="WarmDialogListItemStyle" TargetType="ListBoxItem">
+        <Setter Property="HorizontalContentAlignment" Value="Stretch"/>
+        <Setter Property="Padding" Value="7,4"/>
+        <Setter Property="Margin" Value="2"/>
+        <Setter Property="FocusVisualStyle" Value="{StaticResource WarmDialogFocusVisualStyle}"/>
+        <Setter Property="Template">
+            <Setter.Value>
+                <ControlTemplate TargetType="ListBoxItem">
+                    <Border x:Name="Chrome" Padding="{TemplateBinding Padding}" Background="Transparent" BorderBrush="Transparent" BorderThickness="2" CornerRadius="7"><ContentPresenter/></Border>
+                    <ControlTemplate.Triggers>
+                        <Trigger Property="IsMouseOver" Value="True"><Setter TargetName="Chrome" Property="Background" Value="{StaticResource WarmDialogHoverBrush}"/></Trigger>
+                        <Trigger Property="IsSelected" Value="True"><Setter TargetName="Chrome" Property="Background" Value="{StaticResource WarmDialogSelectedBrush}"/></Trigger>
+                        <Trigger Property="IsKeyboardFocusWithin" Value="True"><Setter TargetName="Chrome" Property="BorderBrush" Value="{StaticResource WarmDialogTextBrush}"/></Trigger>
+                    </ControlTemplate.Triggers>
+                </ControlTemplate>
+            </Setter.Value>
+        </Setter>
+    </Style>
+    <Style x:Key="WarmDialogListBoxStyle" TargetType="ListBox">
+        <Setter Property="Background" Value="{StaticResource WarmDialogSurfaceBrush}"/>
+        <Setter Property="Foreground" Value="{StaticResource WarmDialogTextBrush}"/>
+        <Setter Property="BorderBrush" Value="{StaticResource WarmDialogBorderBrush}"/>
+        <Setter Property="BorderThickness" Value="1"/>
+        <Setter Property="Padding" Value="3"/>
+        <Setter Property="ItemContainerStyle" Value="{StaticResource WarmDialogListItemStyle}"/>
+        <Setter Property="ScrollViewer.HorizontalScrollBarVisibility" Value="Disabled"/>
+        <Setter Property="ScrollViewer.VerticalScrollBarVisibility" Value="Auto"/>
+        <Setter Property="FocusVisualStyle" Value="{StaticResource WarmDialogFocusVisualStyle}"/>
+    </Style>
+    <!-- Explicit opt-in for the two sound choices; no operating-system gradient chrome. -->
+    <Style x:Key="WarmSoundSelectorStyle" TargetType="ComboBox" BasedOn="{StaticResource WarmDialogComboBoxStyle}">
+        <Setter Property="FontSize" Value="12"/>
+        <Setter Property="FontWeight" Value="Normal"/>
+        <Setter Property="Foreground" Value="#FF3F5E46"/>
+        <Setter Property="Background" Value="#FFF4F7F1"/>
+        <Setter Property="BorderBrush" Value="#FFB7CBB8"/>
+        <Setter Property="BorderThickness" Value="1"/>
+        <Setter Property="MinHeight" Value="32"/>
+        <Setter Property="MaxDropDownHeight" Value="240"/>
+        <Setter Property="HorizontalContentAlignment" Value="Stretch"/>
+        <Setter Property="ItemContainerStyle">
+            <Setter.Value>
+                <Style TargetType="ComboBoxItem">
+                    <Setter Property="Padding" Value="10,7"/>
+                    <Setter Property="Foreground" Value="#FF3F5E46"/>
+                    <Setter Property="FontWeight" Value="Normal"/>
+                    <Setter Property="HorizontalContentAlignment" Value="Stretch"/>
+                    <Setter Property="Template">
+                        <Setter.Value>
+                            <ControlTemplate TargetType="ComboBoxItem">
+                                <Border x:Name="ItemSurface" Padding="{TemplateBinding Padding}" Margin="2,1" CornerRadius="5" Background="Transparent">
+                                    <ContentPresenter/>
+                                </Border>
+                                <ControlTemplate.Triggers>
+                                    <Trigger Property="IsHighlighted" Value="True"><Setter TargetName="ItemSurface" Property="Background" Value="#FFE5EDE1"/></Trigger>
+                                    <Trigger Property="IsSelected" Value="True"><Setter TargetName="ItemSurface" Property="Background" Value="#FFDCE8D8"/></Trigger>
+                                    <Trigger Property="IsEnabled" Value="False"><Setter Property="Opacity" Value="0.5"/></Trigger>
+                                </ControlTemplate.Triggers>
+                            </ControlTemplate>
+                        </Setter.Value>
+                    </Setter>
+                </Style>
+            </Setter.Value>
+        </Setter>
+        <Setter Property="Template">
+            <Setter.Value>
+                <ControlTemplate TargetType="ComboBox">
+                    <Grid>
+                        <Border x:Name="SoundSurface" Background="{TemplateBinding Background}" BorderBrush="{TemplateBinding BorderBrush}"
+                                BorderThickness="{TemplateBinding BorderThickness}" CornerRadius="7"/>
+                        <ToggleButton x:Name="SoundDropDownToggle" Focusable="False" ClickMode="Press"
+                                      IsChecked="{Binding IsDropDownOpen, RelativeSource={RelativeSource TemplatedParent}, Mode=TwoWay}">
+                            <ToggleButton.Template>
+                                <ControlTemplate TargetType="ToggleButton"><Border Background="Transparent"/></ControlTemplate>
+                            </ToggleButton.Template>
+                        </ToggleButton>
+                        <ContentPresenter Content="{TemplateBinding SelectionBoxItem}" ContentTemplate="{TemplateBinding SelectionBoxItemTemplate}"
+                                          ContentTemplateSelector="{TemplateBinding ItemTemplateSelector}" IsHitTestVisible="False"
+                                          Margin="11,5,30,5" VerticalAlignment="Center" HorizontalAlignment="Left"/>
+                        <Path Data="M 0,0 L 4,4 L 8,0" Stroke="#FF68806B" StrokeThickness="1.5"
+                              StrokeStartLineCap="Round" StrokeEndLineCap="Round" HorizontalAlignment="Right" VerticalAlignment="Center"
+                              Margin="0,0,12,0" IsHitTestVisible="False"/>
+                        <Popup x:Name="PART_Popup" Placement="Bottom" AllowsTransparency="True" Focusable="False"
+                               IsOpen="{TemplateBinding IsDropDownOpen}" PopupAnimation="None">
+                            <Border Background="#FFF8FAF5" BorderBrush="#FFB7CBB8" BorderThickness="1" CornerRadius="8" Padding="3"
+                                    MinWidth="{Binding ActualWidth, RelativeSource={RelativeSource TemplatedParent}}" Margin="0,3,0,0">
+                                <ScrollViewer CanContentScroll="True" MaxHeight="{TemplateBinding MaxDropDownHeight}" VerticalScrollBarVisibility="Auto">
+                                    <ItemsPresenter KeyboardNavigation.DirectionalNavigation="Contained"/>
+                                </ScrollViewer>
+                            </Border>
+                        </Popup>
+                    </Grid>
+                    <ControlTemplate.Triggers>
+                        <Trigger Property="IsMouseOver" Value="True"><Setter TargetName="SoundSurface" Property="Background" Value="#FFFAFCF7"/><Setter TargetName="SoundSurface" Property="BorderBrush" Value="#FF8DA98F"/></Trigger>
+                        <Trigger Property="IsKeyboardFocusWithin" Value="True"><Setter TargetName="SoundSurface" Property="BorderBrush" Value="#FF628067"/><Setter TargetName="SoundSurface" Property="BorderThickness" Value="2"/></Trigger>
+                        <Trigger Property="IsDropDownOpen" Value="True"><Setter TargetName="SoundSurface" Property="BorderBrush" Value="#FF628067"/></Trigger>
+                        <Trigger Property="IsEnabled" Value="False"><Setter Property="Opacity" Value="0.5"/></Trigger>
+                    </ControlTemplate.Triggers>
+                </ControlTemplate>
+            </Setter.Value>
+        </Setter>
+    </Style>
+</ResourceDictionary>
