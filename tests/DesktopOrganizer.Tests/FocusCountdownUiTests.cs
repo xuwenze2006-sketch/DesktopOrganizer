@@ -74,7 +74,7 @@ public sealed class FocusCountdownUiTests
             Assert.IsFalse((bool)typeof(MainWindow).GetField("_layoutDirty", BindingFlags.Instance | BindingFlags.NonPublic)!.GetValue(window)!);
             // Only an explicit action from the completed view returns to duration settings.
             Click(window.FocusResetButton);
-            Assert.AreEqual("30:00", window.FocusTimeText.Text);
+            Assert.AreEqual("25:00", window.FocusTimeText.Text);
             Assert.AreEqual(Visibility.Collapsed, window.FocusCompletionActions.Visibility);
             Assert.AreEqual(Visibility.Visible, window.FocusCustomControls.Visibility);
         }
@@ -107,7 +107,7 @@ public sealed class FocusCountdownUiTests
             window.RefreshFocusCountdown();
             Assert.AreEqual(1, sounds);
             Click(window.FocusNextFocusButton);
-            Assert.AreEqual(rest ? "30:00" : "25:00", window.FocusTimeText.Text);
+            Assert.AreEqual(rest ? "25:00" : "25:00", window.FocusTimeText.Text);
             Assert.AreEqual(Visibility.Collapsed, window.FocusCompletionActions.Visibility);
         }
         finally { window.DisposeFocusCountdown(); }
@@ -255,6 +255,7 @@ public sealed class FocusCountdownUiTests
             window.ControlPanel.Visibility = Visibility.Visible;
             Click(window.PanelExpanderButton);
             window.ControlPanelTabs.SelectedItem = window.FocusCommandTab;
+            window.FocusSettingsExpander.IsExpanded = true;
             if (state is "sound-enabled" or "sound-failed")
             {
                 window.FocusSoundSelector.SelectedIndex = 4; // Longest option name.
@@ -300,8 +301,9 @@ public sealed class FocusCountdownUiTests
             Assert.AreEqual(438d, panel.ActualWidth, 1,
                 $"visibility={panel.Visibility}; visible={panel.IsVisible}; desired={panel.DesiredSize}; render={panel.RenderSize}; parent={panel.Parent}; expanded={window.ExpandedCommands.Visibility}; margin={panel.Margin}");
             bool idle = state is "idle" or "idle-long" or "sound-enabled" or "sound-failed";
-            // Separate focus/break sound choices add 62px without squeezing timer/action rows.
-            Assert.IsTrue(panel.ActualHeight <= (idle ? 416 : 454));
+            // Settings grow naturally, while a bounded viewport keeps the card reachable.
+            Assert.IsTrue(window.FocusCardScroll.ActualHeight <= window.FocusCardScroll.MaxHeight + 1);
+            Assert.IsTrue(window.FocusCardScroll.ViewportHeight > 0);
             bool completed = state is "completed" or "break" or "custom-completed";
             Assert.AreEqual(idle ? Visibility.Visible : Visibility.Collapsed, window.FocusPresets.Visibility);
             Assert.AreEqual(idle ? Visibility.Visible : Visibility.Collapsed, window.FocusCustomControls.Visibility);
@@ -347,7 +349,7 @@ public sealed class FocusCountdownUiTests
             {
                 Assert.IsTrue(window.FocusDurationSlider.ActualWidth >= 100);
                 Assert.IsTrue(Bounds(window.Focus25Button, panel).Bottom <= Bounds(window.FocusCustomControls, panel).Top);
-                Assert.IsTrue(Bounds(window.FocusCustomControls, panel).Bottom <= Bounds(window.FocusTotalText, panel).Top);
+                Assert.IsTrue(Bounds(window.FocusTotalText, panel).Bottom <= Bounds(window.Focus25Button, panel).Top);
             }
             if (completed)
                 Assert.IsTrue(Bounds(window.FocusRoundDetails, panel).Bottom <= Bounds(window.FocusCompletionActions, panel).Top);

@@ -743,6 +743,11 @@ namespace DesktopOrganizer
             SaveLayoutNow();
             RestoreDesktopState();
 
+            // Desktop restoration must not wait for storage; pending records already have
+            // a recovery checkpoint. Bound the final background flush after restoration.
+            if (!_focusWorkspace.FlushAsync().Wait(TimeSpan.FromSeconds(2)))
+                _diagnostics.Log("WARN focus-workspace final flush exceeded two seconds; recovery checkpoint retained");
+
             lock (_externalEventLock)
             {
                 _pendingExternalWindowHandle = IntPtr.Zero;

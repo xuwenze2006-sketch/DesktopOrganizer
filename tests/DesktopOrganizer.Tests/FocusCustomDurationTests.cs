@@ -125,10 +125,10 @@ public sealed class FocusCustomDurationTests
         window.DisposeFocusCountdown();
         Click(window.FocusCustomStartButton);
         Click(window.FocusMoreButton);
-        Assert.AreEqual("30:00", window.FocusTimeText.Text);
-        Assert.AreEqual(30d, window.FocusDurationSlider.Value);
+        Assert.AreEqual("25:00", window.FocusTimeText.Text);
+        Assert.AreEqual(25d, window.FocusDurationSlider.Value);
         window.FocusDurationSlider.Value = 60;
-        Assert.AreEqual("30 分钟", window.FocusCustomMinutesText.Text);
+        Assert.AreEqual("25 分钟", window.FocusCustomMinutesText.Text);
     }
 
     private static void Click(Button button) => button.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
@@ -143,13 +143,13 @@ public sealed class FocusCustomDurationTests
         try
         {
             Click(window.FocusCustomStartButton);
-            Assert.AreEqual("预计今天 08:30 结束", window.FocusEndTimeText.Text);
+            Assert.AreEqual("预计今天 08:25 结束", window.FocusEndTimeText.Text);
             clock.UtcNow = clock.UtcNow.AddHours(1); // 单调时钟保持不变。
             TimeZoneInfo previousLocal = TimeZoneInfo.Local;
             object[] arguments = [IntPtr.Zero, message, IntPtr.Zero, IntPtr.Zero, false];
             typeof(MainWindow).GetMethod("WindowProc", BindingFlags.Instance | BindingFlags.NonPublic)!.Invoke(window, arguments);
-            Assert.AreEqual(shouldRefresh ? "预计今天 09:30 结束" : "预计今天 08:30 结束", window.FocusEndTimeText.Text);
-            Assert.AreEqual("30:00", window.FocusTimeText.Text);
+            Assert.AreEqual(shouldRefresh ? "预计今天 09:25 结束" : "预计今天 08:25 结束", window.FocusEndTimeText.Text);
+            Assert.AreEqual("25:00", window.FocusTimeText.Text);
             Assert.AreEqual(!shouldRefresh, ReferenceEquals(previousLocal, TimeZoneInfo.Local));
             Assert.IsFalse((bool)arguments[4], "时间通知仍应交给后续窗口处理器。");
         }

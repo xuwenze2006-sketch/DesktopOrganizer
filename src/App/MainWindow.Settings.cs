@@ -837,6 +837,8 @@ namespace DesktopOrganizer
                 !_isEditingFocusDuration &&
                 !_focusTimerDisposed &&
                 !_isChoosingFocusSound &&
+                FocusSettingsExpander.IsExpanded != true &&
+                !FocusTimerCard.IsKeyboardFocusWithin &&
                 _commandsExpanded &&
                 ControlPanel.Visibility == Visibility.Visible &&
                 !ControlPanel.IsMouseOver &&
@@ -853,6 +855,8 @@ namespace DesktopOrganizer
                 !_isEditingFocusDuration &&
                 !_focusTimerDisposed &&
                 !_isChoosingFocusSound &&
+                FocusSettingsExpander.IsExpanded != true &&
+                !FocusTimerCard.IsKeyboardFocusWithin &&
                 _commandsExpanded &&
                 ControlPanel.Visibility == Visibility.Visible &&
                 !ControlPanel.IsMouseOver &&

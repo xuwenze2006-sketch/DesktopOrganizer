@@ -281,9 +281,11 @@ namespace DesktopOrganizer
         {
         }
 
-        internal static MainWindow CreateForStartup(bool startQuietly) => new(startQuietly, new FocusSoundPlayer());
+        internal static MainWindow CreateForStartup(bool startQuietly, IFocusWorkspaceStore? focusWorkspaceStore = null) =>
+            new(startQuietly, new FocusSoundPlayer(), focusWorkspaceStore);
 
-        private MainWindow(bool startQuietly, FocusSoundPlayer player) : this(startQuietly)
+        private MainWindow(bool startQuietly, FocusSoundPlayer player, IFocusWorkspaceStore? focusWorkspaceStore = null)
+            : this(startQuietly, focusWorkspaceStore: focusWorkspaceStore)
         {
             _focusSoundPlayer = player;
             _playFocusSound = player.Play;
@@ -292,7 +294,8 @@ namespace DesktopOrganizer
         internal MainWindow(bool startQuietly, Action<string>? backgroundLayoutWriter = null,
             DesktopPathResolver? desktopPathResolver = null, IDesktopFileClipboard? desktopFileClipboard = null,
             TimeProvider? focusTimeProvider = null, Action<string>? writeClipboardText = null,
-            Action? playFocusSound = null, Action<FocusSoundKind>? playSelectedFocusSound = null)
+            Action? playFocusSound = null, Action<FocusSoundKind>? playSelectedFocusSound = null,
+            IFocusWorkspaceStore? focusWorkspaceStore = null)
         {
             _startQuietly = startQuietly;
             _desktopPathResolver = desktopPathResolver ?? new DesktopPathResolver();
@@ -358,12 +361,17 @@ namespace DesktopOrganizer
             _groupPeekCloseTimer.Tick += GroupPeekCloseTimer_Tick;
 
             _focusCountdown = new FocusCountdown(focusTimeProvider);
+            _focusWorkspace = new FocusWorkspaceController(_focusCountdown,
+                focusWorkspaceStore ?? new MemoryFocusWorkspaceStore(), focusTimeProvider,
+                new DispatcherSynchronizationContext(Dispatcher));
+            _focusClock = focusTimeProvider ?? TimeProvider.System;
             _focusCountdown.Completed += FocusCountdown_Completed;
             _focusTimer = new DispatcherTimer(DispatcherPriority.Background)
             {
                 Interval = TimeSpan.FromSeconds(1)
             };
             _focusTimer.Tick += FocusTimer_Tick;
+            InitializeFocusWorkspace();
             FocusDurationSlider.ValueChanged += FocusDurationSlider_ValueChanged;
             UpdateFocusDurationSelection();
             RefreshFocusCountdown();

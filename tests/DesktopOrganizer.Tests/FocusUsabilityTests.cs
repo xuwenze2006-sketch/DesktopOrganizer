@@ -141,7 +141,7 @@ public sealed class FocusUsabilityTests
             Assert.IsFalse(Find<Button>(window, "FocusDurationEditButton").Focusable);
             Edit(window, dialog =>
             {
-                Assert.AreEqual("30", Find<TextBox>(dialog, "InputBox").Text);
+                Assert.AreEqual("25", Find<TextBox>(dialog, "InputBox").Text);
                 Find<TextBox>(dialog, "InputBox").Text = text;
                 Assert.IsTrue(Find<Button>(dialog, "OkButton").IsEnabled);
                 SetResult(dialog, text.Trim());
@@ -182,8 +182,8 @@ public sealed class FocusUsabilityTests
                 Assert.AreEqual(Visibility.Collapsed, Find<TextBlock>(dialog, "ValidationText").Visibility);
                 return false;
             });
-            Assert.AreEqual(30d, window.FocusDurationSlider.Value);
-            Assert.AreEqual("30:00", window.FocusTimeText.Text);
+            Assert.AreEqual(25d, window.FocusDurationSlider.Value);
+            Assert.AreEqual("25:00", window.FocusTimeText.Text);
         }
         finally { window.DisposeFocusCountdown(); }
     }
@@ -209,8 +209,8 @@ public sealed class FocusUsabilityTests
                     .GetField("_isClosing", BindingFlags.Instance | BindingFlags.NonPublic)!.SetValue(window, true);
                 return change != "cancel";
             });
-            Assert.AreEqual(30d, window.FocusDurationSlider.Value);
-            Assert.AreEqual(change is "running" or "paused" ? "25:00" : "30:00", window.FocusTimeText.Text);
+            Assert.AreEqual(25d, window.FocusDurationSlider.Value);
+            Assert.AreEqual(change is "running" or "paused" ? "25:00" : "25:00", window.FocusTimeText.Text);
         }
         finally { window.DisposeFocusCountdown(); }
     }
@@ -255,7 +255,7 @@ public sealed class FocusUsabilityTests
                 return accepted;
             });
             Assert.AreEqual(Visibility.Visible, window.ExpandedCommands.Visibility);
-            Assert.AreEqual(accepted ? 97d : 30d, window.FocusDurationSlider.Value);
+            Assert.AreEqual(accepted ? 97d : 25d, window.FocusDurationSlider.Value);
             Assert.AreEqual(Visibility.Visible, window.FocusCustomStartButton.Visibility);
             Assert.AreEqual(Visibility.Collapsed, window.FocusStatusButton.Visibility);
             Assert.IsFalse(LayoutDirty(window));
@@ -305,7 +305,7 @@ public sealed class FocusUsabilityTests
             });
             Assert.IsFalse(CollapseTimer(window).IsEnabled);
             if (change == "hidden") Assert.AreEqual(Visibility.Collapsed, window.ControlPanel.Visibility);
-            Assert.AreEqual(30d, window.FocusDurationSlider.Value);
+            Assert.AreEqual(25d, window.FocusDurationSlider.Value);
         }
         finally { CollapseTimer(window).Stop(); window.DisposeFocusCountdown(); }
     }

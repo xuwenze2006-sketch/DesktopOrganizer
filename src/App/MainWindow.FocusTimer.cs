@@ -57,8 +57,11 @@ public partial class MainWindow
 
     private int SelectedFocusMinutes => (int)Math.Round(FocusDurationSlider.Value);
 
-    private void FocusDurationSlider_ValueChanged(object sender, RoutedPropertyChangedEventArgs<double> e) =>
+    private void FocusDurationSlider_ValueChanged(object sender, RoutedPropertyChangedEventArgs<double> e)
+    {
         UpdateFocusDurationSelection();
+        QueueFocusPreferencesSave();
+    }
 
     private void UpdateFocusDurationSelection()
     {
@@ -117,14 +120,14 @@ public partial class MainWindow
     private void FocusPreset_Click(object sender, RoutedEventArgs e)
     {
         if (_isClosing || _focusTimerDisposed || sender is not Button button) return;
-        int minutes = ReferenceEquals(button, FocusBreakButton) ? 5 :
+        int minutes = ReferenceEquals(button, FocusBreakButton) ? _focusWorkspace.State.RestMinutes :
             ReferenceEquals(button, Focus45Button) ? 45 : 25;
         StartFocusRound(minutes, ReferenceEquals(button, FocusBreakButton));
     }
 
     private void StartFocusRound(int minutes, bool isBreak)
     {
-        if (_focusCountdown.Start(minutes, isBreak) && !isBreak) _lastFocusMinutes = minutes;
+        if (_focusWorkspace.Start(minutes, isBreak) && !isBreak) _lastFocusMinutes = minutes;
         RefreshFocusCountdown();
     }
 
@@ -137,7 +140,7 @@ public partial class MainWindow
     private void FocusNextBreak_Click(object sender, RoutedEventArgs e)
     {
         if (_isClosing || _focusTimerDisposed || _focusCountdown.State != FocusCountdownState.Completed || _focusCountdown.IsBreak) return;
-        StartFocusRound(5, isBreak: true);
+        StartFocusRound(_focusWorkspace.State.RestMinutes, isBreak: true);
     }
 
     private static string FormatFocusTime(TimeSpan time)
@@ -150,7 +153,7 @@ public partial class MainWindow
     {
         if (_isClosing || _focusTimerDisposed) return;
         if (_focusEndConfirmation) _focusEndConfirmation = false;
-        else _focusCountdown.PauseOrResume();
+        else _focusWorkspace.PauseOrResume();
         RefreshFocusCountdown();
     }
 
@@ -159,15 +162,15 @@ public partial class MainWindow
         if (_isClosing || _focusTimerDisposed ||
             _focusCountdown.State is not (FocusCountdownState.Running or FocusCountdownState.Paused)) return;
         _focusEndConfirmation = false;
-        _focusCountdown.PauseOrResume();
+        _focusWorkspace.PauseOrResume();
         RefreshFocusCountdown();
     }
 
     private void FocusSkipBreak_Click(object sender, RoutedEventArgs e)
     {
-        if (_isClosing || _focusTimerDisposed || _focusEndConfirmation || !_focusCountdown.IsBreak ||
+        if (_isClosing || _focusTimerDisposed || _focusWorkspace.IsBusy || _focusEndConfirmation || !_focusCountdown.IsBreak ||
             _focusCountdown.State is not (FocusCountdownState.Running or FocusCountdownState.Paused)) return;
-        _focusCountdown.Reset();
+        _focusWorkspace.Reset();
         StartFocusRound(_lastFocusMinutes ?? SelectedFocusMinutes, isBreak: false);
     }
 
@@ -175,14 +178,14 @@ public partial class MainWindow
     {
         if (_isClosing || _focusTimerDisposed) return;
         bool wasCompleted = _focusCountdown.State == FocusCountdownState.Completed;
-        _focusCountdown.Refresh();
+        _focusWorkspace.Refresh();
         if ((_focusCountdown.State is FocusCountdownState.Running or FocusCountdownState.Paused) && !_focusEndConfirmation)
             _focusEndConfirmation = true;
         else if (_focusCountdown.State != FocusCountdownState.Idle)
         {
             _focusEndConfirmation = false;
             // 结束本轮时自然完成优先；只有完成页的“另选时长”才清掉完成状态。
-            _focusCountdown.Reset(preserveCompletion: !wasCompleted);
+            _focusWorkspace.Reset(preserveCompletion: !wasCompleted);
         }
         RefreshFocusCountdown();
     }
@@ -200,7 +203,13 @@ public partial class MainWindow
     internal void RefreshFocusCountdown()
     {
         if (_isClosing || _focusTimerDisposed) return;
-        _focusCountdown.Refresh();
+        _focusWorkspace.Refresh();
+        RenderFocusCountdown();
+    }
+
+    private void RenderFocusCountdown()
+    {
+        if (_isClosing || _focusTimerDisposed) return;
         FocusCountdownState state = _focusCountdown.State;
         bool active = state is FocusCountdownState.Running or FocusCountdownState.Paused;
         bool completed = state == FocusCountdownState.Completed;
@@ -247,8 +256,8 @@ public partial class MainWindow
             _ => "选一段时间，给手头的事情一点专注。"
         };
         FocusProgress.Value = 100 * (1 - _focusCountdown.Remaining.TotalSeconds / _focusCountdown.Duration.TotalSeconds);
-        FocusPresets.IsEnabled = !active;
-        FocusCustomControls.IsEnabled = !active;
+        FocusPresets.IsEnabled = !active && _focusWorkspace.IsInitialized && !_focusWorkspace.IsBusy;
+        FocusCustomControls.IsEnabled = FocusPresets.IsEnabled;
         FocusPresets.Visibility = idle ? Visibility.Visible : Visibility.Collapsed;
         FocusCustomControls.Visibility = idle ? Visibility.Visible : Visibility.Collapsed;
         FocusPauseButton.IsEnabled = active;
@@ -270,9 +279,9 @@ public partial class MainWindow
         FocusResetButton.Margin = new Thickness(confirmEnd ? 0 : 4, 0, 0, 0);
         FocusStatusButton.Content = state switch
         {
-            FocusCountdownState.Paused => $"Ⅱ {kind}已暂停 · {_focusCountdown.DisplayTime}",
-            FocusCountdownState.Completed => isBreak ? "✓ 休息结束 · 开始下一轮" : "✓ 专注完成 · 休息一下",
-            _ => $"◷ {kind} {_focusCountdown.DisplayTime} · 查看"
+            FocusCountdownState.Paused => $"已暂停 · {_focusCountdown.DisplayTime}",
+            FocusCountdownState.Completed => isBreak ? "✓ 休息结束" : "✓ 专注完成",
+            _ => $"{kind} {_focusCountdown.DisplayTime}"
         };
         Visibility visibility = state == FocusCountdownState.Idle ? Visibility.Collapsed : Visibility.Visible;
         FocusStatusBar.Visibility = visibility;
@@ -283,12 +292,14 @@ public partial class MainWindow
         }
         // 隐藏控制条、暂停整理或切换页签不改变计时；仅运行状态需要刷新。
         _focusTimer.IsEnabled = state == FocusCountdownState.Running;
+        RenderFocusWorkspace();
     }
 
     internal void DisposeFocusCountdown()
     {
         if (_focusTimerDisposed) return;
         _focusTimerDisposed = true;
+        DisposeFocusWorkspace();
         _focusTimer.Stop();
         _focusCountdown.Completed -= FocusCountdown_Completed;
         _focusTimer.Tick -= FocusTimer_Tick;

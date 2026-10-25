@@ -73,7 +73,7 @@ public sealed class FocusFlowShortcutsTests
             Button quick = FindButton(window, "FocusQuickPauseButton");
             Assert.AreEqual(Visibility.Collapsed, quick.Visibility);
             Click(quick);
-            Assert.AreEqual("30:00", window.FocusTimeText.Text);
+            Assert.AreEqual("25:00", window.FocusTimeText.Text);
             Click(window.Focus25Button);
             clock.Advance(TimeSpan.FromMinutes(25));
             Click(quick);

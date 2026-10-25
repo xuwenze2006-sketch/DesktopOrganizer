@@ -22,7 +22,7 @@ public sealed class FocusSoundSelectionTests
             Assert.AreEqual(5, focus.Items.Count);
             Assert.AreEqual(5, rest.Items.Count);
             Assert.AreEqual(FocusSoundKind.SoftChime, ((ComboBoxItem)focus.SelectedItem).Tag);
-            Assert.AreEqual(FocusSoundKind.Arpeggio, ((ComboBoxItem)rest.SelectedItem).Tag);
+            Assert.AreEqual(FocusSoundKind.ClearBell, ((ComboBoxItem)rest.SelectedItem).Tag);
             Assert.AreEqual(false, window.FocusSoundToggle.IsChecked);
             Assert.IsFalse((bool)typeof(MainWindow).GetField("_layoutDirty", BindingFlags.Instance | BindingFlags.NonPublic)!.GetValue(window)!);
         }
@@ -51,7 +51,7 @@ public sealed class FocusSoundSelectionTests
     {
         var factory = typeof(MainWindow).GetMethod("CreateForStartup", BindingFlags.Static | BindingFlags.NonPublic);
         Assert.IsNotNull(factory, "The real startup path must use an owned typed sound player.");
-        var window = (MainWindow)factory.Invoke(null, [quiet])!;
+        var window = (MainWindow)factory.Invoke(null, [quiet, null])!;
         try
         {
             var player = typeof(MainWindow).GetField("_focusSoundPlayer", BindingFlags.Instance | BindingFlags.NonPublic)!.GetValue(window);
@@ -134,7 +134,7 @@ public sealed class FocusSoundSelectionTests
     }
 
     [STATestMethod]
-    public void ChangingChoices_IsSilentAndSessionOnly_AndLatestChoiceIsUsedAtCompletion()
+    public void ChangingChoices_IsSilent_AndSeparateMemoryWindowsHaveIndependentPreferences()
     {
         var clock = new ManualFocusTimeProvider();
         var played = new List<FocusSoundKind>();
@@ -165,7 +165,7 @@ public sealed class FocusSoundSelectionTests
             try
             {
                 Assert.AreEqual(0, nextWindow.FocusSoundSelector.SelectedIndex);
-                Assert.AreEqual(3, nextWindow.BreakSoundSelector.SelectedIndex);
+                Assert.AreEqual(1, nextWindow.BreakSoundSelector.SelectedIndex);
                 Assert.AreEqual(false, nextWindow.FocusSoundToggle.IsChecked);
             }
             finally { nextWindow.DisposeFocusCountdown(); }

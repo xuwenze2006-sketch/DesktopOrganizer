@@ -470,6 +470,7 @@ namespace DesktopOrganizer
         private void ClampControlPanelToCanvas()
         {
             Point position = GetControlPanelPosition();
+            ApplyFocusPanelBounds(_desktopGeometry.FindMonitorForPoint(position).WorkArea);
             SetControlPanelPosition(position.X, position.Y, updateLayout: true);
             PositionControlPanelRestoreButton();
         }

@@ -18,6 +18,10 @@
         PreviewKeyDown="MainWindow_PreviewKeyDown">
 
     <Window.Resources>
+        <ResourceDictionary>
+            <ResourceDictionary.MergedDictionaries>
+                <ResourceDictionary Source="/DesktopOrganizer;component/src/App/WarmDialogResources.xaml"/>
+            </ResourceDictionary.MergedDictionaries>
         <ContextMenu x:Key="DesktopPetMenu" x:Shared="False" Opened="DesktopPetMenu_Opened">
             <MenuItem Header="选择桌宠…" Click="DesktopPetPicker_Click"/>
             <Separator/>
@@ -592,6 +596,7 @@
             </Setter>
         </Style>
 
+        </ResourceDictionary>
     </Window.Resources>
 
     <Grid x:Name="RootGrid"
@@ -869,7 +874,18 @@
                             Style="{StaticResource CompactButton}"
                             Background="{StaticResource SelectedSurfaceBrush}"
                             Foreground="#FF4D6F53" Focusable="False"
-                            Click="FocusStatus_Click" ToolTip="查看专注计时、暂停或结束本轮"/>
+                            HorizontalContentAlignment="Stretch"
+                            Click="FocusStatus_Click" ToolTip="查看专注计时、暂停或结束本轮">
+                            <Button.ContentTemplate>
+                                <DataTemplate>
+                                    <DockPanel LastChildFill="True">
+                                        <TextBlock DockPanel.Dock="Right" Text="{Binding}" FontSize="11" VerticalAlignment="Center"/>
+                                        <TextBlock Text="{Binding Tag, RelativeSource={RelativeSource AncestorType=Button}}"
+                                                   TextTrimming="CharacterEllipsis" Margin="0,0,5,0" VerticalAlignment="Center"/>
+                                    </DockPanel>
+                                </DataTemplate>
+                            </Button.ContentTemplate>
+                        </Button>
                         <Button x:Name="FocusQuickPauseButton" Grid.Column="1" Margin="6,0,0,0"
                             Visibility="Collapsed" Content="暂停计时" MinWidth="80"
                             Style="{StaticResource CompactButton}" Focusable="False"
@@ -1155,12 +1171,21 @@
                             </TabItem>
                             <TabItem x:Name="FocusCommandTab" Header="专注"
                                      Style="{StaticResource PanelTabItemStyle}">
-                                <Border x:Name="FocusTimerCard" Height="304" Padding="12,8"
+                                <ScrollViewer x:Name="FocusCardScroll" VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Disabled" MaxHeight="520">
+                                <Border x:Name="FocusTimerCard" Padding="12,8"
                                         Background="{StaticResource SelectedSurfaceBrush}" CornerRadius="8">
+                                    <StackPanel>
+                                        <Grid Margin="0,0,0,8">
+                                            <Grid.ColumnDefinitions><ColumnDefinition Width="*"/><ColumnDefinition Width="Auto"/></Grid.ColumnDefinitions>
+                                            <TextBlock x:Name="FocusTargetText" Text="自由专注" TextTrimming="CharacterEllipsis"
+                                                       FontSize="13" FontWeight="SemiBold" VerticalAlignment="Center" Foreground="#FF4D6F53"/>
+                                            <Button x:Name="FocusWorkbenchButton" Grid.Column="1" Content="任务与记录" Margin="8,0,0,0"
+                                                    Style="{StaticResource CompactButton}" Click="FocusWorkbench_Click"/>
+                                        </Grid>
                                     <Grid>
                                         <Grid.RowDefinitions>
                                             <RowDefinition Height="Auto"/>
-                                            <RowDefinition Height="*"/>
+                                            <RowDefinition Height="Auto"/>
                                             <RowDefinition Height="Auto"/>
                                             <RowDefinition Height="Auto"/>
                                             <RowDefinition Height="Auto"/>
@@ -1189,14 +1214,9 @@
                                                              AutomationProperties.Name="本轮进度"/>
                                             </StackPanel>
                                         </Grid>
-                                        <UniformGrid x:Name="FocusPresets" Grid.Row="2" Columns="3">
-                                            <Button x:Name="Focus25Button" Content="专注 25 分钟" Margin="0,0,4,0"
-                                                    Style="{StaticResource CompactButton}" Click="FocusPreset_Click"/>
-                                            <Button x:Name="Focus45Button" Content="专注 45 分钟" Margin="0,0,4,0"
-                                                    Style="{StaticResource CompactButton}" Click="FocusPreset_Click"/>
-                                            <Button x:Name="FocusBreakButton" Content="休息 5 分钟"
-                                                    Style="{StaticResource CompactButton}" Click="FocusPreset_Click"/>
-                                        </UniformGrid>
+                                        <Button x:Name="FocusStartSelectedButton" Grid.Row="2" Content="开始专注" Margin="0,6,0,0"
+                                                Style="{StaticResource CompactButton}" Background="#FFF5F7F2" BorderBrush="#FFB7CBB8"
+                                                Foreground="#FF4D6F53" Click="FocusCustomStart_Click"/>
                                         <Grid x:Name="FocusRoundDetails" Grid.Row="2" Margin="0,6,0,4" Visibility="Collapsed">
                                             <Grid.ColumnDefinitions>
                                                 <ColumnDefinition Width="*"/>
@@ -1206,40 +1226,6 @@
                                                        Foreground="#FF4D6F53"/>
                                             <TextBlock x:Name="FocusElapsedText" Grid.Column="1" FontSize="11.5"
                                                        Foreground="{StaticResource SecondaryTextBrush}"/>
-                                        </Grid>
-                                        <Grid x:Name="FocusCustomControls" Grid.Row="3" Margin="0,6,0,0">
-                                            <Grid.ColumnDefinitions>
-                                                <ColumnDefinition Width="Auto"/>
-                                                <ColumnDefinition Width="*"/>
-                                                <ColumnDefinition Width="Auto"/>
-                                                <ColumnDefinition Width="68"/>
-                                                <ColumnDefinition Width="Auto"/>
-                                            </Grid.ColumnDefinitions>
-                                            <Button x:Name="FocusLessButton" Content="−" Width="28" Padding="0"
-                                                    Style="{StaticResource CompactButton}" Focusable="False"
-                                                    Click="FocusDurationStep_Click" ToolTip="减少 1 分钟"
-                                                    AutomationProperties.Name="减少 1 分钟"/>
-                                            <Slider x:Name="FocusDurationSlider" Grid.Column="1" Margin="7,0"
-                                                    Minimum="1" Maximum="180" Value="30" TickFrequency="1"
-                                                    IsSnapToTickEnabled="True" IsMoveToPointEnabled="True" SmallChange="1"
-                                                    VerticalAlignment="Center" Focusable="False"
-                                                    AutomationProperties.Name="自定义专注分钟数"
-                                                    ToolTip="拖动选择 1–180 分钟；点击右侧分钟数可直接输入"/>
-                                            <Button x:Name="FocusMoreButton" Grid.Column="2" Content="+" Width="28" Padding="0"
-                                                    Style="{StaticResource CompactButton}" Focusable="False"
-                                                    Click="FocusDurationStep_Click" ToolTip="增加 1 分钟"
-                                                    AutomationProperties.Name="增加 1 分钟"/>
-                                            <Button x:Name="FocusDurationEditButton" Grid.Column="3" Padding="3,0"
-                                                    Style="{StaticResource CompactButton}" Click="FocusDurationEdit_Click"
-                                                    Foreground="#FF4D6F53" Focusable="False"
-                                                    ToolTip="点击输入 1–180 分钟，确认后再点击“开始专注”"
-                                                    AutomationProperties.Name="输入专注分钟数">
-                                                <TextBlock x:Name="FocusCustomMinutesText" FontSize="12"
-                                                           TextDecorations="Underline" VerticalAlignment="Center"/>
-                                            </Button>
-                                            <Button x:Name="FocusCustomStartButton" Grid.Column="4" Content="开始专注" Padding="8,4"
-                                                    Style="{StaticResource CompactButton}" Click="FocusCustomStart_Click"
-                                                    ToolTip="按自定义时长开始一轮专注"/>
                                         </Grid>
                                         <TextBlock x:Name="FocusActivityHint" Grid.Row="3" Margin="0,6,0,0" Visibility="Collapsed"
                                                    FontSize="10.5" Foreground="{StaticResource MutedTextBrush}"/>
@@ -1286,11 +1272,56 @@
                                                         Style="{StaticResource CompactButton}" Click="FocusReset_Click"/>
                                             </Grid>
                                         </Grid>
-                                        <Grid Grid.Row="5" Margin="0,6,0,0">
+                                        <Expander x:Name="FocusSettingsExpander" Grid.Row="5" Margin="0,10,0,0" Header="时长与声音设置"
+                                                  IsExpanded="False" Expanded="FocusSettings_Changed" Collapsed="FocusSettings_Changed">
+                                            <StackPanel Margin="0,8,0,0">
+                                        <UniformGrid x:Name="FocusPresets" Columns="3">
+                                            <Button x:Name="Focus25Button" Content="专注 25 分钟" Margin="0,0,4,0"
+                                                    Style="{StaticResource CompactButton}" Click="FocusPreset_Click"/>
+                                            <Button x:Name="Focus45Button" Content="专注 45 分钟" Margin="0,0,4,0"
+                                                    Style="{StaticResource CompactButton}" Click="FocusPreset_Click"/>
+                                            <Button x:Name="FocusBreakButton" Content="休息 5 分钟"
+                                                    Style="{StaticResource CompactButton}" Click="FocusPreset_Click"/>
+                                        </UniformGrid>
+                                        <Grid x:Name="FocusCustomControls" Margin="0,6,0,0">
+                                            <Grid.ColumnDefinitions>
+                                                <ColumnDefinition Width="Auto"/>
+                                                <ColumnDefinition Width="*"/>
+                                                <ColumnDefinition Width="Auto"/>
+                                                <ColumnDefinition Width="68"/>
+                                                <ColumnDefinition Width="Auto"/>
+                                            </Grid.ColumnDefinitions>
+                                            <Button x:Name="FocusLessButton" Content="−" Width="28" Padding="0"
+                                                    Style="{StaticResource CompactButton}" Focusable="False"
+                                                    Click="FocusDurationStep_Click" ToolTip="减少 1 分钟"
+                                                    AutomationProperties.Name="减少 1 分钟"/>
+                                            <Slider x:Name="FocusDurationSlider" Grid.Column="1" Margin="7,0"
+                                                    Minimum="1" Maximum="180" Value="25" TickFrequency="1"
+                                                    IsSnapToTickEnabled="True" IsMoveToPointEnabled="True" SmallChange="1"
+                                                    VerticalAlignment="Center" Focusable="False"
+                                                    AutomationProperties.Name="自定义专注分钟数"
+                                                    ToolTip="拖动选择 1–180 分钟；点击右侧分钟数可直接输入"/>
+                                            <Button x:Name="FocusMoreButton" Grid.Column="2" Content="+" Width="28" Padding="0"
+                                                    Style="{StaticResource CompactButton}" Focusable="False"
+                                                    Click="FocusDurationStep_Click" ToolTip="增加 1 分钟"
+                                                    AutomationProperties.Name="增加 1 分钟"/>
+                                            <Button x:Name="FocusDurationEditButton" Grid.Column="3" Padding="3,0"
+                                                    Style="{StaticResource CompactButton}" Click="FocusDurationEdit_Click"
+                                                    Foreground="#FF4D6F53" Focusable="False"
+                                                    ToolTip="点击输入 1–180 分钟，确认后再点击“开始专注”"
+                                                    AutomationProperties.Name="输入专注分钟数">
+                                                <TextBlock x:Name="FocusCustomMinutesText" FontSize="12"
+                                                           TextDecorations="Underline" VerticalAlignment="Center"/>
+                                            </Button>
+                                            <Button x:Name="FocusCustomStartButton" Grid.Column="4" Content="开始专注" Padding="8,4"
+                                                    Style="{StaticResource CompactButton}" Click="FocusCustomStart_Click"
+                                                    ToolTip="按自定义时长开始一轮专注"/>
+                                        </Grid>
+                                        <Grid Margin="0,8,0,0">
                                             <Grid.RowDefinitions>
                                                 <RowDefinition Height="24"/>
-                                                <RowDefinition Height="30"/>
-                                                <RowDefinition Height="30"/>
+                                                <RowDefinition Height="40"/>
+                                                <RowDefinition Height="40"/>
                                             </Grid.RowDefinitions>
                                             <Grid.ColumnDefinitions>
                                                 <ColumnDefinition Width="Auto"/>
@@ -1304,8 +1335,7 @@
                                                        HorizontalAlignment="Right" VerticalAlignment="Center" Foreground="{StaticResource MutedTextBrush}"/>
                                             <TextBlock Grid.Row="1" Text="专注结束" FontSize="11" Margin="0,0,8,0" VerticalAlignment="Center"
                                                        Foreground="{StaticResource SecondaryTextBrush}"/>
-                                            <ComboBox x:Name="FocusSoundSelector" Grid.Row="1" Grid.Column="1" SelectedIndex="0" Margin="0,2" Padding="6,1"
-                                                      FontSize="11" Foreground="{StaticResource PrimaryTextBrush}"
+                                            <ComboBox Style="{StaticResource WarmSoundSelectorStyle}" x:Name="FocusSoundSelector" Grid.Row="1" Grid.Column="1" SelectedIndex="0" Margin="0,3"
                                                       AutomationProperties.Name="专注结束声音" ToolTip="选择专注自然结束时的声音；切换不会自动播放"
                                                       DropDownOpened="FocusSoundSelector_DropDownOpened" DropDownClosed="FocusSoundSelector_DropDownClosed">
                                                 <ComboBoxItem Content="柔和钟声" Tag="{x:Static local:FocusSoundKind.SoftChime}"/>
@@ -1314,13 +1344,12 @@
                                                 <ComboBoxItem Content="电子音阶" Tag="{x:Static local:FocusSoundKind.Arpeggio}"/>
                                                 <ComboBoxItem Content="系统提示音" Tag="{x:Static local:FocusSoundKind.System}"/>
                                             </ComboBox>
-                                            <Button x:Name="FocusSoundPreviewButton" Grid.Row="1" Grid.Column="2" Content="试听" Margin="6,0,0,0" Padding="6,2"
+                                            <Button x:Name="FocusSoundPreviewButton" Grid.Row="1" Grid.Column="2" Content="▷ 试听" Margin="8,3,0,3" Padding="9,3" Background="#FFF4F7F1" BorderBrush="#FFB7CBB8" Foreground="#FF4D6F53" FontWeight="Normal"
                                                     Style="{StaticResource CompactButton}" Click="FocusSoundPreview_Click" Focusable="False"
                                                     AutomationProperties.Name="试听专注结束声音" ToolTip="试听所选专注结束声音，不改变声音开关；音量跟随系统"/>
                                             <TextBlock Grid.Row="2" Text="休息结束" FontSize="11" Margin="0,0,8,0" VerticalAlignment="Center"
                                                        Foreground="{StaticResource SecondaryTextBrush}"/>
-                                            <ComboBox x:Name="BreakSoundSelector" Grid.Row="2" Grid.Column="1" SelectedIndex="3" Margin="0,2" Padding="6,1"
-                                                      FontSize="11" Foreground="{StaticResource PrimaryTextBrush}"
+                                            <ComboBox Style="{StaticResource WarmSoundSelectorStyle}" x:Name="BreakSoundSelector" Grid.Row="2" Grid.Column="1" SelectedIndex="1" Margin="0,3"
                                                       AutomationProperties.Name="休息结束声音" ToolTip="选择休息自然结束时的声音；切换不会自动播放"
                                                       DropDownOpened="FocusSoundSelector_DropDownOpened" DropDownClosed="FocusSoundSelector_DropDownClosed">
                                                 <ComboBoxItem Content="柔和钟声" Tag="{x:Static local:FocusSoundKind.SoftChime}"/>
@@ -1329,12 +1358,21 @@
                                                 <ComboBoxItem Content="电子音阶" Tag="{x:Static local:FocusSoundKind.Arpeggio}"/>
                                                 <ComboBoxItem Content="系统提示音" Tag="{x:Static local:FocusSoundKind.System}"/>
                                             </ComboBox>
-                                            <Button x:Name="BreakSoundPreviewButton" Grid.Row="2" Grid.Column="2" Content="试听" Margin="6,0,0,0" Padding="6,2"
+                                            <Button x:Name="BreakSoundPreviewButton" Grid.Row="2" Grid.Column="2" Content="▷ 试听" Margin="8,3,0,3" Padding="9,3" Background="#FFF4F7F1" BorderBrush="#FFB7CBB8" Foreground="#FF4D6F53" FontWeight="Normal"
                                                     Style="{StaticResource CompactButton}" Click="FocusSoundPreview_Click" Focusable="False"
                                                     AutomationProperties.Name="试听休息结束声音" ToolTip="试听所选休息结束声音，不改变声音开关；音量跟随系统"/>
                                         </Grid>
+                                            </StackPanel>
+                                        </Expander>
                                     </Grid>
+                                        <TextBlock x:Name="FocusTodayText" Margin="0,8,0,0" FontSize="11" TextWrapping="Wrap"
+                                                   Foreground="{StaticResource SecondaryTextBrush}" Text="正在读取今日记录…"
+                                                   ToolTip="按开始时当地日期归属；只统计已结算的专注，暂停和休息不计入"/>
+                                        <TextBlock x:Name="FocusWorkspaceError" Margin="0,6,0,0" FontSize="11" TextWrapping="Wrap"
+                                                   Foreground="#FF9A492B" Visibility="Collapsed"/>
+                                    </StackPanel>
                                 </Border>
+                                </ScrollViewer>
                             </TabItem>
                         </TabControl>
                     </Border>

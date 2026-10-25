@@ -48,7 +48,9 @@ namespace DesktopOrganizer
             DispatcherUnhandledException += App_DispatcherUnhandledException;
             AppDomain.CurrentDomain.UnhandledException += CurrentDomain_UnhandledException;
 
-            var window = DesktopOrganizer.MainWindow.CreateForStartup(quietStartup);
+            var focusStore = new FocusWorkspaceStore(Path.Combine(
+                Environment.GetFolderPath(Environment.SpecialFolder.ApplicationData), "DesktopOrganizer", "Focus"));
+            var window = DesktopOrganizer.MainWindow.CreateForStartup(quietStartup, focusStore);
             MainWindow = window;
 
             _showControlPanelRegistration = ThreadPool.RegisterWaitForSingleObject(

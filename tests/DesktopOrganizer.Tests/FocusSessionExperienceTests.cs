@@ -51,7 +51,7 @@ public sealed class FocusSessionExperienceTests
         var window = new MainWindow(false, focusTimeProvider: clock);
         try
         {
-            Assert.AreEqual("30:00", window.FocusTimeText.Text);
+            Assert.AreEqual("25:00", window.FocusTimeText.Text);
             window.FocusDurationSlider.Value = 17;
             Assert.AreEqual("17:00", window.FocusTimeText.Text);
             Click(window.Focus45Button);
@@ -150,7 +150,7 @@ public sealed class FocusSessionExperienceTests
             Click(window.FocusResetButton);
             Click(window.FocusResetButton);
             Click(focus); Click(rest);
-            Assert.AreEqual("30:00", window.FocusTimeText.Text);
+            Assert.AreEqual("25:00", window.FocusTimeText.Text);
             Assert.AreEqual(Visibility.Collapsed, window.FocusStatusButton.Visibility);
         }
         finally { window.DisposeFocusCountdown(); }
