@@ -46,7 +46,7 @@
 
 | 文件 | 职责 |
 |---|---|
-| `ShellIconLoadService.cs` | 后台 STA 优先队列、请求去重、缓存代次取消、HICON 转换与释放 |
+| `ShellIconLoadService.cs` | 后台 STA 优先队列、请求去重、缓存代次取消与局部失效时精确丢弃排队请求、HICON 转换与释放；已开始的提取继续完成 |
 | `FileOperationService.cs` | 后台 STA FIFO 文件任务队列、取消尚未开始任务与进程退出收尾 |
 | `WorkspaceLayoutManager.cs` | 版本化视觉快照、深复制、激活和只读聚合差异预览 |
 | `InboxQueueManager.cs` / `DesktopSearchIndex.cs` | 新项目收件箱协调与内存桌面索引 |

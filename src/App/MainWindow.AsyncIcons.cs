@@ -235,9 +235,11 @@ namespace DesktopOrganizer
                 _pendingIconVisuals.Remove(requestKey);
             }
 
-            foreach (IconLoadRequestKey requestKey in _queuedIconLoads.Keys
-                         .Where(key => invalidatedKeys.Contains(key.CacheKey))
-                         .ToList())
+            List<IconLoadRequestKey> invalidatedRequests = _queuedIconLoads.Keys
+                .Where(key => invalidatedKeys.Contains(key.CacheKey))
+                .ToList();
+            _shellIconLoadService.DiscardPending(invalidatedRequests);
+            foreach (IconLoadRequestKey requestKey in invalidatedRequests)
             {
                 _queuedIconLoads.Remove(requestKey);
             }

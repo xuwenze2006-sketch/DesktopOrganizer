@@ -101,15 +101,37 @@ namespace DesktopOrganizer
                     _pending.Remove(key);
                 }
 
-                // 旧代与优先级提升前的队列副本也持有回调，不能等慢提取恢复后才释放。
-                _queue.Clear();
-                foreach (QueuedIconLoad work in _pending.Values)
-                {
-                    _queue.Enqueue(work, (work.Priority, work.Sequence));
-                }
+                RebuildQueue();
             }
 
             _workAvailable.Set();
+        }
+
+        public void DiscardPending(IReadOnlyCollection<IconLoadRequestKey> requestKeys)
+        {
+            ArgumentNullException.ThrowIfNull(requestKeys);
+            if (requestKeys.Count == 0) return;
+
+            lock (_gate)
+            {
+                bool removed = false;
+                foreach (IconLoadRequestKey key in requestKeys)
+                {
+                    removed |= _pending.Remove(key);
+                }
+                // 已开始的提取继续完成；精确键不会影响其他版本、代次或之后的新请求。
+                if (removed) RebuildQueue();
+            }
+        }
+
+        // 调用方持有 _gate；保留有效任务的优先级与原始序号，释放旧队列副本的回调引用。
+        private void RebuildQueue()
+        {
+            _queue.Clear();
+            foreach (QueuedIconLoad work in _pending.Values)
+            {
+                _queue.Enqueue(work, (work.Priority, work.Sequence));
+            }
         }
 
         private void WorkerMain()
