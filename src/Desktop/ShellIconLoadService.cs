@@ -100,6 +100,13 @@ namespace DesktopOrganizer
                 {
                     _pending.Remove(key);
                 }
+
+                // 旧代与优先级提升前的队列副本也持有回调，不能等慢提取恢复后才释放。
+                _queue.Clear();
+                foreach (QueuedIconLoad work in _pending.Values)
+                {
+                    _queue.Enqueue(work, (work.Priority, work.Sequence));
+                }
             }
 
             _workAvailable.Set();
