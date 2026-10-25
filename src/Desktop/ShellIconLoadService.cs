@@ -136,6 +136,12 @@ namespace DesktopOrganizer
                             work.RequestKey.CacheKey);
                         stopwatch.Stop();
 
+                        // 已进入的 Shell 调用无法取消；关闭期间返回的结果直接丢弃。
+                        if (Volatile.Read(ref _disposeStarted) != 0)
+                        {
+                            continue;
+                        }
+
                         try
                         {
                             work.Completion(new IconLoadResult(

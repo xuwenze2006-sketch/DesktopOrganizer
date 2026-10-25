@@ -94,12 +94,12 @@ namespace DesktopOrganizer
 
         private void IconLoadCompletedOnWorkerThread(IconLoadResult result)
         {
-            _diagnostics.LogSlowOperation("shell-icon-load", result.Elapsed);
             if (_isClosing || Dispatcher.HasShutdownStarted || Dispatcher.HasShutdownFinished)
             {
                 return;
             }
 
+            _diagnostics.LogSlowOperation("shell-icon-load", result.Elapsed);
             try
             {
                 _ = Dispatcher.BeginInvoke(
