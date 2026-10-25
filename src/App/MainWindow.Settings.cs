@@ -296,6 +296,8 @@ namespace DesktopOrganizer
         private bool CanExecuteDesktopKeyboardCommand(
             NativeMethods.DesktopKeyboardCommand command)
         {
+            // 下拉框优先处理自己的 Esc 等按键，避免清空保留的桌面选区。
+            if (_isChoosingFocusSound) return false;
             return command switch
             {
                 NativeMethods.DesktopKeyboardCommand.CopyFiles =>
@@ -833,6 +835,8 @@ namespace DesktopOrganizer
             _controlPanelAutoCollapseTimer.Stop();
             if (_appLayout.AutoCollapseControlPanel &&
                 !_isEditingFocusDuration &&
+                !_focusTimerDisposed &&
+                !_isChoosingFocusSound &&
                 _commandsExpanded &&
                 ControlPanel.Visibility == Visibility.Visible &&
                 !ControlPanel.IsMouseOver &&
@@ -847,6 +851,8 @@ namespace DesktopOrganizer
             _controlPanelAutoCollapseTimer.Stop();
             if (_appLayout.AutoCollapseControlPanel &&
                 !_isEditingFocusDuration &&
+                !_focusTimerDisposed &&
+                !_isChoosingFocusSound &&
                 _commandsExpanded &&
                 ControlPanel.Visibility == Visibility.Visible &&
                 !ControlPanel.IsMouseOver &&

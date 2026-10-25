@@ -90,7 +90,7 @@ namespace DesktopOrganizer
             DependencyObject? current = source;
             while (current != null)
             {
-                if (current is ButtonBase || (includeSlider && current is Slider))
+                if (current is ButtonBase || (includeSlider && current is Slider or ComboBox))
                 {
                     return true;
                 }

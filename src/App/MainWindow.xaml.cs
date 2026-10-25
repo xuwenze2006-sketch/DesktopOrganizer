@@ -277,20 +277,28 @@ namespace DesktopOrganizer
             Rejected
         }
 
-        public MainWindow() : this(startQuietly: false, playFocusSound: () => System.Media.SystemSounds.Asterisk.Play())
+        public MainWindow() : this(startQuietly: false, new FocusSoundPlayer())
         {
+        }
+
+        internal static MainWindow CreateForStartup(bool startQuietly) => new(startQuietly, new FocusSoundPlayer());
+
+        private MainWindow(bool startQuietly, FocusSoundPlayer player) : this(startQuietly)
+        {
+            _focusSoundPlayer = player;
+            _playFocusSound = player.Play;
         }
 
         internal MainWindow(bool startQuietly, Action<string>? backgroundLayoutWriter = null,
             DesktopPathResolver? desktopPathResolver = null, IDesktopFileClipboard? desktopFileClipboard = null,
             TimeProvider? focusTimeProvider = null, Action<string>? writeClipboardText = null,
-            Action? playFocusSound = null)
+            Action? playFocusSound = null, Action<FocusSoundKind>? playSelectedFocusSound = null)
         {
             _startQuietly = startQuietly;
             _desktopPathResolver = desktopPathResolver ?? new DesktopPathResolver();
             _desktopFileClipboard = desktopFileClipboard ?? new DesktopFileClipboard();
             _writeClipboardText = writeClipboardText ?? Clipboard.SetText;
-            _playFocusSound = playFocusSound ?? (() => { });
+            _playFocusSound = playSelectedFocusSound ?? (_ => playFocusSound?.Invoke());
             _backgroundLayoutWriter = backgroundLayoutWriter ?? WriteLayoutJsonAtomically;
             InitializeComponent();
             _fileOperationService = new FileOperationService();

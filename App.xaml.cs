@@ -48,7 +48,7 @@ namespace DesktopOrganizer
             DispatcherUnhandledException += App_DispatcherUnhandledException;
             AppDomain.CurrentDomain.UnhandledException += CurrentDomain_UnhandledException;
 
-            var window = new MainWindow(quietStartup, playFocusSound: () => System.Media.SystemSounds.Asterisk.Play());
+            var window = DesktopOrganizer.MainWindow.CreateForStartup(quietStartup);
             MainWindow = window;
 
             _showControlPanelRegistration = ThreadPool.RegisterWaitForSingleObject(

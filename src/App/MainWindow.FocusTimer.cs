@@ -6,26 +6,46 @@ public partial class MainWindow
 {
     private readonly FocusCountdown _focusCountdown;
     private readonly DispatcherTimer _focusTimer;
-    private readonly Action _playFocusSound;
+    private readonly Action<FocusSoundKind> _playFocusSound;
+    private readonly FocusSoundPlayer? _focusSoundPlayer;
     private bool _focusTimerDisposed;
     private int? _lastFocusMinutes;
     private bool _focusEndConfirmation;
     private bool _isEditingFocusDuration;
+    private bool _isChoosingFocusSound;
 
     private void FocusCountdown_Completed()
     {
-        if (FocusSoundToggle.IsChecked == true) PlayFocusSound();
+        if (FocusSoundToggle.IsChecked == true) PlayFocusSound(SelectedSound(_focusCountdown.IsBreak));
     }
 
-    private void FocusSoundPreview_Click(object sender, RoutedEventArgs e) => PlayFocusSound();
+    private static FocusSoundKind SelectedSound(ComboBox selector) =>
+        selector.SelectedItem is ComboBoxItem { Tag: FocusSoundKind kind } ? kind : FocusSoundKind.SoftChime;
 
-    private void PlayFocusSound()
+    private FocusSoundKind SelectedSound(bool isBreak) => SelectedSound(isBreak ? BreakSoundSelector : FocusSoundSelector);
+
+    private void FocusSoundPreview_Click(object sender, RoutedEventArgs e) =>
+        PlayFocusSound(SelectedSound(ReferenceEquals(sender, BreakSoundPreviewButton)));
+
+    private void FocusSoundSelector_DropDownOpened(object? sender, EventArgs e)
+    {
+        _isChoosingFocusSound = true;
+        _controlPanelAutoCollapseTimer.Stop();
+    }
+
+    private void FocusSoundSelector_DropDownClosed(object? sender, EventArgs e)
+    {
+        _isChoosingFocusSound = FocusSoundSelector.IsDropDownOpen || BreakSoundSelector.IsDropDownOpen;
+        ScheduleControlPanelAutoCollapse();
+    }
+
+    private void PlayFocusSound(FocusSoundKind kind)
     {
         if (_isClosing || _focusTimerDisposed) return;
         try
         {
-            _playFocusSound();
-            // 系统静音或禁用了提示音时，调用成功也不代表用户听到了声音。
+            _playFocusSound(kind);
+            // 系统静音时，调用成功也不代表用户听到了声音。
             FocusSoundHint.Text = "仅本次运行 · 系统音量";
         }
         catch (Exception ex)
@@ -273,5 +293,8 @@ public partial class MainWindow
         _focusCountdown.Completed -= FocusCountdown_Completed;
         _focusTimer.Tick -= FocusTimer_Tick;
         FocusDurationSlider.ValueChanged -= FocusDurationSlider_ValueChanged;
+        FocusSoundSelector.IsDropDownOpen = false;
+        BreakSoundSelector.IsDropDownOpen = false;
+        _focusSoundPlayer?.Dispose();
     }
 }

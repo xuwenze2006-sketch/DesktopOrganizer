@@ -1155,7 +1155,7 @@
                             </TabItem>
                             <TabItem x:Name="FocusCommandTab" Header="专注"
                                      Style="{StaticResource PanelTabItemStyle}">
-                                <Border x:Name="FocusTimerCard" Height="242" Padding="12,8"
+                                <Border x:Name="FocusTimerCard" Height="304" Padding="12,8"
                                         Background="{StaticResource SelectedSurfaceBrush}" CornerRadius="8">
                                     <Grid>
                                         <Grid.RowDefinitions>
@@ -1287,19 +1287,51 @@
                                             </Grid>
                                         </Grid>
                                         <Grid Grid.Row="5" Margin="0,6,0,0">
+                                            <Grid.RowDefinitions>
+                                                <RowDefinition Height="24"/>
+                                                <RowDefinition Height="30"/>
+                                                <RowDefinition Height="30"/>
+                                            </Grid.RowDefinitions>
                                             <Grid.ColumnDefinitions>
                                                 <ColumnDefinition Width="Auto"/>
-                                                <ColumnDefinition Width="Auto"/>
                                                 <ColumnDefinition Width="*"/>
+                                                <ColumnDefinition Width="Auto"/>
                                             </Grid.ColumnDefinitions>
                                             <CheckBox x:Name="FocusSoundToggle" Content="到时声音" IsChecked="False"
                                                       VerticalAlignment="Center" Foreground="{StaticResource SecondaryTextBrush}"
                                                       ToolTip="专注或休息自然到期时响一次；默认关闭，仅本次运行有效"/>
-                                            <Button x:Name="FocusSoundPreviewButton" Grid.Column="1" Content="试听" Margin="6,0" Padding="6,2"
-                                                    Style="{StaticResource CompactButton}" Click="FocusSoundPreview_Click" Focusable="False"
-                                                    ToolTip="试听系统提示音，不改变声音开关；听不到时请检查系统声音设置和音量"/>
-                                            <TextBlock x:Name="FocusSoundHint" Grid.Column="2" Text="仅本次运行 · 系统音量" FontSize="10.5"
+                                            <TextBlock x:Name="FocusSoundHint" Grid.Column="1" Grid.ColumnSpan="2" Text="仅本次运行 · 系统音量" FontSize="10.5"
                                                        HorizontalAlignment="Right" VerticalAlignment="Center" Foreground="{StaticResource MutedTextBrush}"/>
+                                            <TextBlock Grid.Row="1" Text="专注结束" FontSize="11" Margin="0,0,8,0" VerticalAlignment="Center"
+                                                       Foreground="{StaticResource SecondaryTextBrush}"/>
+                                            <ComboBox x:Name="FocusSoundSelector" Grid.Row="1" Grid.Column="1" SelectedIndex="0" Margin="0,2" Padding="6,1"
+                                                      FontSize="11" Foreground="{StaticResource PrimaryTextBrush}"
+                                                      AutomationProperties.Name="专注结束声音" ToolTip="选择专注自然结束时的声音；切换不会自动播放"
+                                                      DropDownOpened="FocusSoundSelector_DropDownOpened" DropDownClosed="FocusSoundSelector_DropDownClosed">
+                                                <ComboBoxItem Content="柔和钟声" Tag="{x:Static local:FocusSoundKind.SoftChime}"/>
+                                                <ComboBoxItem Content="清脆铃音" Tag="{x:Static local:FocusSoundKind.ClearBell}"/>
+                                                <ComboBoxItem Content="木质轻敲" Tag="{x:Static local:FocusSoundKind.WoodTap}"/>
+                                                <ComboBoxItem Content="电子音阶" Tag="{x:Static local:FocusSoundKind.Arpeggio}"/>
+                                                <ComboBoxItem Content="系统提示音" Tag="{x:Static local:FocusSoundKind.System}"/>
+                                            </ComboBox>
+                                            <Button x:Name="FocusSoundPreviewButton" Grid.Row="1" Grid.Column="2" Content="试听" Margin="6,0,0,0" Padding="6,2"
+                                                    Style="{StaticResource CompactButton}" Click="FocusSoundPreview_Click" Focusable="False"
+                                                    AutomationProperties.Name="试听专注结束声音" ToolTip="试听所选专注结束声音，不改变声音开关；音量跟随系统"/>
+                                            <TextBlock Grid.Row="2" Text="休息结束" FontSize="11" Margin="0,0,8,0" VerticalAlignment="Center"
+                                                       Foreground="{StaticResource SecondaryTextBrush}"/>
+                                            <ComboBox x:Name="BreakSoundSelector" Grid.Row="2" Grid.Column="1" SelectedIndex="3" Margin="0,2" Padding="6,1"
+                                                      FontSize="11" Foreground="{StaticResource PrimaryTextBrush}"
+                                                      AutomationProperties.Name="休息结束声音" ToolTip="选择休息自然结束时的声音；切换不会自动播放"
+                                                      DropDownOpened="FocusSoundSelector_DropDownOpened" DropDownClosed="FocusSoundSelector_DropDownClosed">
+                                                <ComboBoxItem Content="柔和钟声" Tag="{x:Static local:FocusSoundKind.SoftChime}"/>
+                                                <ComboBoxItem Content="清脆铃音" Tag="{x:Static local:FocusSoundKind.ClearBell}"/>
+                                                <ComboBoxItem Content="木质轻敲" Tag="{x:Static local:FocusSoundKind.WoodTap}"/>
+                                                <ComboBoxItem Content="电子音阶" Tag="{x:Static local:FocusSoundKind.Arpeggio}"/>
+                                                <ComboBoxItem Content="系统提示音" Tag="{x:Static local:FocusSoundKind.System}"/>
+                                            </ComboBox>
+                                            <Button x:Name="BreakSoundPreviewButton" Grid.Row="2" Grid.Column="2" Content="试听" Margin="6,0,0,0" Padding="6,2"
+                                                    Style="{StaticResource CompactButton}" Click="FocusSoundPreview_Click" Focusable="False"
+                                                    AutomationProperties.Name="试听休息结束声音" ToolTip="试听所选休息结束声音，不改变声音开关；音量跟随系统"/>
                                         </Grid>
                                     </Grid>
                                 </Border>
