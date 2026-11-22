@@ -6,14 +6,7 @@ namespace DesktopOrganizer
         private void WorkspaceManagerButton_Click(object sender, RoutedEventArgs e)
         {
             var dialog = new WorkspaceManagerWindow(this);
-            if (_isAttachedToDesktop)
-            {
-                dialog.WindowStartupLocation = WindowStartupLocation.CenterScreen;
-            }
-            else
-            {
-                dialog.Owner = this;
-            }
+            ConfigureModalDialogOwner(dialog);
             dialog.ShowDialog();
         }
 

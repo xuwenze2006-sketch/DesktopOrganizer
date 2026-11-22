@@ -23,14 +23,7 @@ namespace DesktopOrganizer
         private void InboxButton_Click(object sender, RoutedEventArgs e)
         {
             var dialog = new InboxWindow(this);
-            if (_isAttachedToDesktop)
-            {
-                dialog.WindowStartupLocation = WindowStartupLocation.CenterScreen;
-            }
-            else
-            {
-                dialog.Owner = this;
-            }
+            ConfigureModalDialogOwner(dialog);
             dialog.ShowDialog();
         }
 

@@ -6,14 +6,7 @@ namespace DesktopOrganizer
         private void RuleManagerButton_Click(object sender, RoutedEventArgs e)
         {
             var dialog = new RuleManagerWindow(this);
-            if (_isAttachedToDesktop)
-            {
-                dialog.WindowStartupLocation = WindowStartupLocation.CenterScreen;
-            }
-            else
-            {
-                dialog.Owner = this;
-            }
+            ConfigureModalDialogOwner(dialog);
             dialog.ShowDialog();
         }
 

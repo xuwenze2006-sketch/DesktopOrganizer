@@ -753,14 +753,7 @@ namespace DesktopOrganizer
                     .Select(record => record.JournalEntryId)
                     .OfType<string>()
                     .ToHashSet(StringComparer.OrdinalIgnoreCase));
-            if (_isAttachedToDesktop)
-            {
-                dialog.WindowStartupLocation = WindowStartupLocation.CenterScreen;
-            }
-            else
-            {
-                dialog.Owner = this;
-            }
+            ConfigureModalDialogOwner(dialog);
             dialog.ShowDialog();
         }
 

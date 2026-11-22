@@ -545,19 +545,21 @@ namespace DesktopOrganizer
         private SimpleInputDialog CreateInputDialog(string prompt, string defaultValue)
         {
             var dialog = new SimpleInputDialog(prompt, defaultValue);
+            ConfigureModalDialogOwner(dialog);
+            return dialog;
+        }
 
-            // 主窗口被固定在 Progman 正上方的桌面底层。输入对话框不继承该 owner，
-            // 避免对话框也受桌面 Z 序约束；它应作为普通顶级窗口显示在用户前方。
-            if (!_isAttachedToDesktop)
-            {
-                dialog.Owner = this;
-            }
-            else
+        private void ConfigureModalDialogOwner(Window dialog)
+        {
+            // 桌面宿主固定在 Progman 上方，让弹窗独立显示以避开该层级限制。
+            if (_isAttachedToDesktop)
             {
                 dialog.WindowStartupLocation = WindowStartupLocation.CenterScreen;
             }
-
-            return dialog;
+            else
+            {
+                dialog.Owner = this;
+            }
         }
 
     }

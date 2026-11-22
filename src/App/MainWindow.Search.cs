@@ -25,14 +25,7 @@ namespace DesktopOrganizer
             try
             {
                 var dialog = new DesktopSearchWindow(this);
-                if (_isAttachedToDesktop)
-                {
-                    dialog.WindowStartupLocation = WindowStartupLocation.CenterScreen;
-                }
-                else
-                {
-                    dialog.Owner = this;
-                }
+                ConfigureModalDialogOwner(dialog);
                 dialog.ShowDialog();
                 return true;
             }
