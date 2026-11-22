@@ -261,6 +261,15 @@ namespace DesktopOrganizer
                 return false;
             }
 
+            // 键盘命令异步派发；同路径项目也可能在此期间被替换。
+            (string Path, string Identity)? renameTarget = null;
+            if (command == NativeMethods.DesktopKeyboardCommand.RenameItem)
+            {
+                string selected = _selectedItemNames.Single();
+                if (_appLayout.ItemIdentities.GetValueOrDefault(selected)?.FileId is not { Length: > 0 } identity)
+                    return false;
+                renameTarget = (_desktopItems[selected], identity);
+            }
             try
             {
                 // 低级键盘钩子必须立即返回；真实文件撤销与视觉更新只能在
@@ -278,7 +287,7 @@ namespace DesktopOrganizer
                             return;
                         }
 
-                        ExecuteDesktopKeyboardCommand(command, desktopSearchReservationHeld);
+                        ExecuteDesktopKeyboardCommand(command, desktopSearchReservationHeld, renameTarget);
                     }));
                 return true;
             }
@@ -304,6 +313,8 @@ namespace DesktopOrganizer
                     CanRouteFileClipboardShortcut() && CanCopySelectedFiles(),
                 NativeMethods.DesktopKeyboardCommand.PasteFiles =>
                     CanRouteFileClipboardShortcut() && _desktopFileClipboard.ContainsFiles,
+                NativeMethods.DesktopKeyboardCommand.RenameItem =>
+                    CanRouteFileClipboardShortcut() && CanRenameSelectedDesktopItem(),
                 NativeMethods.DesktopKeyboardCommand.UndoFileMove =>
                     _fileMoveHistory.First != null && !HasPendingFileOperations,
                 NativeMethods.DesktopKeyboardCommand.ClearSelection =>
@@ -322,12 +333,14 @@ namespace DesktopOrganizer
 
         private bool ExecuteDesktopKeyboardCommand(
             NativeMethods.DesktopKeyboardCommand command,
-            bool desktopSearchReservationHeld = false)
+            bool desktopSearchReservationHeld = false,
+            (string Path, string Identity)? renameTarget = null)
         {
             return command switch
             {
                 NativeMethods.DesktopKeyboardCommand.CopyFiles when CanRouteFileClipboardShortcut() => CopySelectedDesktopFiles(),
                 NativeMethods.DesktopKeyboardCommand.PasteFiles when CanRouteFileClipboardShortcut() => PasteFilesFromKeyboard(),
+                NativeMethods.DesktopKeyboardCommand.RenameItem => RenameDesktopItemFromKeyboard(renameTarget),
                 NativeMethods.DesktopKeyboardCommand.UndoFileMove =>
                     TryUndoLastFileMove(),
                 NativeMethods.DesktopKeyboardCommand.ClearSelection
@@ -342,6 +355,16 @@ namespace DesktopOrganizer
                     RefreshDesktopFromKeyboard(),
                 _ => false
             };
+        }
+
+        private bool RenameDesktopItemFromKeyboard((string Path, string Identity)? target)
+        {
+            if (!CanExecuteDesktopKeyboardCommand(NativeMethods.DesktopKeyboardCommand.RenameItem)) return false;
+            string name = _selectedItemNames.Single();
+            string path = _desktopItems[name];
+            if (target.HasValue && !string.Equals(path, target.Value.Path, StringComparison.Ordinal)) return false;
+            _ = RenameDesktopItemAsync(name, path, expectedIdentity: target?.Identity);
+            return true;
         }
 
         internal static NativeMethods.DesktopKeyboardCommand? ResolveDesktopKeyboardCommand(
@@ -362,6 +385,7 @@ namespace DesktopOrganizer
                 (Key.A, ModifierKeys.Control) => NativeMethods.DesktopKeyboardCommand.SelectAllItems,
                 (Key.F, ModifierKeys.Control) => NativeMethods.DesktopKeyboardCommand.OpenDesktopSearch,
                 (Key.Escape, ModifierKeys.None) => NativeMethods.DesktopKeyboardCommand.ClearSelection,
+                (Key.F2, ModifierKeys.None) => NativeMethods.DesktopKeyboardCommand.RenameItem,
                 (Key.F5, ModifierKeys.None) => NativeMethods.DesktopKeyboardCommand.RefreshDesktop,
                 _ => null
             };

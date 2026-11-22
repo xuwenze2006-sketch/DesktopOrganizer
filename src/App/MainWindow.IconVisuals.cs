@@ -201,8 +201,13 @@ namespace DesktopOrganizer
             }
 
             MenuItem? copyFiles = null;
+            MenuItem? rename = null;
+            string? renameIdentity = null;
             if (!isShellNamespace)
             {
+                rename = new MenuItem { Header = "重命名…", InputGestureText = "F2" };
+                rename.Click += async (_, _) => await RenameDesktopItemAsync(displayName, fullPath, expectedIdentity: renameIdentity);
+                menu.Items.Add(rename);
                 copyFiles = new MenuItem { Header = "复制", InputGestureText = "Ctrl+C", Tag = "copy-files" };
                 copyFiles.Click += (_, _) => CopySelectedDesktopFiles();
                 menu.Items.Add(copyFiles);
@@ -298,6 +303,11 @@ namespace DesktopOrganizer
                 }
 
                 tagSummary.Header = FormatDesktopItemTagSummary(displayName);
+                if (rename != null)
+                {
+                    renameIdentity = _appLayout.ItemIdentities.GetValueOrDefault(displayName)?.FileId;
+                    rename.IsEnabled = CanRenameSelectedDesktopItem() && PathsEqual(_desktopItems[displayName], fullPath);
+                }
                 if (copyFiles != null) copyFiles.IsEnabled = CanCopySelectedFiles();
                 pasteFiles.IsEnabled = !HasPendingFileOperations && _desktopFileClipboard.ContainsFiles;
                 select.Header = _selectedItemNames.Contains(displayName) ? "取消选择" : "选择此项目";

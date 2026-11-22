@@ -529,6 +529,99 @@ public sealed class FileOperationJournalTests
     }
 
     [TestMethod]
+    [DataRow("draft.txt", "Final.txt", "draft.txt", "Interrupted")]
+    [DataRow("draft.txt", "Final.txt", "Final.txt", "Succeeded")]
+    [DataRow("draft.txt", "DRAFT.txt", "draft.txt", "Interrupted")]
+    [DataRow("draft.txt", "DRAFT.txt", "DRAFT.txt", "Succeeded")]
+    [DataRow("draft.txt", "DRAFT.txt", "Draft.txt", "Uncertain")]
+    public void Recovery_RenameUsesActualEntrySpellingAndIdentityWithoutRepeatingOperation(
+        string sourceName, string destinationName, string diskName, string expectedState)
+    {
+        string root = CreateTestDirectory();
+        try
+        {
+            string existing = Path.Combine(root, diskName);
+            File.WriteAllText(existing, "保留内容");
+            Assert.IsTrue(FileOperationIdentityGuard.TryCapture(existing, out string identity));
+            FileOperationJournalEntry entry = RunningMove();
+            entry.Kind = FileOperationJournalKind.Rename;
+            entry.SourcePath = Path.Combine(root, sourceName);
+            entry.DestinationPath = Path.Combine(root, destinationName);
+            entry.ExpectedIdentity = identity;
+            entry.ResultIdentity = null;
+            var journal = new FileOperationJournalData { Entries = [entry] };
+
+            FileOperationJournalRecovery.Apply(journal, new FileOperationRecoveryEvaluator(), SecondUtc);
+
+            Assert.AreEqual(expectedState, entry.State.ToString());
+            CollectionAssert.AreEqual(new[] { existing }, Directory.GetFileSystemEntries(root));
+            Assert.AreEqual("保留内容", File.ReadAllText(existing));
+            Assert.AreEqual(expectedState == "Succeeded" ? identity : null, entry.ResultIdentity);
+        }
+        finally
+        {
+            Directory.Delete(root, recursive: true);
+        }
+    }
+
+    [TestMethod]
+    public void Recovery_RenameWithOccupiedSourceOrReplacedDestinationIsUncertain()
+    {
+        string root = CreateTestDirectory();
+        try
+        {
+            var entry = RunningMove();
+            entry.Kind = FileOperationJournalKind.Rename;
+            entry.SourcePath = Path.Combine(root, "原名.txt");
+            entry.DestinationPath = Path.Combine(root, "新名.txt");
+            File.WriteAllText(entry.DestinationPath, "原项目");
+            Assert.IsTrue(FileOperationIdentityGuard.TryCapture(entry.DestinationPath, out string identity));
+            entry.ExpectedIdentity = identity;
+            var evaluator = new FileOperationRecoveryEvaluator();
+
+            File.WriteAllText(entry.SourcePath, "其他项目");
+            Assert.AreEqual(FileOperationJournalState.Uncertain, evaluator.Evaluate(entry).SuggestedState);
+            File.Move(entry.SourcePath, Path.Combine(root, "保留其他项目.txt"));
+            File.Move(entry.DestinationPath, Path.Combine(root, "保留原项目.txt"));
+            File.WriteAllText(entry.DestinationPath, "替代项目");
+            Assert.AreEqual(FileOperationJournalState.Uncertain, evaluator.Evaluate(entry).SuggestedState);
+        }
+        finally
+        {
+            Directory.Delete(root, recursive: true);
+        }
+    }
+
+    [TestMethod]
+    public void Store_RenameRequiresDistinctNamesInSameDirectoryAndStableIdentity()
+    {
+        string root = CreateTestDirectory();
+        try
+        {
+            var entry = RunningMove();
+            entry.Kind = FileOperationJournalKind.Rename;
+            var journal = new FileOperationJournalData { Entries = [entry] };
+            var store = new FileOperationJournalStore(Path.Combine(root, "operation-journal.json"));
+            Assert.IsFalse(store.TrySave(journal, out _), "重命名不得跨目录。");
+            entry.DestinationPath = entry.SourcePath;
+            Assert.IsFalse(store.TrySave(journal, out _), "完全相同的名称不是改名。");
+            entry.DestinationPath = Path.Combine(Path.GetDirectoryName(entry.SourcePath!)!, "ITEM.txt");
+            entry.ExpectedIdentity = null;
+            Assert.IsFalse(store.TrySave(journal, out _), "必须记录源项目的稳定身份。");
+            entry.ExpectedIdentity = "volume:item";
+            Assert.IsTrue(store.TrySave(journal, out string? error), error);
+            var saved = store.Load().Journal!.Entries.Single();
+            Assert.AreEqual(FileOperationJournalKind.Rename, saved.Kind);
+            Assert.AreEqual(entry.SourcePath, saved.SourcePath);
+            Assert.AreEqual(entry.DestinationPath, saved.DestinationPath);
+        }
+        finally
+        {
+            Directory.Delete(root, recursive: true);
+        }
+    }
+
+    [TestMethod]
     public void Recovery_MoveOnlySourceIsInterrupted()
     {
         FileOperationJournalEntry entry = RunningMove();

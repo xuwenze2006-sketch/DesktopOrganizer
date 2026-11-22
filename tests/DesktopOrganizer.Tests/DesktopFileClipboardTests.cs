@@ -226,7 +226,7 @@ public sealed class DesktopFileClipboardTests
         Assert.IsFalse(MainWindow.IsTextClipboardTarget(new Border()));
     }
 
-    private sealed class FakeClipboard : IDesktopFileClipboard
+    internal sealed class FakeClipboard : IDesktopFileClipboard
     {
         public bool HasFiles = true;
         public bool ContainsFiles => HasFiles;
@@ -250,7 +250,7 @@ public sealed class DesktopFileClipboardTests
         }
     }
 
-    private sealed class Fixture : IDisposable
+    internal sealed class Fixture : IDisposable
     {
         private readonly string _root = Path.Combine(Path.GetTempPath(), "DesktopClipboardTests", Guid.NewGuid().ToString("N"));
         public string Source { get; }
@@ -272,6 +272,9 @@ public sealed class DesktopFileClipboardTests
                 folder == Environment.SpecialFolder.DesktopDirectory ? Target : common);
             Window = new MainWindow(false, backgroundLayoutWriter: _ => { }, desktopPathResolver: resolver,
                 desktopFileClipboard: Clipboard);
+            string journalPath = Path.Combine(_root, "operation-journal.json");
+            Set("_fileOperationJournalPath", journalPath);
+            Set("_fileOperationJournalStore", new FileOperationJournalStore(journalPath));
             Field<ShellIconLoadService>("_shellIconLoadService").Dispose();
             Set("_shellIconLoadService", new ShellIconLoadService((_, _) => null));
             Set("_isSafeModeActive", true);
@@ -298,13 +301,15 @@ public sealed class DesktopFileClipboardTests
             Window.IconCanvas.Measure(new Size(1200, 800));
             Window.IconCanvas.Arrange(new Rect(0, 0, 1200, 800));
         }
-        public void Paste(string? path = null)
+        public void Paste(string? path = null) => RunFileCommand(() => Window.PasteDesktopFilesAsync(path));
+
+        public void RunFileCommand(Func<Task> command)
         {
             var previous = SynchronizationContext.Current;
             SynchronizationContext.SetSynchronizationContext(new DispatcherSynchronizationContext(Window.Dispatcher));
             try
             {
-                Task task = Window.PasteDesktopFilesAsync(path);
+                Task task = command();
                 PumpUntil(() => task.IsCompleted);
                 task.GetAwaiter().GetResult();
                 PumpUntil(() => Field<int>("_refreshWorkerRunning") == 0 && Field<int>("_refreshRequested") == 0);
@@ -331,6 +336,7 @@ public sealed class DesktopFileClipboardTests
         public void Dispose()
         {
             Set("_isClosing", true);
+            typeof(MainWindow).GetMethod("StopDesktopWatchers", BindingFlags.Instance | BindingFlags.NonPublic)!.Invoke(Window, null);
             Field<DispatcherTimer>("_layoutSaveTimer").Stop();
             Field<FileOperationService>("_fileOperationService").Dispose();
             Field<CancellationTokenSource>("_lifetimeCts").Cancel();

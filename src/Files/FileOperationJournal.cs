@@ -5,7 +5,8 @@ namespace DesktopOrganizer
         MoveIntoFolder,
         MoveToRecycleBin,
         UndoMove,
-        EmptyRecycleBin
+        EmptyRecycleBin,
+        Rename
     }
 
     internal enum FileOperationJournalState
@@ -98,6 +99,15 @@ namespace DesktopOrganizer
         public int UndoLayoutReplayVersion { get; set; }
         public FileOperationLayoutSnapshot? LayoutSnapshot { get; set; }
         public bool IsAggregate { get; set; }
+
+        internal bool HasSiblingRenamePaths() =>
+            !string.IsNullOrWhiteSpace(SourcePath) && Path.IsPathFullyQualified(SourcePath) &&
+            !string.IsNullOrWhiteSpace(DestinationPath) && Path.IsPathFullyQualified(DestinationPath) &&
+            Path.GetDirectoryName(SourcePath) is { } parent &&
+            string.Equals(parent, Path.GetDirectoryName(DestinationPath), StringComparison.Ordinal) &&
+            Path.GetFileName(SourcePath) is { Length: > 0 } sourceName &&
+            Path.GetFileName(DestinationPath) is { Length: > 0 } destinationName &&
+            !string.Equals(sourceName, destinationName, StringComparison.Ordinal);
     }
 
     /// <summary>与 layout.json 独立演进的文件操作账本根对象。</summary>
@@ -536,6 +546,7 @@ namespace DesktopOrganizer
             {
                 FileOperationJournalKind.MoveIntoFolder or
                 FileOperationJournalKind.UndoMove => EvaluateMove(entry),
+                FileOperationJournalKind.Rename => EvaluateRename(entry),
                 FileOperationJournalKind.MoveToRecycleBin => EvaluateRecycle(entry),
                 FileOperationJournalKind.EmptyRecycleBin => new FileOperationRecoveryDecision(
                     FileOperationJournalState.Uncertain,
@@ -590,6 +601,46 @@ namespace DesktopOrganizer
                     : !sourceExists && !destinationExists
                         ? "move_both_paths_missing"
                         : "move_identity_mismatch");
+        }
+
+        private static FileOperationRecoveryDecision EvaluateRename(FileOperationJournalEntry entry)
+        {
+            if (!entry.HasSiblingRenamePaths() || string.IsNullOrWhiteSpace(entry.ExpectedIdentity))
+                return new(FileOperationJournalState.Uncertain, "rename_evidence_incomplete");
+
+            string sourceName = Path.GetFileName(entry.SourcePath!);
+            string destinationName = Path.GetFileName(entry.DestinationPath!);
+            string directory = Path.GetDirectoryName(entry.SourcePath!)!;
+            try
+            {
+                // Windows 路径查询通常忽略大小写。目录项保留了磁盘上的实际拼写，
+                // 也能识别大小写敏感目录中同时存在的多个名称。
+                string? match = null;
+                foreach (string path in Directory.EnumerateFileSystemEntries(directory))
+                {
+                    string name = Path.GetFileName(path);
+                    if (!string.Equals(name, sourceName, StringComparison.OrdinalIgnoreCase) &&
+                        !string.Equals(name, destinationName, StringComparison.OrdinalIgnoreCase))
+                        continue;
+                    if (match != null)
+                        return new(FileOperationJournalState.Uncertain, "rename_multiple_entries");
+                    match = path;
+                }
+                if (match == null || !DesktopItemRename.MatchesIdentity(match, entry.ExpectedIdentity))
+                    return new(FileOperationJournalState.Uncertain, "rename_identity_unverified");
+
+                string actualName = Path.GetFileName(match);
+                if (string.Equals(actualName, destinationName, StringComparison.Ordinal))
+                    return new(FileOperationJournalState.Succeeded, "rename_only_destination");
+                if (string.Equals(actualName, sourceName, StringComparison.Ordinal))
+                    return new(FileOperationJournalState.Interrupted, "rename_only_source");
+                return new(FileOperationJournalState.Uncertain, "rename_other_spelling");
+            }
+            catch (Exception exception) when (exception is IOException or UnauthorizedAccessException or
+                ArgumentException or NotSupportedException)
+            {
+                return new(FileOperationJournalState.Uncertain, "rename_directory_unavailable");
+            }
         }
 
         private FileOperationRecoveryDecision EvaluateRecycle(FileOperationJournalEntry entry)

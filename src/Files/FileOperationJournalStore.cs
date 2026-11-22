@@ -260,13 +260,18 @@ namespace DesktopOrganizer
                     return false;
                 }
                 if (entry.Kind is FileOperationJournalKind.MoveIntoFolder or
-                    FileOperationJournalKind.UndoMove)
+                    FileOperationJournalKind.UndoMove or FileOperationJournalKind.Rename)
                 {
                     if (string.IsNullOrWhiteSpace(entry.SourcePath) ||
                         string.IsNullOrWhiteSpace(entry.DestinationPath) ||
                         string.IsNullOrWhiteSpace(entry.ExpectedIdentity))
                     {
-                        errorMessage = $"移动账本条目 {entry.Id} 缺少路径或稳定身份。";
+                        errorMessage = $"操作账本条目 {entry.Id} 缺少路径或稳定身份。";
+                        return false;
+                    }
+                    if (entry.Kind == FileOperationJournalKind.Rename && !entry.HasSiblingRenamePaths())
+                    {
+                        errorMessage = $"重命名账本条目 {entry.Id} 的两个名称必须不同且位于同一目录。";
                         return false;
                     }
                 }

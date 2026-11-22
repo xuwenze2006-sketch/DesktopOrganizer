@@ -251,6 +251,20 @@ public sealed class OperationCenterWindowTests
     }
 
     [STATestMethod]
+    public void RefreshView_RenameShowsChineseActionAndManualRenameOption()
+    {
+        var entry = NewJournalEntry("rename", DateTime.UtcNow, FileOperationJournalKind.Rename, "旧名.txt");
+        entry.State = FileOperationJournalState.Succeeded;
+        var journal = new FileOperationJournalData { Entries = [entry] };
+        var window = new OperationCenterWindow(journal);
+        StopRefreshTimer(window);
+
+        object row = FindOperationRow(window, "rename");
+        Assert.AreEqual("重命名", GetOperationRowText(row, "KindText"));
+        Assert.AreEqual("可手动改回原名", GetOperationRowText(row, "ReversibilityText"));
+    }
+
+    [STATestMethod]
     public void RefreshView_WhenCandidateIsRemoved_UpdatesCapabilityAndKeepsSelection()
     {
         var journal = new FileOperationJournalData

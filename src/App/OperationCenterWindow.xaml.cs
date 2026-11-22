@@ -253,6 +253,7 @@ namespace DesktopOrganizer
             FileOperationJournalKind.MoveToRecycleBin => "移到回收站",
             FileOperationJournalKind.UndoMove => "撤销移动",
             FileOperationJournalKind.EmptyRecycleBin => "清空回收站",
+            FileOperationJournalKind.Rename => "重命名",
             _ => kind.ToString()
         };
 
@@ -309,6 +310,8 @@ namespace DesktopOrganizer
                 "不可撤销",
             FileOperationJournalKind.UndoMove =>
                 "不可再次撤销",
+            FileOperationJournalKind.Rename =>
+                "可手动改回原名",
             _ => "需人工核对"
         };
 

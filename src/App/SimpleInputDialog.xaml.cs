@@ -11,9 +11,11 @@ namespace DesktopOrganizer
         private Func<string, bool>? _validator;
         private Func<string, string?>? _submitInput;
         private string _validationMessage = "内容不能为空，请输入后再确认。";
+        internal bool PreserveInputWhitespace { get; set; }
+        private string InputText => PreserveInputWhitespace ? InputBox.Text : InputBox.Text.Trim();
 
         private bool HasValidInput => (AllowEmpty || !string.IsNullOrWhiteSpace(InputBox.Text)) &&
-            (_validator?.Invoke(InputBox.Text.Trim()) ?? true);
+            (_validator?.Invoke(InputText) ?? true);
 
         public void ConfigureValidation(Func<string, bool> validator, string message)
         {
@@ -89,7 +91,7 @@ namespace DesktopOrganizer
                 InputBox.Focus();
                 return false;
             }
-            string text = InputBox.Text.Trim();
+            string text = InputText;
             _isSubmitting = true;
             try
             {

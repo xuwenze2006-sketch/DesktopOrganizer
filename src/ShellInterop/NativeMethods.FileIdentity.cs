@@ -10,6 +10,7 @@ namespace DesktopOrganizer
 
         private enum FileInfoByHandleClass
         {
+            FileRenameInfo = 3,
             FileIdInfo = 18
         }
 
@@ -64,23 +65,26 @@ namespace DesktopOrganizer
                     FileFlagBackupSemantics,
                     IntPtr.Zero);
 
-                if (handle.IsInvalid || !GetFileInformationByHandleEx(
-                        handle,
-                        FileInfoByHandleClass.FileIdInfo,
-                        out FileIdInfo info,
-                        (uint)Marshal.SizeOf<FileIdInfo>()))
-                {
-                    return false;
-                }
-
-                identity = $"{info.VolumeSerialNumber:X16}:{info.FileId.Part1:X16}{info.FileId.Part0:X16}";
-                return true;
+                return TryGetFileIdentity(handle, out identity);
             }
             catch (Exception exception) when (
                 exception is IOException or UnauthorizedAccessException or ArgumentException or NotSupportedException)
             {
                 return false;
             }
+        }
+
+        internal static bool TryGetFileIdentity(Microsoft.Win32.SafeHandles.SafeFileHandle handle, out string? identity)
+        {
+            identity = null;
+            if (handle.IsInvalid || !GetFileInformationByHandleEx(
+                    handle, FileInfoByHandleClass.FileIdInfo, out FileIdInfo info, (uint)Marshal.SizeOf<FileIdInfo>()))
+            {
+                return false;
+            }
+
+            identity = $"{info.VolumeSerialNumber:X16}:{info.FileId.Part1:X16}{info.FileId.Part0:X16}";
+            return true;
         }
     }
 }
