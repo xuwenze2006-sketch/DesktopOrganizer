@@ -1,5 +1,15 @@
 namespace DesktopOrganizer
 {
+    internal enum WorkspaceListAction
+    {
+        None,
+        Activate,
+        Rename,
+        Duplicate,
+        Overwrite,
+        Delete
+    }
+
     public partial class WorkspaceManagerWindow : Window
     {
         private readonly MainWindow _mainWindow;
@@ -88,66 +98,23 @@ namespace DesktopOrganizer
 
         private void WorkspaceList_PreviewKeyDown(object sender, KeyEventArgs e)
         {
-            WorkspaceListItem? item = Selected;
-            if (ShouldRenameFromKeyboard(
-                    e.Key,
-                    Keyboard.Modifiers,
-                    e.IsRepeat,
-                    item != null))
+            var action = ResolveListAction(e.Key, Keyboard.Modifiers, e.IsRepeat, Selected?.IsActive);
+            RoutedEventHandler? execute = action switch
             {
-                e.Handled = true;
-                Rename_Click(sender, e);
-                RestoreWorkspaceListFocusAfterKeyboardAction();
-                return;
-            }
-
-            if (ShouldDuplicateFromKeyboard(
-                    e.Key,
-                    Keyboard.Modifiers,
-                    e.IsRepeat,
-                    item != null))
-            {
-                e.Handled = true;
-                Duplicate_Click(sender, e);
-                RestoreWorkspaceListFocusAfterKeyboardAction();
-                return;
-            }
-
-            if (ShouldOverwriteFromKeyboard(
-                    e.Key,
-                    Keyboard.Modifiers,
-                    e.IsRepeat,
-                    item != null))
-            {
-                e.Handled = true;
-                Overwrite_Click(sender, e);
-                RestoreWorkspaceListFocusAfterKeyboardAction();
-                return;
-            }
-
-            if (ShouldDeleteFromKeyboard(
-                    e.Key,
-                    Keyboard.Modifiers,
-                    e.IsRepeat,
-                    item != null))
-            {
-                e.Handled = true;
-                Delete_Click(sender, e);
-                RestoreWorkspaceListFocusAfterKeyboardAction();
-                return;
-            }
-
-            if (!ShouldActivateFromKeyboard(
-                    e.Key,
-                    Keyboard.Modifiers,
-                    item != null,
-                    item?.IsActive == true))
+                WorkspaceListAction.Activate => Activate_Click,
+                WorkspaceListAction.Rename => Rename_Click,
+                WorkspaceListAction.Duplicate => Duplicate_Click,
+                WorkspaceListAction.Overwrite => Overwrite_Click,
+                WorkspaceListAction.Delete => Delete_Click,
+                _ => null
+            };
+            if (execute is null)
             {
                 return;
             }
 
             e.Handled = true;
-            Activate_Click(sender, e);
+            execute(sender, e);
             RestoreWorkspaceListFocusAfterKeyboardAction();
         }
 
@@ -189,16 +156,6 @@ namespace DesktopOrganizer
             return orderedWorkspaceIds[adjacentIndex];
         }
 
-        internal static bool ShouldActivateFromKeyboard(
-            Key key,
-            ModifierKeys modifiers,
-            bool hasSelection,
-            bool isActive) =>
-            key == Key.Enter &&
-            modifiers == ModifierKeys.None &&
-            hasSelection &&
-            !isActive;
-
         internal static bool ShouldCreateFromKeyboard(
             Key key,
             ModifierKeys modifiers,
@@ -207,45 +164,24 @@ namespace DesktopOrganizer
             modifiers == ModifierKeys.Control &&
             !isRepeat;
 
-        internal static bool ShouldRenameFromKeyboard(
-            Key key,
-            ModifierKeys modifiers,
-            bool isRepeat,
-            bool hasSelection) =>
-            key == Key.F2 &&
-            modifiers == ModifierKeys.None &&
-            !isRepeat &&
-            hasSelection;
+        internal static WorkspaceListAction ResolveListAction(
+            Key key, ModifierKeys modifiers, bool isRepeat, bool? selectionIsActive)
+        {
+            if (selectionIsActive is null || (isRepeat && key != Key.Enter))
+            {
+                return WorkspaceListAction.None;
+            }
 
-        internal static bool ShouldDuplicateFromKeyboard(
-            Key key,
-            ModifierKeys modifiers,
-            bool isRepeat,
-            bool hasSelection) =>
-            key == Key.D &&
-            modifiers == ModifierKeys.Control &&
-            !isRepeat &&
-            hasSelection;
-
-        internal static bool ShouldOverwriteFromKeyboard(
-            Key key,
-            ModifierKeys modifiers,
-            bool isRepeat,
-            bool hasSelection) =>
-            key == Key.S &&
-            modifiers == ModifierKeys.Control &&
-            !isRepeat &&
-            hasSelection;
-
-        internal static bool ShouldDeleteFromKeyboard(
-            Key key,
-            ModifierKeys modifiers,
-            bool isRepeat,
-            bool hasSelection) =>
-            key == Key.Delete &&
-            modifiers == ModifierKeys.None &&
-            !isRepeat &&
-            hasSelection;
+            return (key, modifiers) switch
+            {
+                (Key.Enter, ModifierKeys.None) when selectionIsActive == false => WorkspaceListAction.Activate,
+                (Key.F2, ModifierKeys.None) => WorkspaceListAction.Rename,
+                (Key.D, ModifierKeys.Control) => WorkspaceListAction.Duplicate,
+                (Key.S, ModifierKeys.Control) => WorkspaceListAction.Overwrite,
+                (Key.Delete, ModifierKeys.None) => WorkspaceListAction.Delete,
+                _ => WorkspaceListAction.None
+            };
+        }
 
         private void UpdatePreview()
         {

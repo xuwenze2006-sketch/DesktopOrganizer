@@ -112,125 +112,50 @@ public sealed class WorkspaceManagerUiContractTests
     }
 
     [TestMethod]
-    [DataRow(Key.D, ModifierKeys.Control, false, true, true)]
-    [DataRow(Key.D, ModifierKeys.Control, false, false, false)]
-    [DataRow(Key.D, ModifierKeys.Control, true, true, false)]
-    [DataRow(Key.D, ModifierKeys.None, false, true, false)]
-    [DataRow(Key.D, ModifierKeys.Control | ModifierKeys.Shift, false, true, false)]
-    [DataRow(Key.D, ModifierKeys.Alt, false, true, false)]
-    [DataRow(Key.Enter, ModifierKeys.None, false, true, false)]
-    [DataRow(Key.F2, ModifierKeys.None, false, true, false)]
-    public void ShouldDuplicateFromKeyboard_RequiresExactInitialControlDOnSelection(
-        Key key,
-        ModifierKeys modifiers,
-        bool isRepeat,
-        bool hasSelection,
-        bool expected)
+    [DataRow(Key.F2, ModifierKeys.None, false, false, (int)WorkspaceListAction.Rename)]
+    [DataRow(Key.F2, ModifierKeys.None, false, true, (int)WorkspaceListAction.Rename)]
+    [DataRow(Key.F2, ModifierKeys.None, false, null, (int)WorkspaceListAction.None)]
+    [DataRow(Key.F2, ModifierKeys.None, true, false, (int)WorkspaceListAction.None)]
+    [DataRow(Key.F2, ModifierKeys.Control, false, false, (int)WorkspaceListAction.None)]
+    [DataRow(Key.F2, ModifierKeys.Shift, false, false, (int)WorkspaceListAction.None)]
+    [DataRow(Key.F2, ModifierKeys.Alt, false, false, (int)WorkspaceListAction.None)]
+    [DataRow(Key.D, ModifierKeys.Control, false, false, (int)WorkspaceListAction.Duplicate)]
+    [DataRow(Key.D, ModifierKeys.Control, false, true, (int)WorkspaceListAction.Duplicate)]
+    [DataRow(Key.D, ModifierKeys.Control, false, null, (int)WorkspaceListAction.None)]
+    [DataRow(Key.D, ModifierKeys.Control, true, false, (int)WorkspaceListAction.None)]
+    [DataRow(Key.D, ModifierKeys.None, false, false, (int)WorkspaceListAction.None)]
+    [DataRow(Key.D, ModifierKeys.Alt, false, false, (int)WorkspaceListAction.None)]
+    [DataRow(Key.D, ModifierKeys.Control | ModifierKeys.Shift, false, false, (int)WorkspaceListAction.None)]
+    [DataRow(Key.S, ModifierKeys.Control, false, false, (int)WorkspaceListAction.Overwrite)]
+    [DataRow(Key.S, ModifierKeys.Control, false, true, (int)WorkspaceListAction.Overwrite)]
+    [DataRow(Key.S, ModifierKeys.Control, false, null, (int)WorkspaceListAction.None)]
+    [DataRow(Key.S, ModifierKeys.Control, true, false, (int)WorkspaceListAction.None)]
+    [DataRow(Key.S, ModifierKeys.None, false, false, (int)WorkspaceListAction.None)]
+    [DataRow(Key.S, ModifierKeys.Alt, false, false, (int)WorkspaceListAction.None)]
+    [DataRow(Key.S, ModifierKeys.Control | ModifierKeys.Shift, false, false, (int)WorkspaceListAction.None)]
+    [DataRow(Key.S, ModifierKeys.Control | ModifierKeys.Alt, false, false, (int)WorkspaceListAction.None)]
+    [DataRow(Key.Delete, ModifierKeys.None, false, false, (int)WorkspaceListAction.Delete)]
+    [DataRow(Key.Delete, ModifierKeys.None, false, true, (int)WorkspaceListAction.Delete)]
+    [DataRow(Key.Delete, ModifierKeys.None, false, null, (int)WorkspaceListAction.None)]
+    [DataRow(Key.Delete, ModifierKeys.None, true, false, (int)WorkspaceListAction.None)]
+    [DataRow(Key.Delete, ModifierKeys.Control, false, false, (int)WorkspaceListAction.None)]
+    [DataRow(Key.Delete, ModifierKeys.Shift, false, false, (int)WorkspaceListAction.None)]
+    [DataRow(Key.Delete, ModifierKeys.Alt, false, false, (int)WorkspaceListAction.None)]
+    [DataRow(Key.Delete, ModifierKeys.Control | ModifierKeys.Shift, false, false, (int)WorkspaceListAction.None)]
+    [DataRow(Key.Enter, ModifierKeys.None, false, false, (int)WorkspaceListAction.Activate)]
+    [DataRow(Key.Enter, ModifierKeys.None, true, false, (int)WorkspaceListAction.Activate)]
+    [DataRow(Key.Enter, ModifierKeys.None, false, true, (int)WorkspaceListAction.None)]
+    [DataRow(Key.Enter, ModifierKeys.None, true, true, (int)WorkspaceListAction.None)]
+    [DataRow(Key.Enter, ModifierKeys.None, false, null, (int)WorkspaceListAction.None)]
+    [DataRow(Key.Enter, ModifierKeys.Control, false, false, (int)WorkspaceListAction.None)]
+    [DataRow(Key.Enter, ModifierKeys.Shift, false, false, (int)WorkspaceListAction.None)]
+    [DataRow(Key.Space, ModifierKeys.None, false, false, (int)WorkspaceListAction.None)]
+    [DataRow(Key.N, ModifierKeys.Control, false, false, (int)WorkspaceListAction.None)]
+    public void ResolveListAction_MatchesShortcutAndCurrentSelection(
+        Key key, ModifierKeys modifiers, bool isRepeat, bool? selectionIsActive, int expected)
     {
-        Assert.AreEqual(
-            expected,
-            WorkspaceManagerWindow.ShouldDuplicateFromKeyboard(
-                key,
-                modifiers,
-                isRepeat,
-                hasSelection));
-    }
-
-    [TestMethod]
-    [DataRow(Key.S, ModifierKeys.Control, false, true, true)]
-    [DataRow(Key.S, ModifierKeys.Control, false, false, false)]
-    [DataRow(Key.S, ModifierKeys.Control, true, true, false)]
-    [DataRow(Key.S, ModifierKeys.None, false, true, false)]
-    [DataRow(Key.S, ModifierKeys.Control | ModifierKeys.Shift, false, true, false)]
-    [DataRow(Key.S, ModifierKeys.Control | ModifierKeys.Alt, false, true, false)]
-    [DataRow(Key.S, ModifierKeys.Alt, false, true, false)]
-    [DataRow(Key.D, ModifierKeys.Control, false, true, false)]
-    public void ShouldOverwriteFromKeyboard_RequiresExactInitialControlSOnSelection(
-        Key key,
-        ModifierKeys modifiers,
-        bool isRepeat,
-        bool hasSelection,
-        bool expected)
-    {
-        Assert.AreEqual(
-            expected,
-            WorkspaceManagerWindow.ShouldOverwriteFromKeyboard(
-                key,
-                modifiers,
-                isRepeat,
-                hasSelection));
-    }
-
-    [TestMethod]
-    [DataRow(Key.Delete, ModifierKeys.None, false, true, true)]
-    [DataRow(Key.Delete, ModifierKeys.None, false, false, false)]
-    [DataRow(Key.Delete, ModifierKeys.None, true, true, false)]
-    [DataRow(Key.Delete, ModifierKeys.Control, false, true, false)]
-    [DataRow(Key.Delete, ModifierKeys.Shift, false, true, false)]
-    [DataRow(Key.Delete, ModifierKeys.Alt, false, true, false)]
-    [DataRow(Key.Delete, ModifierKeys.Control | ModifierKeys.Shift, false, true, false)]
-    [DataRow(Key.Enter, ModifierKeys.None, false, true, false)]
-    public void ShouldDeleteFromKeyboard_RequiresPlainInitialDeleteOnSelection(
-        Key key,
-        ModifierKeys modifiers,
-        bool isRepeat,
-        bool hasSelection,
-        bool expected)
-    {
-        Assert.AreEqual(
-            expected,
-            WorkspaceManagerWindow.ShouldDeleteFromKeyboard(
-                key,
-                modifiers,
-                isRepeat,
-                hasSelection));
-    }
-
-    [TestMethod]
-    [DataRow(Key.F2, ModifierKeys.None, false, true, true)]
-    [DataRow(Key.F2, ModifierKeys.None, false, false, false)]
-    [DataRow(Key.F2, ModifierKeys.None, true, true, false)]
-    [DataRow(Key.F2, ModifierKeys.Control, false, true, false)]
-    [DataRow(Key.F2, ModifierKeys.Shift, false, true, false)]
-    [DataRow(Key.F2, ModifierKeys.Alt, false, true, false)]
-    [DataRow(Key.Enter, ModifierKeys.None, false, true, false)]
-    public void ShouldRenameFromKeyboard_RequiresPlainNonRepeatF2OnSelection(
-        Key key,
-        ModifierKeys modifiers,
-        bool isRepeat,
-        bool hasSelection,
-        bool expected)
-    {
-        Assert.AreEqual(
-            expected,
-            WorkspaceManagerWindow.ShouldRenameFromKeyboard(
-                key,
-                modifiers,
-                isRepeat,
-                hasSelection));
-    }
-
-    [TestMethod]
-    [DataRow(Key.Enter, ModifierKeys.None, true, false, true)]
-    [DataRow(Key.Enter, ModifierKeys.None, false, false, false)]
-    [DataRow(Key.Enter, ModifierKeys.None, true, true, false)]
-    [DataRow(Key.Enter, ModifierKeys.Control, true, false, false)]
-    [DataRow(Key.Enter, ModifierKeys.Shift, true, false, false)]
-    [DataRow(Key.Space, ModifierKeys.None, true, false, false)]
-    public void ShouldActivateFromKeyboard_RequiresPlainEnterOnInactiveSelection(
-        Key key,
-        ModifierKeys modifiers,
-        bool hasSelection,
-        bool isActive,
-        bool expected)
-    {
-        Assert.AreEqual(
-            expected,
-            WorkspaceManagerWindow.ShouldActivateFromKeyboard(
-                key,
-                modifiers,
-                hasSelection,
-                isActive));
+        Assert.AreEqual((WorkspaceListAction)expected,
+            WorkspaceManagerWindow.ResolveListAction(key, modifiers, isRepeat, selectionIsActive));
     }
 
     [TestMethod]
