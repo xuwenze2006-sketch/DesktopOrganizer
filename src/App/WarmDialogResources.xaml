@@ -229,6 +229,12 @@
             </Setter.Value>
         </Setter>
     </Style>
+    <Style x:Key="FocusSoundChoiceStyle" TargetType="ComboBox" BasedOn="{StaticResource WarmSoundSelectorStyle}">
+        <Setter Property="ItemsSource" Value="{x:Static local:FocusSoundChoice.All}"/>
+        <Setter Property="DisplayMemberPath" Value="Label"/>
+        <Setter Property="SelectedValuePath" Value="Kind"/>
+        <Setter Property="IsSynchronizedWithCurrentItem" Value="False"/>
+    </Style>
     <Style x:Key="WarmDialogComboBoxStyle" TargetType="ComboBox" BasedOn="{StaticResource WarmSoundSelectorStyle}">
         <Setter Property="Foreground" Value="{StaticResource WarmDialogTextBrush}"/>
         <Setter Property="Background" Value="#FFFEFDFC"/>

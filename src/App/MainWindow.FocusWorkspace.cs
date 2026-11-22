@@ -65,8 +65,8 @@ public partial class MainWindow
             try
             {
                 FocusDurationSlider.Value = state.FocusMinutes;
-                SelectFocusSound(FocusSoundSelector, state.FocusSound);
-                SelectFocusSound(BreakSoundSelector, state.RestSound);
+                FocusSoundSelector.SelectedValue = state.FocusSound;
+                BreakSoundSelector.SelectedValue = state.RestSound;
                 _displayedFocusRevision = state.Revision;
                 UpdateFocusDurationSelection();
             }
@@ -100,11 +100,6 @@ public partial class MainWindow
             _todayDate = date;
             _ = ReadTodayFocusAsync();
         }
-    }
-
-    private static void SelectFocusSound(ComboBox selector, FocusSoundKind sound)
-    {
-        selector.SelectedItem = selector.Items.OfType<ComboBoxItem>().FirstOrDefault(item => Equals(item.Tag, sound));
     }
 
     private async Task ReadTodayFocusAsync()

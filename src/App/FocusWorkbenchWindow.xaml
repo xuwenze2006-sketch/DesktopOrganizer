@@ -60,8 +60,8 @@
                         <ScrollViewer Grid.Column="1" VerticalScrollBarVisibility="Auto"><StackPanel>
                             <TextBlock Text="方案名称（最多60字）"/><TextBox x:Name="PresetNameBox" Style="{StaticResource WarmDialogTextBoxStyle}" Margin="0,4,0,8" AutomationProperties.Name="方案名称"/>
                             <Grid><Grid.ColumnDefinitions><ColumnDefinition Width="*"/><ColumnDefinition Width="*"/></Grid.ColumnDefinitions><StackPanel Margin="0,0,8,0"><TextBlock Text="专注（1–180分钟）"/><TextBox x:Name="PresetFocusBox" Style="{StaticResource WarmDialogTextBoxStyle}" Margin="0,4,0,8" AutomationProperties.Name="方案专注分钟"/></StackPanel><StackPanel Grid.Column="1"><TextBlock Text="休息（1–180分钟）"/><TextBox x:Name="PresetRestBox" Style="{StaticResource WarmDialogTextBoxStyle}" Margin="0,4,0,8" AutomationProperties.Name="方案休息分钟"/></StackPanel></Grid>
-                            <TextBlock Text="专注结束音色"/><ComboBox x:Name="PresetFocusSoundSelector" DisplayMemberPath="Label" SelectedValuePath="Kind" Style="{StaticResource WarmSoundSelectorStyle}" Margin="0,4,0,8" AutomationProperties.Name="专注结束音色"/>
-                            <TextBlock Text="休息结束音色"/><ComboBox x:Name="PresetRestSoundSelector" DisplayMemberPath="Label" SelectedValuePath="Kind" Style="{StaticResource WarmSoundSelectorStyle}" Margin="0,4,0,8" AutomationProperties.Name="休息结束音色"/>
+                            <TextBlock Text="专注结束音色"/><ComboBox x:Name="PresetFocusSoundSelector" Style="{StaticResource FocusSoundChoiceStyle}" Margin="0,4,0,8" AutomationProperties.Name="专注结束音色"/>
+                            <TextBlock Text="休息结束音色"/><ComboBox x:Name="PresetRestSoundSelector" Style="{StaticResource FocusSoundChoiceStyle}" Margin="0,4,0,8" AutomationProperties.Name="休息结束音色"/>
                             <TextBlock x:Name="PresetHintText" TextWrapping="Wrap" Foreground="{StaticResource WarmDialogSecondaryTextBrush}"/>
                         </StackPanel></ScrollViewer>
                     </Grid>

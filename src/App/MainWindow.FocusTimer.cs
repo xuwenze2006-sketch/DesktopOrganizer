@@ -2,6 +2,18 @@ using System.Globalization;
 
 namespace DesktopOrganizer;
 
+internal sealed record FocusSoundChoice(FocusSoundKind Kind, string Label)
+{
+    public static IReadOnlyList<FocusSoundChoice> All { get; } =
+    [
+        new(FocusSoundKind.SoftChime, "柔和钟声"),
+        new(FocusSoundKind.ClearBell, "清脆铃音"),
+        new(FocusSoundKind.WoodTap, "木质轻敲"),
+        new(FocusSoundKind.Arpeggio, "电子音阶"),
+        new(FocusSoundKind.System, "系统提示音")
+    ];
+}
+
 public partial class MainWindow
 {
     private readonly FocusCountdown _focusCountdown;
@@ -19,10 +31,8 @@ public partial class MainWindow
         if (FocusSoundToggle.IsChecked == true) PlayFocusSound(SelectedSound(_focusCountdown.IsBreak));
     }
 
-    private static FocusSoundKind SelectedSound(ComboBox selector) =>
-        selector.SelectedItem is ComboBoxItem { Tag: FocusSoundKind kind } ? kind : FocusSoundKind.SoftChime;
-
-    private FocusSoundKind SelectedSound(bool isBreak) => SelectedSound(isBreak ? BreakSoundSelector : FocusSoundSelector);
+    private FocusSoundKind SelectedSound(bool isBreak) =>
+        (isBreak ? BreakSoundSelector : FocusSoundSelector).SelectedValue is FocusSoundKind kind ? kind : FocusSoundKind.SoftChime;
 
     private void FocusSoundPreview_Click(object sender, RoutedEventArgs e) =>
         PlayFocusSound(SelectedSound(ReferenceEquals(sender, BreakSoundPreviewButton)));

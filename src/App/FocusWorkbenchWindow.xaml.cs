@@ -30,9 +30,6 @@ public partial class FocusWorkbenchWindow : Window
         _confirmDelete = confirmDelete ?? (message => MessageBox.Show(this, message, "确认删除",
             MessageBoxButton.YesNo, MessageBoxImage.Question, MessageBoxResult.No) == MessageBoxResult.Yes);
         InitializeComponent();
-        var sounds = Enum.GetValues<FocusSoundKind>().Select(kind => new SoundChoice(kind, SoundLabel(kind))).ToArray();
-        PresetFocusSoundSelector.ItemsSource = sounds;
-        PresetRestSoundSelector.ItemsSource = sounds;
         _ready = true;
         _controller.Changed += Controller_Changed;
         Closed += (_, _) => { _closed = true; _historyGeneration++; _controller.Changed -= Controller_Changed; };
@@ -307,9 +304,6 @@ public partial class FocusWorkbenchWindow : Window
     }
     private static string OutcomeLabel(FocusSessionOutcome outcome) => outcome switch
     { FocusSessionOutcome.Completed => "完成", FocusSessionOutcome.EarlyEnded => "提前结束", FocusSessionOutcome.Interrupted => "中断", _ => "未知" };
-    private static string SoundLabel(FocusSoundKind kind) => kind switch
-    { FocusSoundKind.SoftChime => "柔和钟声", FocusSoundKind.ClearBell => "清脆铃音", FocusSoundKind.WoodTap => "木质轻敲", FocusSoundKind.Arpeggio => "电子音阶", FocusSoundKind.System => "系统提示音", _ => kind.ToString() };
     private sealed record TaskRow(FocusTaskItem Task, string Label);
     private sealed record PresetRow(FocusPreset Preset, string Label);
-    private sealed record SoundChoice(FocusSoundKind Kind, string Label);
 }

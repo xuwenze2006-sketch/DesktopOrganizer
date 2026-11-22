@@ -2,6 +2,7 @@ using System.Reflection;
 using System.Windows;
 using System.Windows.Controls;
 using System.Windows.Input;
+using System.Windows.Media;
 using System.Windows.Threading;
 
 namespace DesktopOrganizer.Tests;
@@ -21,8 +22,13 @@ public sealed class FocusSoundSelectionTests
             Assert.IsNotNull(rest, "Break completion needs its own sound selector.");
             Assert.AreEqual(5, focus.Items.Count);
             Assert.AreEqual(5, rest.Items.Count);
-            Assert.AreEqual(FocusSoundKind.SoftChime, ((ComboBoxItem)focus.SelectedItem).Tag);
-            Assert.AreEqual(FocusSoundKind.ClearBell, ((ComboBoxItem)rest.SelectedItem).Tag);
+            Assert.AreEqual(FocusSoundKind.SoftChime, focus.SelectedValue);
+            Assert.AreEqual(FocusSoundKind.ClearBell, rest.SelectedValue);
+            focus.ApplyTemplate();
+            var surface = (Grid)VisualTreeHelper.GetChild(focus, 0);
+            var selectedLabel = surface.Children.OfType<ContentPresenter>().Single();
+            selectedLabel.ApplyTemplate();
+            Assert.AreEqual("柔和钟声", ((TextBlock)VisualTreeHelper.GetChild(selectedLabel, 0)).Text);
             Assert.AreEqual(false, window.FocusSoundToggle.IsChecked);
             Assert.IsFalse((bool)typeof(MainWindow).GetField("_layoutDirty", BindingFlags.Instance | BindingFlags.NonPublic)!.GetValue(window)!);
         }
@@ -110,12 +116,12 @@ public sealed class FocusSoundSelectionTests
         try
         {
             var selector = rest ? window.BreakSoundSelector : window.FocusSoundSelector;
-            foreach (ComboBoxItem choice in selector.Items)
+            foreach (var kind in Enum.GetValues<FocusSoundKind>())
             {
-                selector.SelectedItem = choice;
+                selector.SelectedValue = kind;
                 Assert.AreEqual(0, played.Count, "Selection alone must remain silent.");
                 Click(rest ? window.BreakSoundPreviewButton : window.FocusSoundPreviewButton);
-                CollectionAssert.AreEqual(new[] { (FocusSoundKind)choice.Tag }, played);
+                CollectionAssert.AreEqual(new[] { kind }, played);
                 Assert.AreEqual(false, window.FocusSoundToggle.IsChecked);
                 played.Clear();
                 window.FocusSoundToggle.IsChecked = true;
@@ -123,7 +129,7 @@ public sealed class FocusSoundSelectionTests
                 clock.Advance(TimeSpan.FromMinutes(rest ? 5 : 25));
                 window.RefreshFocusCountdown();
                 window.RefreshFocusCountdown();
-                CollectionAssert.AreEqual(new[] { (FocusSoundKind)choice.Tag }, played);
+                CollectionAssert.AreEqual(new[] { kind }, played);
                 played.Clear();
                 window.FocusSoundToggle.IsChecked = false;
                 Click(window.FocusResetButton);
