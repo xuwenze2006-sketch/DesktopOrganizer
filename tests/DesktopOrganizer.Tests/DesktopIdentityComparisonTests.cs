@@ -37,6 +37,7 @@ public sealed class DesktopIdentityComparisonTests
         stopwatch.Stop();
         long bytes = (GC.GetAllocatedBytesForCurrentThread() - allocatedBefore) / iterations;
         TestContext.WriteLine($"1000 项身份比较：旧项访问 {counted.EntryVisits} 次，单次 {stopwatch.Elapsed.TotalMilliseconds / iterations:F3} ms，分配 {bytes} 字节");
+        Assert.IsLessThan(4096L, bytes, "常规桌面字典比较时不应复制整份索引或逐项重新处理相同的路径。");
         Assert.IsLessThanOrEqualTo(2000, counted.EntryVisits,
             "稳定刷新不应为每个项目重新枚举整个旧身份列表。");
     }
@@ -89,8 +90,8 @@ public sealed class DesktopIdentityComparisonTests
         }
 
         Assert.IsFalse(Matches(
-            new Dictionary<string, DesktopItemIdentityInfo> { ["Report.txt"] = Identity() },
-            new Dictionary<string, DesktopItemIdentityInfo> { [nextName] = changed }));
+            new Dictionary<string, DesktopItemIdentityInfo>(StringComparer.OrdinalIgnoreCase) { ["Report.txt"] = Identity() },
+            new Dictionary<string, DesktopItemIdentityInfo>(StringComparer.OrdinalIgnoreCase) { [nextName] = changed }));
     }
 
     [TestMethod]

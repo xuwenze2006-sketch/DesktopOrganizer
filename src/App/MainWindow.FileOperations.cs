@@ -1082,12 +1082,12 @@ namespace DesktopOrganizer
             }
             UpdateUndoFileMoveButton();
             DesktopItemIdentityInfo restoredIdentity = CreateDesktopItemIdentity(
-                record.SourcePath, out bool? knownIsDirectory);
-            if (!knownIsDirectory.HasValue || string.IsNullOrWhiteSpace(restoredIdentity.FileId) ||
+                record.SourcePath, out FileAttributes? knownAttributes);
+            if (!knownAttributes.HasValue || string.IsNullOrWhiteSpace(restoredIdentity.FileId) ||
                 !string.Equals(restoredIdentity.FileId, record.ItemIdentity, StringComparison.Ordinal))
             {
                 // A verified replacement is a final safe skip; an unavailable identity can be checked next startup.
-                handled = knownIsDirectory.HasValue && !string.IsNullOrWhiteSpace(restoredIdentity.FileId);
+                handled = knownAttributes.HasValue && !string.IsNullOrWhiteSpace(restoredIdentity.FileId);
                 _diagnostics.Log($"UNDO_MOVE layout restore skipped: source identity changed or unavailable path={record.SourcePath}");
                 return false;
             }

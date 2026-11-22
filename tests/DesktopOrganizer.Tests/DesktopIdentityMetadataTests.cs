@@ -122,7 +122,7 @@ public sealed class DesktopIdentityMetadataTests
     {
         object?[] args = [path, null];
         var identity = (DesktopItemIdentityInfo)CaptureMethod.Invoke(null, args)!;
-        return (identity, (bool?)args[1]);
+        return (identity, ((FileAttributes?)args[1])?.HasFlag(FileAttributes.Directory));
     }
 
     private sealed class Fixture : IDisposable

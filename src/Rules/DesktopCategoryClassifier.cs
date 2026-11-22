@@ -80,9 +80,13 @@ namespace DesktopOrganizer
         public static DesktopCategoryDefinition Classify(string fullPath) =>
             ClassifyWithReliability(fullPath).Category;
 
-        public static DesktopCategoryClassification ClassifyWithReliability(string fullPath)
+        public static DesktopCategoryClassification ClassifyWithReliability(
+            string fullPath, FileAttributes? verifiedAttributes = null)
         {
-            if (Directory.Exists(fullPath))
+            // 仅复用本轮已取得文件 ID 的属性。目录仍检查项目标记，链接保留原探测逻辑。
+            bool verifiedFile = verifiedAttributes is { } attributes &&
+                (attributes & (FileAttributes.Directory | FileAttributes.ReparsePoint)) == 0;
+            if (!verifiedFile && Directory.Exists(fullPath))
             {
                 return ClassifyDirectory(
                     fullPath,
@@ -96,7 +100,7 @@ namespace DesktopOrganizer
                     : Other;
             // 扫描与分类之间项目可能被删除，Directory.Exists 也会在无权读取时返回 false。
             // 此时仍返回保守的扩展名分类供显示，但禁止据此迁移已有自动分类成员。
-            return new DesktopCategoryClassification(category, IsReliable: File.Exists(fullPath));
+            return new DesktopCategoryClassification(category, IsReliable: verifiedFile || File.Exists(fullPath));
         }
 
         internal static DesktopCategoryClassification ClassifyDirectory(

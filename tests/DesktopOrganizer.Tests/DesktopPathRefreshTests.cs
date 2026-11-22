@@ -135,7 +135,7 @@ public sealed class DesktopPathRefreshTests
             .Invoke(null, arguments);
 
         if (kind == "missing") Assert.IsNull(arguments[1]);
-        else Assert.AreEqual(kind == "folder", arguments[1]);
+        else Assert.AreEqual(File.GetAttributes(path), arguments[1]);
     }
 
     [STATestMethod]

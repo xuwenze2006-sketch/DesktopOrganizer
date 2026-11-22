@@ -10,9 +10,9 @@ namespace DesktopOrganizer
             string NewFullPath,
             string Source);
 
-        private static DesktopItemIdentityInfo CreateDesktopItemIdentity(string fullPath, out bool? knownIsDirectory)
+        private static DesktopItemIdentityInfo CreateDesktopItemIdentity(string fullPath, out FileAttributes? knownAttributes)
         {
-            knownIsDirectory = null;
+            knownAttributes = null;
             string normalizedPath = NormalizePersistedPath(fullPath);
             bool isDirectory = false;
             long? creationTimeUtcTicks = null;
@@ -28,7 +28,7 @@ namespace DesktopOrganizer
                 if (attributes != (FileAttributes)(-1))
                 {
                     isDirectory = attributes.HasFlag(FileAttributes.Directory);
-                    knownIsDirectory = isDirectory;
+                    knownAttributes = attributes;
                     DateTime creationTimeUtc = metadata.CreationTimeUtc;
                     if (creationTimeUtc > DateTime.UnixEpoch)
                     {
@@ -100,6 +100,8 @@ namespace DesktopOrganizer
 
         private static bool PathsEqual(string? first, string? second)
         {
+            if (string.Equals(first, second, StringComparison.Ordinal))
+                return true;
             string normalizedFirst = NormalizePersistedPath(first);
             string normalizedSecond = NormalizePersistedPath(second);
             return ShellItemLocation.AreEquivalent(normalizedFirst, normalizedSecond);
@@ -622,26 +624,32 @@ namespace DesktopOrganizer
                 return false;
             }
 
-            // 一次索引旧名称及原始大小写，避免稳定快照逐项扫描整个旧身份表。
-            // TryAdd 保留首次匹配，兼容区分大小写的输入字典中存在同名键的情况。
-            var currentByName = new Dictionary<string, KeyValuePair<string, DesktopItemIdentityInfo>>(
-                current.Count, StringComparer.OrdinalIgnoreCase);
-            foreach (KeyValuePair<string, DesktopItemIdentityInfo> entry in current)
-            {
-                currentByName.TryAdd(entry.Key, entry);
-            }
-
+            var currentByName = GetSnapshotNameLookup(current);
             foreach ((string name, DesktopItemIdentityInfo nextIdentity) in next)
             {
-                if (!currentByName.TryGetValue(name, out KeyValuePair<string, DesktopItemIdentityInfo> entry) ||
-                    !string.Equals(entry.Key, name, StringComparison.Ordinal) ||
-                    !IdentityMetadataEquals(entry.Value, nextIdentity))
+                if (!currentByName.TryGetValue(name, out string? originalName, out var currentIdentity) ||
+                    !string.Equals(originalName, name, StringComparison.Ordinal) ||
+                    !IdentityMetadataEquals(currentIdentity, nextIdentity))
                 {
                     return false;
                 }
             }
 
             return true;
+        }
+
+        // 忽略大小写查找时也取回键的原始拼写，避免漏掉仅大小写变化的重命名。
+        private static Dictionary<string, TValue>.AlternateLookup<ReadOnlySpan<char>> GetSnapshotNameLookup<TValue>(
+            IReadOnlyDictionary<string, TValue> source)
+        {
+            if (source is Dictionary<string, TValue> dictionary && dictionary.Comparer == StringComparer.OrdinalIgnoreCase)
+                return dictionary.GetAlternateLookup<ReadOnlySpan<char>>();
+
+            // 其他比较器和只读集合沿用首次匹配的语义，并保留原键和值。
+            var byName = new Dictionary<string, TValue>(source.Count, StringComparer.OrdinalIgnoreCase);
+            foreach (var entry in source)
+                byName.TryAdd(entry.Key, entry.Value);
+            return byName.GetAlternateLookup<ReadOnlySpan<char>>();
         }
 
         private static bool IdentityMetadataEquals(

@@ -31,18 +31,18 @@ namespace DesktopOrganizer
                 }
                 else
                 {
-                    DesktopCategoryClassification classification =
-                        DesktopCategoryClassifier.ClassifyWithReliability(fullPath);
+                    var identity = CreateDesktopItemIdentity(fullPath, out FileAttributes? attributes);
+                    identities[name] = identity;
+                    if (attributes.HasValue)
+                    {
+                        knownFileSystemTypes[fullPath] = identity.IsDirectory;
+                    }
+                    DesktopCategoryClassification classification = DesktopCategoryClassifier.ClassifyWithReliability(
+                        fullPath, identity.FileId != null ? attributes : null);
                     categories[name] = classification.Category;
                     if (classification.IsReliable)
                     {
                         reliableCategoryNames.Add(name);
-                    }
-
-                    identities[name] = CreateDesktopItemIdentity(fullPath, out bool? knownIsDirectory);
-                    if (knownIsDirectory.HasValue)
-                    {
-                        knownFileSystemTypes[fullPath] = knownIsDirectory.Value;
                     }
                 }
             }
@@ -73,14 +73,11 @@ namespace DesktopOrganizer
                 return false;
             }
 
-            // 一次建立名称查找表，避免未变化快照对每个项目遍历全部旧名称。
-            // TryGetValue 保留旧名称的原始大小写，让仅大小写变化的改名仍触发刷新。
-            var currentNames = new HashSet<string>(currentItems.Keys, StringComparer.OrdinalIgnoreCase);
+            var currentByName = GetSnapshotNameLookup(currentItems);
             foreach ((string name, string path) in next.Items)
             {
-                if (!currentNames.TryGetValue(name, out string? currentActualName) ||
+                if (!currentByName.TryGetValue(name, out string? currentActualName, out string? currentPath) ||
                     !string.Equals(currentActualName, name, StringComparison.Ordinal) ||
-                    !currentItems.TryGetValue(name, out string? currentPath) ||
                     !ShellItemLocation.AreEquivalent(currentPath, path))
                 {
                     return false;

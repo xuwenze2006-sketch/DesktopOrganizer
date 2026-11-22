@@ -30,6 +30,14 @@ public sealed class DesktopSnapshotComparisonTests
 
         Assert.IsTrue(Matches(current, next, countedItems));
 
+        for (int warmup = 0; warmup < 3; warmup++) Matches(current, next);
+        const int iterations = 16;
+        long before = GC.GetAllocatedBytesForCurrentThread();
+        for (int iteration = 0; iteration < iterations; iteration++) Assert.IsTrue(Matches(current, next));
+        long bytes = (GC.GetAllocatedBytesForCurrentThread() - before) / iterations;
+        TestContext.WriteLine($"512 项快照比较单次分配：{bytes} 字节");
+        Assert.IsLessThan(4096L, bytes, "常规桌面字典比较时不应复制整份名称索引。");
+
         TestContext.WriteLine($"512 个项目的名称访问次数：{countedItems.NameVisits}");
         Assert.IsLessThanOrEqualTo(1024, countedItems.NameVisits,
             "未变化的快照不应对每个项目重新遍历全部桌面名称。");
@@ -156,7 +164,14 @@ public sealed class DesktopSnapshotComparisonTests
         public IEnumerable<string> Keys => EnumerateNames();
         public bool ContainsKey(string key) => items.ContainsKey(key);
         public bool TryGetValue(string key, out string value) => items.TryGetValue(key, out value!);
-        public IEnumerator<KeyValuePair<string, string>> GetEnumerator() => items.GetEnumerator();
+        public IEnumerator<KeyValuePair<string, string>> GetEnumerator()
+        {
+            foreach (var entry in items)
+            {
+                NameVisits++;
+                yield return entry;
+            }
+        }
         IEnumerator IEnumerable.GetEnumerator() => GetEnumerator();
 
         private IEnumerable<string> EnumerateNames()

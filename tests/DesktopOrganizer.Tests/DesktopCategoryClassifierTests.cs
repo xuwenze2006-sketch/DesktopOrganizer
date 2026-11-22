@@ -100,6 +100,23 @@ public sealed class DesktopCategoryClassifierTests
     }
 
     [TestMethod]
+    [DataRow(FileAttributes.Archive, true)]
+    [DataRow(FileAttributes.Normal, true)]
+    [DataRow(FileAttributes.Directory, false)]
+    [DataRow(FileAttributes.ReparsePoint, false)]
+    [DataRow(FileAttributes.Directory | FileAttributes.ReparsePoint, false)]
+    public void ScanClassification_OnlyVerifiedRegularFilesUseCapturedAttributes(FileAttributes attributes, bool reliable)
+    {
+        // 空临时目录让磁盘探测必然返回缺失，可区分使用已核实的扫描数据与重新探测。
+        using var directory = new TemporaryDirectory();
+        string path = Path.Combine(directory.Path, "report.TXT");
+        var result = DesktopCategoryClassifier.ClassifyWithReliability(path, attributes);
+
+        Assert.AreEqual("documents", result.Category.Key);
+        Assert.AreEqual(reliable, result.IsReliable);
+    }
+
+    [TestMethod]
     public void ClassifyDirectory_WhenMarkerEnumerationFails_IsUnreliable()
     {
         using var directory = new TemporaryDirectory();
