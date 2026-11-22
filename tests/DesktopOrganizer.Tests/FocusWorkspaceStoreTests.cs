@@ -235,6 +235,130 @@ public sealed class FocusWorkspaceStoreTests
     }
 
     [TestMethod]
+    [DataRow(false)]
+    [DataRow(true)]
+    public async Task InterruptedCheckpointReplace_SettlesExactRecordOnceAcrossRestarts(bool alreadyInHistory)
+    {
+        using var temporary = new TemporaryRoot();
+        var (backup, candidate) = InterruptedCheckpoints();
+        var record = candidate.PendingRecords.Single();
+        var existing = Record("older", Start.AddDays(-1));
+        var store = new FocusWorkspaceStore(temporary.Path);
+        store.SaveState(FocusWorkspaceState.CreateDefault() with { Revision = 1 });
+        store.AppendHistory(alreadyInHistory ? [existing, record] : [existing]);
+        temporary.Write("checkpoint.json.bak", JsonSerializer.Serialize(backup));
+        temporary.Write(CandidateFile, JsonSerializer.Serialize(candidate));
+
+        var loaded = store.Load();
+        Assert.IsFalse(loaded.IsWriteProtected, loaded.Warning);
+        Assert.AreEqual(832L, loaded.Checkpoint.Revision);
+        Assert.AreEqual(record, loaded.Checkpoint.PendingRecords.Single());
+        Assert.IsTrue(File.Exists(temporary.File("checkpoint.json")));
+
+        for (int startup = 0; startup < 2; startup++)
+        {
+            var reopened = new FocusWorkspaceStore(temporary.Path);
+            var controller = new FocusWorkspaceController(new FocusCountdown(), reopened);
+            await controller.InitializeAsync();
+            await controller.FlushAsync();
+            Assert.IsFalse(controller.IsWriteProtected);
+            Assert.IsNull(controller.Error);
+            CollectionAssert.AreEqual(new[] { record, existing }, (await controller.ReadHistoryAsync()).Rows);
+            var settled = reopened.Load().Checkpoint;
+            Assert.IsNull(settled.Active);
+            Assert.AreEqual(0, settled.PendingRecords.Length);
+        }
+    }
+
+    [TestMethod]
+    [DataRow("backup-only")]
+    [DataRow("foreign-name")]
+    [DataRow("two-candidates")]
+    [DataRow("corrupt-candidate")]
+    [DataRow("missing-outcome")]
+    [DataRow("bad-state")]
+    [DataRow("missing-state")]
+    [DataRow("revision-gap")]
+    [DataRow("different-round")]
+    [DataRow("changed-task")]
+    [DataRow("lost-progress")]
+    [DataRow("earlier-end")]
+    [DataRow("history-conflict")]
+    public void InterruptedCheckpointReplace_AmbiguousEvidenceIsPreserved(string scenario)
+    {
+        using var temporary = new TemporaryRoot();
+        var (backup, candidate) = InterruptedCheckpoints();
+        var record = candidate.PendingRecords.Single();
+        var store = new FocusWorkspaceStore(temporary.Path);
+        if (scenario != "missing-state") store.SaveState(FocusWorkspaceState.CreateDefault() with { Revision = 1 });
+        if (scenario == "bad-state") temporary.Write("state.json", "{");
+        if (scenario == "history-conflict") store.AppendHistory([record with { FocusedTicks = 1 }]);
+        temporary.Write("checkpoint.json.bak", JsonSerializer.Serialize(backup));
+        var altered = scenario switch
+        {
+            "revision-gap" => candidate with { Revision = 833 },
+            "different-round" => candidate with { PendingRecords = [record with { Id = "other" }] },
+            "changed-task" => candidate with { PendingRecords = [record with { TaskTitle = "另一快照" }] },
+            "lost-progress" => candidate with { PendingRecords = [record with { FocusedTicks = 1 }] },
+            "earlier-end" => candidate with { PendingRecords = [record with { EndedUtc = Start.AddSeconds(410) }] },
+            _ => candidate,
+        };
+        if (scenario != "backup-only")
+        {
+            var name = scenario == "foreign-name" ? ".checkpoint.json.manual.tmp" : CandidateFile;
+            var document = JsonSerializer.SerializeToNode(altered)!;
+            if (scenario == "missing-outcome") document["PendingRecords"]![0]!.AsObject().Remove("Outcome");
+            temporary.Write(name, scenario == "corrupt-candidate" ? "{" : document.ToJsonString());
+        }
+        if (scenario == "two-candidates")
+            temporary.Write(".checkpoint.json.55555555555555555555555555555555.tmp", JsonSerializer.Serialize(candidate));
+        string[] Snapshot() => Directory.GetFiles(temporary.Path, "*", SearchOption.AllDirectories)
+            .Order(StringComparer.Ordinal).Select(path => path + "\n" + File.ReadAllText(path)).ToArray();
+
+        var before = Snapshot();
+        Assert.IsTrue(store.Load().IsWriteProtected);
+        Assert.ThrowsExactly<InvalidDataException>(() => store.SaveCheckpoint(FocusCheckpoint.Empty with { Revision = 1 }));
+        CollectionAssert.AreEqual(before, Snapshot());
+    }
+
+    [TestMethod]
+    [DataRow("checkpoint.json.bak")]
+    [DataRow(CandidateFile)]
+    public void InterruptedCheckpointReplace_ChangedInputBeforePromotionIsPreserved(string changed)
+    {
+        using var temporary = new TemporaryRoot();
+        var (backup, candidate) = InterruptedCheckpoints();
+        new FocusWorkspaceStore(temporary.Path).SaveState(FocusWorkspaceState.CreateDefault() with { Revision = 1 });
+        temporary.Write("checkpoint.json.bak", JsonSerializer.Serialize(backup));
+        temporary.Write(CandidateFile, JsonSerializer.Serialize(candidate));
+        var store = new FocusWorkspaceStore(temporary.Path, _ => temporary.Write(changed, "external change"));
+
+        Assert.IsTrue(store.Load().IsWriteProtected);
+        Assert.IsFalse(File.Exists(temporary.File("checkpoint.json")));
+        Assert.AreEqual("external change", File.ReadAllText(temporary.File(changed)));
+    }
+
+    [TestMethod]
+    [DataRow(false)]
+    [DataRow(true)]
+    public void InterruptedCheckpointReplace_NeverOverwritesAnExistingPrimary(bool invalid)
+    {
+        using var temporary = new TemporaryRoot();
+        var (backup, candidate) = InterruptedCheckpoints();
+        var store = new FocusWorkspaceStore(temporary.Path);
+        store.SaveState(FocusWorkspaceState.CreateDefault() with { Revision = 1 });
+        temporary.Write("checkpoint.json.bak", JsonSerializer.Serialize(backup));
+        temporary.Write(CandidateFile, JsonSerializer.Serialize(candidate));
+        var primary = invalid ? "{" : JsonSerializer.Serialize(FocusCheckpoint.Empty with { Revision = 840 });
+        temporary.Write("checkpoint.json", primary);
+
+        var loaded = store.Load();
+        Assert.AreEqual(invalid, loaded.IsWriteProtected);
+        if (!invalid) Assert.AreEqual(840L, loaded.Checkpoint.Revision);
+        Assert.AreEqual(primary, File.ReadAllText(temporary.File("checkpoint.json")));
+    }
+
+    [TestMethod]
     public void DirectoryOccupyingDataFile_ProducesProtectionWithoutDeletingIt()
     {
         using var temporary = new TemporaryRoot();
@@ -349,6 +473,17 @@ public sealed class FocusWorkspaceStoreTests
     }
 
     private static readonly DateTimeOffset Start = new(2026, 10, 25, 2, 0, 0, TimeSpan.Zero);
+
+    private const string CandidateFile = ".checkpoint.json.22222222222222222222222222222222.tmp";
+
+    private static (FocusCheckpoint Backup, FocusCheckpoint Candidate) InterruptedCheckpoints()
+    {
+        var active = new FocusActiveSession("round", "task", "标题", Start, new(2026, 10, 25),
+            TimeSpan.FromHours(8), 45, TimeSpan.FromSeconds(422).Ticks, Start.AddSeconds(422));
+        var stopped = new FocusSessionRecord("round", "task", "标题", Start, new(2026, 10, 25),
+            TimeSpan.FromHours(8), Start.AddSeconds(441), 45, TimeSpan.FromSeconds(441).Ticks, FocusSessionOutcome.Interrupted);
+        return (new() { Revision = 831, Active = active }, new() { Revision = 832, PendingRecords = [stopped] });
+    }
 
     private static FocusSessionRecord Record(string id, DateTimeOffset started) => new(id, "task", "标题", started,
         DateOnly.FromDateTime(started.ToOffset(TimeSpan.FromHours(8)).DateTime), TimeSpan.FromHours(8),

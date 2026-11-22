@@ -12,6 +12,7 @@ namespace DesktopOrganizer;
 internal sealed class FocusWorkspaceStore : IFocusWorkspaceStore
 {
     private static readonly JsonSerializerOptions JsonOptions = new() { WriteIndented = true };
+    private static readonly JsonSerializerOptions RecoveryJsonOptions = new(JsonOptions) { RespectRequiredConstructorParameters = true };
     private readonly string _root;
     private readonly string _mutexName;
     private readonly Action<string>? _beforeReplace;
@@ -36,7 +37,8 @@ internal sealed class FocusWorkspaceStore : IFocusWorkspaceStore
     {
         var warnings = new List<string>();
         var state = ReadProtected(StatePath, FocusWorkspaceState.CreateDefault, FocusWorkspaceValidation.State, warnings, out _stateIdentity);
-        var checkpoint = ReadProtected(CheckpointPath, () => FocusCheckpoint.Empty, FocusWorkspaceValidation.Checkpoint, warnings, out _checkpointIdentity);
+        var checkpoint = ReadProtected(CheckpointPath, () => FocusCheckpoint.Empty, FocusWorkspaceValidation.Checkpoint, warnings,
+            out _checkpointIdentity, _stateIdentity is not null ? RecoverFinishedCheckpoint : null);
         if (_stateIdentity is null && (checkpoint.Active is not null || checkpoint.PendingRecords.Length != 0))
             warnings.Add("任务状态缺失，但检查点仍包含会话；已保护原始证据。");
         _loaded = new(state, checkpoint, warnings.Count != 0, warnings.Count == 0 ? null : string.Join(Environment.NewLine, warnings));
@@ -153,7 +155,51 @@ internal sealed class FocusWorkspaceStore : IFocusWorkspaceStore
         else known.Add(record.Id, record);
     }
 
-    private static T ReadProtected<T>(string path, Func<T> fallback, Action<T> validate, List<string> warnings, out string? identity)
+    // Recover only a fully written settlement that can be tied to the preceding
+    // active round. An isolated backup cannot tell us how the round ended.
+    private byte[]? RecoverFinishedCheckpoint()
+    {
+        const string prefix = ".checkpoint.json.";
+        var candidates = Directory.GetFiles(_root, prefix + "*.tmp");
+        if (candidates.Length != 1) return null;
+        var candidate = candidates[0];
+        var name = Path.GetFileNameWithoutExtension(candidate);
+        var backup = CheckpointPath + ".bak";
+        if (name.Length != prefix.Length + 32 || !name.StartsWith(prefix, StringComparison.Ordinal) ||
+            !Guid.TryParseExact(name.AsSpan(prefix.Length), "N", out _) ||
+            ((File.GetAttributes(candidate) | File.GetAttributes(backup)) &
+             (FileAttributes.Directory | FileAttributes.ReparsePoint)) != 0) return null;
+
+        var backupBytes = File.ReadAllBytes(backup);
+        var previous = ReadDocument<FocusCheckpoint>(backupBytes, FocusWorkspaceValidation.Checkpoint, RecoveryJsonOptions);
+        var bytes = File.ReadAllBytes(candidate);
+        var next = ReadDocument<FocusCheckpoint>(bytes, FocusWorkspaceValidation.Checkpoint, RecoveryJsonOptions);
+        if (previous.Active is not { } active || previous.PendingRecords.Length != 0 ||
+            next.Revision <= 0 || next.Revision - 1 != previous.Revision ||
+            next.Active is not null || next.PendingRecords is not [var record]) return null;
+        if (record.Id != active.Id || record.TaskId != active.TaskId || record.TaskTitle != active.TaskTitle ||
+            record.StartedUtc != active.StartedUtc || record.StartedLocalDate != active.StartedLocalDate ||
+            record.StartedOffset != active.StartedOffset || record.PlannedMinutes != active.PlannedMinutes ||
+            record.EndedUtc < active.UpdatedUtc || record.FocusedTicks < active.FocusedTicks ||
+            record.Outcome == FocusSessionOutcome.Completed && record.FocusedTicks != TimeSpan.FromMinutes(active.PlannedMinutes).Ticks)
+            return null;
+
+        foreach (var month in ReadMonths(null, null).Values)
+            if (month.Records.Any(existing => existing.Id == record.Id && existing != record))
+                throw new InvalidDataException("待恢复的专注轮次与历史记录冲突。");
+
+        // The cooperating writers share the store mutex. Move without overwrite
+        // so a primary created since the missing-file check always wins.
+        _beforeReplace?.Invoke(CheckpointPath);
+        CheckFileIdentity(StatePath, _stateIdentity);
+        CheckFileIdentity(backup, Identity(backupBytes));
+        CheckFileIdentity(candidate, Identity(bytes));
+        File.Move(candidate, CheckpointPath);
+        return bytes;
+    }
+
+    private static T ReadProtected<T>(string path, Func<T> fallback, Action<T> validate, List<string> warnings,
+        out string? identity, Func<byte[]?>? recoverMissing = null)
     {
         identity = null;
         try
@@ -164,12 +210,14 @@ internal sealed class FocusWorkspaceStore : IFocusWorkspaceStore
             {
                 // Attribute/open APIs propagate access-denied rather than treating it
                 // as a first run (File.Exists would silently return false).
-                if (ExistsWithAccessCheck(path + ".bak"))
-                    throw new InvalidDataException("主文件缺失但备份仍在。");
-                var parent = Path.GetDirectoryName(path);
-                while (parent is not null && !ExistsWithAccessCheck(parent)) parent = Path.GetDirectoryName(parent);
-                if (parent is not null) _ = Directory.GetFileSystemEntries(parent);
-                return fallback();
+                if (!ExistsWithAccessCheck(path + ".bak"))
+                {
+                    var parent = Path.GetDirectoryName(path);
+                    while (parent is not null && !ExistsWithAccessCheck(parent)) parent = Path.GetDirectoryName(parent);
+                    if (parent is not null) _ = Directory.GetFileSystemEntries(parent);
+                    return fallback();
+                }
+                bytes = recoverMissing?.Invoke() ?? throw new InvalidDataException("主文件缺失但备份仍在。");
             }
             var result = ReadDocument(bytes, validate);
             identity = Identity(bytes);
@@ -182,7 +230,7 @@ internal sealed class FocusWorkspaceStore : IFocusWorkspaceStore
         }
     }
 
-    private static T ReadDocument<T>(byte[] bytes, Action<T> validate)
+    private static T ReadDocument<T>(byte[] bytes, Action<T> validate, JsonSerializerOptions? options = null)
     {
         try
         {
@@ -196,7 +244,7 @@ internal sealed class FocusWorkspaceStore : IFocusWorkspaceStore
                 : typeof(T) == typeof(FocusCheckpoint) ? ["Revision", "Active", "PendingRecords"] : ["Records"];
             if (required.Any(name => !document.RootElement.TryGetProperty(name, out _)))
                 throw new InvalidDataException("必要数据字段缺失。");
-            var result = JsonSerializer.Deserialize<T>(bytes, JsonOptions) ?? throw new InvalidDataException("数据为空。");
+            var result = JsonSerializer.Deserialize<T>(bytes, options ?? JsonOptions) ?? throw new InvalidDataException("数据为空。");
             validate(result);
             return result;
         }
@@ -235,6 +283,7 @@ internal sealed class FocusWorkspaceStore : IFocusWorkspaceStore
         var directory = Path.GetDirectoryName(path)!;
         Directory.CreateDirectory(directory);
         var temporary = Path.Combine(directory, "." + Path.GetFileName(path) + "." + Guid.NewGuid().ToString("N") + ".tmp");
+        var replacingCheckpoint = false;
         try
         {
             var bytes = JsonSerializer.SerializeToUtf8Bytes(value, JsonOptions);
@@ -248,7 +297,11 @@ internal sealed class FocusWorkspaceStore : IFocusWorkspaceStore
             // can still race after this last check: Windows File.Replace has no
             // compare-and-swap argument. Keep the checked interval as small as possible.
             verifyBeforeReplace?.Invoke();
-            if (File.Exists(path)) File.Replace(temporary, path, path + ".bak");
+            if (File.Exists(path))
+            {
+                replacingCheckpoint = path == CheckpointPath;
+                File.Replace(temporary, path, path + ".bak");
+            }
             else File.Move(temporary, path);
             // Keep the identity of OUR bytes, rather than adopting an external write
             // that might arrive immediately after replacement.
@@ -256,7 +309,9 @@ internal sealed class FocusWorkspaceStore : IFocusWorkspaceStore
         }
         finally
         {
-            if (File.Exists(temporary)) File.Delete(temporary);
+            // A partial replacement may already have moved the primary to .bak.
+            // Keep the flushed candidate for recovery if the primary disappeared.
+            if (File.Exists(temporary) && (!replacingCheckpoint || ExistsWithAccessCheck(path))) File.Delete(temporary);
         }
     }
 
