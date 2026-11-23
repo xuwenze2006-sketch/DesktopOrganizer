@@ -967,8 +967,7 @@ namespace DesktopOrganizer
             }
             if (dropResult.Changed && !ReferenceEquals(sourceGroup, targetGroup))
             {
-                _lastSmartLayoutSnapshot = null;
-                UndoSmartLayoutButton.IsEnabled = false;
+                SetSmartLayoutUndoSnapshot(null);
             }
             RebuildDesktopIcons();
             return dropResult;
@@ -1009,8 +1008,7 @@ namespace DesktopOrganizer
             _appLayout.FreeIcons[name] = position;
             if (changed)
             {
-                _lastSmartLayoutSnapshot = null;
-                UndoSmartLayoutButton.IsEnabled = false;
+                SetSmartLayoutUndoSnapshot(null);
             }
             if (sourceGroup != null)
             {

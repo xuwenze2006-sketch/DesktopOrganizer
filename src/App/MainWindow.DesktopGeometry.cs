@@ -232,8 +232,7 @@ namespace DesktopOrganizer
             changed |= RemapDesktopPet(previousGeometry, _desktopGeometry);
             ApplyDesktopPetPosition();
             CaptureCurrentDesktopTopology();
-            _lastSmartLayoutSnapshot = null;
-            UndoSmartLayoutButton.IsEnabled = false;
+            SetSmartLayoutUndoSnapshot(null);
             SaveLayout();
             return changed;
         }

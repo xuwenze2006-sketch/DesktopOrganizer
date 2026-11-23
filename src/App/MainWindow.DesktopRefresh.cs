@@ -418,8 +418,7 @@ namespace DesktopOrganizer
             // 新自由图标落位后，旧分组位置可能遮住它，须在完整协调后判定撤销是否失效。
             if (layoutChanged)
             {
-                _lastSmartLayoutSnapshot = null;
-                UndoSmartLayoutButton.IsEnabled = false;
+                SetSmartLayoutUndoSnapshot(null);
             }
 
             visualMeasurement?.Next("visuals/prune");

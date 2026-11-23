@@ -310,8 +310,7 @@ namespace DesktopOrganizer
                 _appLayout.ItemLastMovedUtcTicks[name] = DateTime.UtcNow.Ticks;
             }
 
-            _lastSmartLayoutSnapshot = null;
-            UndoSmartLayoutButton.IsEnabled = false;
+            SetSmartLayoutUndoSnapshot(null);
             RebuildDesktopIconsAndSaveLayout();
             StatusText.Text = $"已将“{name}”移出“{group.Name}”，真实文件未改变";
         }
@@ -406,8 +405,7 @@ namespace DesktopOrganizer
                 return;
             }
 
-            _lastSmartLayoutSnapshot = null;
-            UndoSmartLayoutButton.IsEnabled = false;
+            SetSmartLayoutUndoSnapshot(null);
             long movedUtcTicks = DateTime.UtcNow.Ticks;
             foreach (string name in result.MovedNames)
             {

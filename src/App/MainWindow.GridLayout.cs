@@ -59,8 +59,7 @@ namespace DesktopOrganizer
             if (positionsChanged)
             {
                 // 撤销只恢复分组，旧分组位置可能遮住对齐后移动的自由图标。
-                _lastSmartLayoutSnapshot = null;
-                UndoSmartLayoutButton.IsEnabled = false;
+                SetSmartLayoutUndoSnapshot(null);
             }
 
             return (plan.Count, 0);
@@ -82,8 +81,7 @@ namespace DesktopOrganizer
 
             if (!PositionsEqual(position, alignedPosition))
             {
-                _lastSmartLayoutSnapshot = null;
-                UndoSmartLayoutButton.IsEnabled = false;
+                SetSmartLayoutUndoSnapshot(null);
             }
             _appLayout.FreeIcons[name] = alignedPosition;
             RebuildDesktopIconsAndSaveLayout();

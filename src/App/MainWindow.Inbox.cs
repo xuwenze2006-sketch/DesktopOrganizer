@@ -367,8 +367,7 @@ namespace DesktopOrganizer
                     _ = AutoFitGroup(group, clampPosition: true);
                 }
             }
-            _lastSmartLayoutSnapshot = null;
-            UndoSmartLayoutButton.IsEnabled = false;
+            SetSmartLayoutUndoSnapshot(null);
             RebuildDesktopIconsAndSaveLayout();
             UpdateInboxButton();
         }
@@ -523,8 +522,7 @@ namespace DesktopOrganizer
             _appLayout.FreeIcons.Remove(plan.DisplayName);
             _appLayout.ItemLastMovedUtcTicks[plan.DisplayName] = DateTime.UtcNow.Ticks;
             UpdateAutoCategoryGroupSize(target);
-            _lastSmartLayoutSnapshot = null;
-            UndoSmartLayoutButton.IsEnabled = false;
+            SetSmartLayoutUndoSnapshot(null);
             return true;
         }
 

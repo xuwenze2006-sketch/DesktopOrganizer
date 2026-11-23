@@ -416,8 +416,7 @@ namespace DesktopOrganizer
             }
             if (layoutChanged)
             {
-                _lastSmartLayoutSnapshot = null;
-                UndoSmartLayoutButton.IsEnabled = false;
+                SetSmartLayoutUndoSnapshot(null);
             }
 
             Canvas.SetLeft(dragged, draggedPosition.X);

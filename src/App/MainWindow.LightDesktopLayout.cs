@@ -47,8 +47,7 @@ namespace DesktopOrganizer
                 ClampGroupToCanvas(group);
             }
             ReflowOtherCategoryAnchors(origin);
-            _lastSmartLayoutSnapshot = null;
-            UndoSmartLayoutButton.IsEnabled = false;
+            SetSmartLayoutUndoSnapshot(null);
             RebuildDesktopIconsAndSaveLayout();
             if (join) _lightDesktopSectionScroll?.ScrollToEnd();
             StatusText.Text = join ? $"已将“{group.Name}”移入其他分类" : $"“{group.Name}”已恢复为独立分组";
@@ -110,8 +109,7 @@ namespace DesktopOrganizer
                 ApplyOtherCategoryMembership(group, join);
                 if (detached != null) { group.X = detached.X; group.Y = detached.Y; }
                 ReflowOtherCategoryAnchors(origin);
-                _lastSmartLayoutSnapshot = null;
-                UndoSmartLayoutButton.IsEnabled = false;
+                SetSmartLayoutUndoSnapshot(null);
             }
             ResetGroupDragState();
             RebuildDesktopIcons();

@@ -30,8 +30,7 @@ namespace DesktopOrganizer
             }
             else group.IsCollapsed = true;
             ClampGroupToCanvas(group);
-            _lastSmartLayoutSnapshot = null;
-            UndoSmartLayoutButton.IsEnabled = false;
+            SetSmartLayoutUndoSnapshot(null);
             RebuildDesktopIconsAndSaveLayout();
             StatusText.Text = group.IsCollapsed
                 ? $"已收起“{group.Name}”"
@@ -84,8 +83,7 @@ namespace DesktopOrganizer
 
             if (layoutChanged)
             {
-                _lastSmartLayoutSnapshot = null;
-                UndoSmartLayoutButton.IsEnabled = false;
+                SetSmartLayoutUndoSnapshot(null);
                 RebuildDesktopIconsAndSaveLayout();
             }
             StatusText.Text = _appLayout.Groups.Any(IsLightDesktopEntry)
@@ -118,8 +116,7 @@ namespace DesktopOrganizer
                 return;
             }
 
-            _lastSmartLayoutSnapshot = attemptSnapshot;
-            UndoSmartLayoutButton.IsEnabled = true;
+            SetSmartLayoutUndoSnapshot(attemptSnapshot);
             RebuildDesktopIconsAndSaveLayout();
             string workspaceNote = _lastSmartLayoutPreservedWorkspace
                 ? "，已保留主屏底部约三分之一临时区域"
@@ -127,6 +124,12 @@ namespace DesktopOrganizer
                     ? "，因空间不足已使用完整工作区"
                     : string.Empty;
             StatusText.Text = $"智能布局完成{workspaceNote}；已固定主要分组，其他分类按需展开，可点击“撤销布局”恢复";
+        }
+
+        private void SetSmartLayoutUndoSnapshot(Dictionary<string, GroupLayoutSnapshot>? snapshot)
+        {
+            _lastSmartLayoutSnapshot = snapshot;
+            UndoSmartLayoutButton.IsEnabled = snapshot is not null;
         }
 
         private Dictionary<string, GroupLayoutSnapshot> CaptureGroupLayoutSnapshot()
@@ -175,15 +178,14 @@ namespace DesktopOrganizer
         {
             if (_lastSmartLayoutSnapshot == null)
             {
-                UndoSmartLayoutButton.IsEnabled = false;
+                SetSmartLayoutUndoSnapshot(null);
                 StatusText.Text = "没有可撤销的智能布局";
                 return;
             }
 
             RestoreGroupLayoutSnapshot(_lastSmartLayoutSnapshot);
 
-            _lastSmartLayoutSnapshot = null;
-            UndoSmartLayoutButton.IsEnabled = false;
+            SetSmartLayoutUndoSnapshot(null);
             RebuildDesktopIconsAndSaveLayout();
             StatusText.Text = "已恢复智能布局前的位置和尺寸";
         }
@@ -242,7 +244,8 @@ namespace DesktopOrganizer
 
             if (!placed)
             {
-                placed = TryApplyFallbackGroupFlow(ordered, fullWorkspaces, gap);
+                placed = TryPackGroupLayout(ordered, fullWorkspaces, gap,
+                    trackWidth: GroupMinWidth, maximumColumns: int.MaxValue);
             }
 
             if (!placed)
@@ -299,11 +302,10 @@ namespace DesktopOrganizer
         private bool TryPackGroupLayout(
             IReadOnlyList<GroupInfo> groups,
             IReadOnlyList<Rect> workspaces,
-            double gap)
+            double gap,
+            double trackWidth = GroupUniformTrackWidth,
+            int maximumColumns = 3)
         {
-            const double compactTrackWidth = GroupUniformTrackWidth;
-            const int maximumColumns = 3;
-
             List<Rect> obstacles = GetSmartLayoutObstacles();
 
             List<CompactGroupGridItem> items = groups
@@ -316,7 +318,7 @@ namespace DesktopOrganizer
                 items,
                 workspaces,
                 obstacles,
-                compactTrackWidth,
+                trackWidth,
                 gap,
                 maximumColumns,
                 preserveInputVerticalOrder: true);
@@ -331,42 +333,6 @@ namespace DesktopOrganizer
                 group.X = position.X;
                 group.Y = position.Y;
             }
-            return true;
-        }
-
-        private bool TryApplyFallbackGroupFlow(
-            IReadOnlyList<GroupInfo> groups,
-            IReadOnlyList<Rect> workspaces,
-            double gap)
-        {
-            List<Rect> obstacles = GetSmartLayoutObstacles();
-
-            List<CompactGroupGridItem> items = groups
-                .Select(group => new CompactGroupGridItem(
-                    group.Id,
-                    group.Width,
-                    GetGroupDisplayHeight(group)))
-                .ToList();
-            Dictionary<string, Point>? placements = CompactGroupGridPlanner.TryPlan(
-                items,
-                workspaces,
-                obstacles,
-                GroupMinWidth,
-                gap,
-                maximumColumns: int.MaxValue,
-                preserveInputVerticalOrder: true);
-            if (placements == null)
-            {
-                return false;
-            }
-
-            foreach (GroupInfo group in groups)
-            {
-                Point position = placements[group.Id];
-                group.X = position.X;
-                group.Y = position.Y;
-            }
-
             return true;
         }
 

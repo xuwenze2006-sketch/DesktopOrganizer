@@ -1181,8 +1181,7 @@ namespace DesktopOrganizer
         {
             if (currentWorkspaceRestored)
             {
-                _lastSmartLayoutSnapshot = null;
-                UndoSmartLayoutButton.IsEnabled = false;
+                SetSmartLayoutUndoSnapshot(null);
             }
 
             return currentWorkspaceRestored;

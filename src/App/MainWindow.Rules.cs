@@ -574,8 +574,7 @@ namespace DesktopOrganizer
                 if (_lastSmartLayoutSnapshot != null &&
                     HasGroupStateChanged(visualBackup, _appLayout.Groups))
                 {
-                    _lastSmartLayoutSnapshot = null;
-                    UndoSmartLayoutButton.IsEnabled = false;
+                    SetSmartLayoutUndoSnapshot(null);
                 }
                 return true;
             }

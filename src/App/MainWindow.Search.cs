@@ -100,8 +100,7 @@ namespace DesktopOrganizer
             if (isEntry) OpenLightDesktopDrawer(group!);
             if (layoutChanged)
             {
-                _lastSmartLayoutSnapshot = null;
-                UndoSmartLayoutButton.IsEnabled = false;
+                SetSmartLayoutUndoSnapshot(null);
                 SaveLayout();
             }
 

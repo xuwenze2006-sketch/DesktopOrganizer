@@ -141,8 +141,7 @@ namespace DesktopOrganizer
                                  wasSizeLocked;
             if (layoutChanged)
             {
-                _lastSmartLayoutSnapshot = null;
-                UndoSmartLayoutButton.IsEnabled = false;
+                SetSmartLayoutUndoSnapshot(null);
             }
 
             StatusText.Text = $"“{group.Name}”已按内容自动适应尺寸";

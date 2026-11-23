@@ -252,8 +252,7 @@ namespace DesktopOrganizer
 
             if (commit && moved && positionChanged)
             {
-                _lastSmartLayoutSnapshot = null;
-                UndoSmartLayoutButton.IsEnabled = false;
+                SetSmartLayoutUndoSnapshot(null);
                 SaveLayout();
                 StatusText.Text = draggedGroup == null
                     ? "分组位置已保存"
@@ -330,8 +329,7 @@ namespace DesktopOrganizer
 
             if (layoutChanged)
             {
-                _lastSmartLayoutSnapshot = null;
-                UndoSmartLayoutButton.IsEnabled = false;
+                SetSmartLayoutUndoSnapshot(null);
             }
 
             if (VisualTreeHelper.GetParent(thumb) is Grid grid)
@@ -453,8 +451,7 @@ namespace DesktopOrganizer
             Point? otherOrigin = IsLightDesktopEntry(group) ? GetOtherCategoryOrigin() : null;
             _appLayout.Groups.Remove(group);
             if (otherOrigin is Point origin) ReflowOtherCategoryAnchors(origin);
-            _lastSmartLayoutSnapshot = null;
-            UndoSmartLayoutButton.IsEnabled = false;
+            SetSmartLayoutUndoSnapshot(null);
             RebuildDesktopIconsAndSaveLayout();
             StatusText.Text = $"已删除分组“{group.Name}”，恢复 {releasedPositions.Count} 个自由图标";
         }

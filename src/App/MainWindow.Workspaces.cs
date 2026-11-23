@@ -186,8 +186,7 @@ namespace DesktopOrganizer
             CaptureCurrentDesktopTopology();
             NormalizeLayout();
             _selectedItemNames.Clear();
-            _lastSmartLayoutSnapshot = null;
-            UndoSmartLayoutButton.IsEnabled = false;
+            SetSmartLayoutUndoSnapshot(null);
             RebuildDesktopIcons();
             ApplyControlPanelPosition();
             RecycleBinWidgetToggle.IsChecked = _appLayout.RecycleBinWidget.IsVisible;

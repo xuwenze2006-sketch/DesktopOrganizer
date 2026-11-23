@@ -805,8 +805,7 @@ namespace DesktopOrganizer
                                      group.DesktopRole != snapshot.DesktopRole);
             if (layoutChanged)
             {
-                _lastSmartLayoutSnapshot = null;
-                UndoSmartLayoutButton.IsEnabled = false;
+                SetSmartLayoutUndoSnapshot(null);
             }
 
             string modeMessage = _appLayout.CompactGroupLayout
@@ -848,8 +847,7 @@ namespace DesktopOrganizer
                 return;
             }
 
-            _lastSmartLayoutSnapshot = attemptSnapshot;
-            UndoSmartLayoutButton.IsEnabled = true;
+            SetSmartLayoutUndoSnapshot(attemptSnapshot);
             RebuildDesktopIconsAndSaveLayout();
             StatusText.Text = $"已适应并按内容数量重新排列 {_appLayout.Groups.Count} 个分类框；当前展开/收起状态保持不变";
         }
