@@ -20,6 +20,17 @@ namespace DesktopOrganizer
         public long? CreationTimeUtcTicks { get; set; }
         public long? LastWriteTimeUtcTicks { get; set; }
         public bool IsDirectory { get; set; }
+
+        internal DesktopItemIdentityInfo Copy() => new()
+        {
+            Kind = Kind,
+            LastKnownPath = LastKnownPath,
+            FileId = FileId,
+            ShellParsingName = ShellParsingName,
+            CreationTimeUtcTicks = CreationTimeUtcTicks,
+            LastWriteTimeUtcTicks = LastWriteTimeUtcTicks,
+            IsDirectory = IsDirectory
+        };
     }
 
     /// <summary>分类框内部项目的排序方式。</summary>

@@ -131,7 +131,7 @@ namespace DesktopOrganizer
                         identity != null)
                     {
                         // The accepted desktop snapshot can change while the confirmation window is open.
-                        identities[action.DisplayName] = CloneRuleIdentity(identity);
+                        identities[action.DisplayName] = identity.Copy();
                     }
                 }
                 preview = new UserRulePreviewView(
@@ -328,7 +328,7 @@ namespace DesktopOrganizer
                         .Where(_appLayout.ItemIdentities.ContainsKey)
                         .ToDictionary(
                             name => name,
-                            name => CloneRuleIdentity(_appLayout.ItemIdentities[name]),
+                            name => _appLayout.ItemIdentities[name].Copy(),
                             StringComparer.OrdinalIgnoreCase)
                 };
                 string json = JsonSerializer.Serialize(export, new JsonSerializerOptions
@@ -726,7 +726,7 @@ namespace DesktopOrganizer
                 bool reliable = _reliableDesktopCategoryNames.Contains(name) && category != null;
                 _appLayout.InboxItems[name] = new InboxItemInfo
                 {
-                    Identity = CloneRuleIdentity(identity),
+                    Identity = identity.Copy(),
                     DetectedUtc = DateTime.UtcNow,
                     UpdatedUtc = DateTime.UtcNow,
                     SuggestedCategoryKey = category?.Key ?? string.Empty,
@@ -809,29 +809,7 @@ namespace DesktopOrganizer
         private static Dictionary<string, InboxItemInfo> CloneRuleInbox(
             IReadOnlyDictionary<string, InboxItemInfo> source) => source.ToDictionary(
                 pair => pair.Key,
-                pair => new InboxItemInfo
-                {
-                    Identity = CloneRuleIdentity(pair.Value.Identity),
-                    DetectedUtc = pair.Value.DetectedUtc,
-                    UpdatedUtc = pair.Value.UpdatedUtc,
-                    SuggestedCategoryKey = pair.Value.SuggestedCategoryKey,
-                    SuggestedCategoryName = pair.Value.SuggestedCategoryName,
-                    SuggestedCategoryOrder = pair.Value.SuggestedCategoryOrder,
-                    MatchReason = pair.Value.MatchReason,
-                    Reliability = pair.Value.Reliability,
-                    ReviewState = pair.Value.ReviewState
-                },
+                pair => pair.Value.Copy(),
                 StringComparer.OrdinalIgnoreCase);
-
-        private static DesktopItemIdentityInfo CloneRuleIdentity(DesktopItemIdentityInfo identity) => new()
-        {
-            Kind = identity.Kind,
-            LastKnownPath = identity.LastKnownPath,
-            FileId = identity.FileId,
-            ShellParsingName = identity.ShellParsingName,
-            CreationTimeUtcTicks = identity.CreationTimeUtcTicks,
-            LastWriteTimeUtcTicks = identity.LastWriteTimeUtcTicks,
-            IsDirectory = identity.IsDirectory
-        };
     }
 }

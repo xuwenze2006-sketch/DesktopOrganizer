@@ -257,7 +257,8 @@ public sealed class InboxQueueManagerTests
             "unrelated.txt",
             Physical(@"C:\Desktop\unrelated.txt", "volume:unrelated", 90),
             ClassificationReliability.Reliable);
-        string unrelatedBefore = JsonSerializer.Serialize(inbox["unrelated.txt"]);
+        InboxItemInfo unrelated = inbox["unrelated.txt"];
+        string unrelatedBefore = JsonSerializer.Serialize(unrelated);
         Dictionary<string, DesktopItemIdentityInfo> previous = new()
         {
             ["old.txt"] = Physical(@"C:\Desktop\old.txt", null, null),
@@ -291,6 +292,9 @@ public sealed class InboxQueueManagerTests
         Assert.AreEqual(1, result.Updated);
         Assert.AreEqual(0, result.Removed);
         Assert.HasCount(3, inbox);
+        Assert.AreNotSame(unrelated, inbox["unrelated.txt"]);
+        Assert.AreNotSame(unrelated.Identity, inbox["unrelated.txt"].Identity);
+        Assert.AreNotSame(current["renamed.txt"], inbox["renamed.txt"].Identity);
         Assert.AreEqual(unrelatedBefore, JsonSerializer.Serialize(inbox["unrelated.txt"]));
         Assert.AreEqual(InboxReviewState.Deferred, inbox["renamed.txt"].ReviewState);
         Assert.AreEqual(detected, inbox["renamed.txt"].DetectedUtc);

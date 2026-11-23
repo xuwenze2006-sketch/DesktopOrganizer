@@ -697,16 +697,7 @@ namespace DesktopOrganizer
             var replacement = new Dictionary<string, DesktopItemIdentityInfo>(StringComparer.OrdinalIgnoreCase);
             foreach ((string name, DesktopItemIdentityInfo identity) in identities)
             {
-                replacement[name] = new DesktopItemIdentityInfo
-                {
-                    Kind = identity.Kind,
-                    LastKnownPath = identity.LastKnownPath,
-                    FileId = identity.FileId,
-                    ShellParsingName = identity.ShellParsingName,
-                    CreationTimeUtcTicks = identity.CreationTimeUtcTicks,
-                    LastWriteTimeUtcTicks = identity.LastWriteTimeUtcTicks,
-                    IsDirectory = identity.IsDirectory
-                };
+                replacement[name] = identity.Copy();
             }
 
             _appLayout.ItemIdentities = replacement;

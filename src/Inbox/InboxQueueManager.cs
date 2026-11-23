@@ -28,6 +28,21 @@ namespace DesktopOrganizer
         public string MatchReason { get; set; } = string.Empty;
         public ClassificationReliability Reliability { get; set; }
         public InboxReviewState ReviewState { get; set; }
+
+        internal InboxItemInfo Copy() => CopyWithIdentity(Identity);
+
+        internal InboxItemInfo CopyWithIdentity(DesktopItemIdentityInfo identity) => new()
+        {
+            Identity = identity.Copy(),
+            DetectedUtc = DetectedUtc,
+            UpdatedUtc = UpdatedUtc,
+            SuggestedCategoryKey = SuggestedCategoryKey,
+            SuggestedCategoryName = SuggestedCategoryName,
+            SuggestedCategoryOrder = SuggestedCategoryOrder,
+            MatchReason = MatchReason,
+            Reliability = Reliability,
+            ReviewState = ReviewState
+        };
     }
 
     /// <summary>扫描阶段交给收件箱的分类建议；不包含任何文件系统操作。</summary>
@@ -136,8 +151,7 @@ namespace DesktopOrganizer
                     continue;
                 }
 
-                InboxItemInfo refreshed = Clone(oldEntry);
-                refreshed.Identity = Clone(currentIdentities[currentName]);
+                InboxItemInfo refreshed = oldEntry.CopyWithIdentity(currentIdentities[currentName]);
                 if (TryGetActualEntry(
                         suggestions,
                         currentName,
@@ -162,12 +176,8 @@ namespace DesktopOrganizer
                 if (keyChanged)
                 {
                     working.Remove(oldName);
-                    working[currentName] = refreshed;
                 }
-                else
-                {
-                    working[oldName] = refreshed;
-                }
+                working[currentName] = refreshed;
 
                 if (keyChanged || valueChanged)
                 {
@@ -206,7 +216,7 @@ namespace DesktopOrganizer
 
                     var entry = new InboxItemInfo
                     {
-                        Identity = Clone(currentIdentity),
+                        Identity = currentIdentity.Copy(),
                         DetectedUtc = utcNow,
                         UpdatedUtc = utcNow,
                         ReviewState = InboxReviewState.Pending
@@ -220,10 +230,11 @@ namespace DesktopOrganizer
             bool changed = !InboxDictionariesEqual(inbox, working);
             if (changed)
             {
+                // All entries in working already own copies of their identity data.
                 inbox.Clear();
                 foreach ((string name, InboxItemInfo entry) in working)
                 {
-                    inbox[name] = Clone(entry);
+                    inbox[name] = entry;
                 }
             }
 
@@ -285,7 +296,7 @@ namespace DesktopOrganizer
                     entry.SuggestedCategoryKey,
                     entry.SuggestedCategoryName,
                     entry.SuggestedCategoryOrder),
-                Clone(currentIdentity!));
+                currentIdentity!.Copy());
             return new InboxActionResult(InboxActionOutcome.Planned, Changed: false);
         }
 
@@ -692,35 +703,11 @@ namespace DesktopOrganizer
             {
                 if (!string.IsNullOrWhiteSpace(name) && entry is not null)
                 {
-                    clone[name] = Clone(entry);
+                    clone[name] = entry.Copy();
                 }
             }
             return clone;
         }
-
-        private static InboxItemInfo Clone(InboxItemInfo entry) => new()
-        {
-            Identity = Clone(entry.Identity),
-            DetectedUtc = entry.DetectedUtc,
-            UpdatedUtc = entry.UpdatedUtc,
-            SuggestedCategoryKey = entry.SuggestedCategoryKey,
-            SuggestedCategoryName = entry.SuggestedCategoryName,
-            SuggestedCategoryOrder = entry.SuggestedCategoryOrder,
-            MatchReason = entry.MatchReason,
-            Reliability = entry.Reliability,
-            ReviewState = entry.ReviewState
-        };
-
-        private static DesktopItemIdentityInfo Clone(DesktopItemIdentityInfo identity) => new()
-        {
-            Kind = identity.Kind,
-            LastKnownPath = identity.LastKnownPath,
-            FileId = identity.FileId,
-            ShellParsingName = identity.ShellParsingName,
-            CreationTimeUtcTicks = identity.CreationTimeUtcTicks,
-            LastWriteTimeUtcTicks = identity.LastWriteTimeUtcTicks,
-            IsDirectory = identity.IsDirectory
-        };
 
         private static bool InboxDictionariesEqual(
             IReadOnlyDictionary<string, InboxItemInfo> first,

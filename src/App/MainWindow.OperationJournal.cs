@@ -346,7 +346,7 @@ namespace DesktopOrganizer
             InboxItem = _appLayout.InboxItems.TryGetValue(
                 pending.DisplayName,
                 out InboxItemInfo? inboxItem)
-                    ? CloneJournalInboxItem(inboxItem)
+                    ? inboxItem.Copy()
                     : null
         };
 
@@ -699,7 +699,7 @@ namespace DesktopOrganizer
             if (snapshot.InboxItem != null)
             {
                 _appLayout.InboxItems[record.DisplayName] =
-                    CloneJournalInboxItem(snapshot.InboxItem);
+                    snapshot.InboxItem.Copy();
             }
             else
             {
@@ -721,28 +721,6 @@ namespace DesktopOrganizer
                 destination.Remove(displayName);
             }
         }
-
-        private static InboxItemInfo CloneJournalInboxItem(InboxItemInfo item) => new()
-        {
-            Identity = new DesktopItemIdentityInfo
-            {
-                Kind = item.Identity.Kind,
-                LastKnownPath = item.Identity.LastKnownPath,
-                FileId = item.Identity.FileId,
-                ShellParsingName = item.Identity.ShellParsingName,
-                CreationTimeUtcTicks = item.Identity.CreationTimeUtcTicks,
-                LastWriteTimeUtcTicks = item.Identity.LastWriteTimeUtcTicks,
-                IsDirectory = item.Identity.IsDirectory
-            },
-            DetectedUtc = item.DetectedUtc,
-            UpdatedUtc = item.UpdatedUtc,
-            SuggestedCategoryKey = item.SuggestedCategoryKey,
-            SuggestedCategoryName = item.SuggestedCategoryName,
-            SuggestedCategoryOrder = item.SuggestedCategoryOrder,
-            MatchReason = item.MatchReason,
-            Reliability = item.Reliability,
-            ReviewState = item.ReviewState
-        };
 
         private void OperationCenterButton_Click(object sender, RoutedEventArgs e)
         {

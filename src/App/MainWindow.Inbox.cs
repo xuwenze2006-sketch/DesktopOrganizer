@@ -49,7 +49,7 @@ namespace DesktopOrganizer
                             ? tags
                             : null),
                     pair.Value.Reliability == ClassificationReliability.Reliable,
-                    CloneRuleIdentity(pair.Value.Identity)))
+                    pair.Value.Identity.Copy()))
                 .ToList();
 
         internal IReadOnlyList<ManualGroupChoice> GetManualInboxGroups() =>

@@ -361,7 +361,7 @@ namespace DesktopOrganizer
                 return;
             }
 
-            DesktopItemIdentityInfo expectedIdentity = CloneRuleIdentity(identity);
+            DesktopItemIdentityInfo expectedIdentity = identity.Copy();
             string current = ItemTagPolicy.FormatEditorText(
                 _appLayout.ItemTags.TryGetValue(displayName, out List<string>? tags)
                     ? tags
