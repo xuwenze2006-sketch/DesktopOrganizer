@@ -92,6 +92,7 @@ public partial class FocusWorkbenchWindow : Window
             _renderedRevision = _controller.State.Revision;
         }
         UpdateControls();
+        _planView?.RefreshStartActions();
         RenderError();
     }
 

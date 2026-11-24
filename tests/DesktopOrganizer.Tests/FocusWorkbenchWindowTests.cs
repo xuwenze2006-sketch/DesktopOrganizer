@@ -10,6 +10,66 @@ namespace DesktopOrganizer.Tests;
 public sealed class FocusWorkbenchWindowTests
 {
     [STATestMethod]
+    public void TodayPlan_GenerateApplyAndStartNextShareTheSameClickPosition()
+    {
+        using var test = new WorkbenchTest(withPlan: true);
+        var window = test.Window;
+        window.NewTaskBox.Text = "英语听力";
+        test.Click(window.AddTaskButton);
+        window.NewTaskBox.Text = "英语阅读";
+        test.Click(window.AddTaskButton);
+        window.OpenTodayPlan();
+        var view = (DailyStudyPlanView)window.TodayPlanTab.Content;
+        var study = test.Study!;
+
+        Rect ActionBounds(Button button)
+        {
+            Rect bounds = Rect.Empty;
+            Layout(window, new Size(780, 560), 1, root =>
+                bounds = button.TransformToAncestor(root).TransformBounds(new Rect(button.RenderSize)));
+            return bounds;
+        }
+
+        view.RequestBox.Text = "19:00-20:30，先做英语听力";
+        var generate = ActionBounds(view.GenerateButton);
+        var clickPosition = new Point(generate.Left + generate.Width / 2, generate.Top + generate.Height / 2);
+        test.Click(view.GenerateButton);
+        var draft = study.Draft;
+        Assert.IsNotNull(draft);
+        Assert.IsEmpty(study.Current.Blocks);
+        Assert.IsTrue(draft.Blocks.Count(b => !b.IsBreak) >= 2);
+        Assert.IsTrue(ActionBounds(view.AdoptButton).Contains(clickPosition), "在生成按钮的位置就能应用草稿。");
+        Assert.AreEqual("应用计划", view.AdoptButton.Content);
+        var next = view.FindName("StartNextButton") as Button;
+        var regenerate = view.FindName("RegenerateButton") as Button;
+        Assert.IsNotNull(next);
+        Assert.IsNotNull(regenerate);
+        Assert.AreEqual(Visibility.Collapsed, view.GenerateButton.Visibility);
+        Assert.AreEqual(Visibility.Visible, view.AdoptButton.Visibility);
+        Assert.AreEqual(Visibility.Collapsed, next.Visibility);
+        Assert.AreEqual(Visibility.Visible, regenerate.Visibility);
+        Assert.IsTrue(regenerate.IsEnabled);
+        test.Click(view.AdoptButton);
+        Assert.IsNull(study.Draft);
+        CollectionAssert.AreEqual(draft.Blocks, study.Current.Blocks);
+        Assert.AreEqual(FocusCountdownState.Idle, test.Controller.Countdown.State);
+
+        view.BlockList.SelectedIndex = -1;
+        Assert.IsTrue(ActionBounds(next).Contains(clickPosition), "应用后在同一位置就能开始下一项。");
+        Assert.AreEqual(Visibility.Collapsed, view.GenerateButton.Visibility);
+        Assert.AreEqual(Visibility.Collapsed, view.AdoptButton.Visibility);
+        Assert.AreEqual(Visibility.Visible, next.Visibility);
+        Assert.AreEqual(Visibility.Visible, regenerate.Visibility);
+        Assert.IsTrue(regenerate.IsEnabled);
+        Layout(window, new Size(600, 420), 1, root => Inside(next, root));
+        test.Click(next);
+        Assert.AreEqual(study.Current.Blocks[0].Id, test.Controller.Active!.PlanBlockId);
+        Assert.IsTrue(study.Current.Blocks[0].HasStarted);
+        Assert.IsFalse(next.IsEnabled && next.Visibility == Visibility.Visible, "计时中不能再开始下一项。");
+        Assert.IsTrue(draft.Blocks.Skip(1).SequenceEqual(study.Current.Blocks.Skip(1)));
+    }
+
+    [STATestMethod]
     public void TodayPlan_EditsTwoWindowsAndTemporaryBlocksInSharedDraftBeforeAdoption()
     {
         using var test = new WorkbenchTest(withPlan: true);

@@ -1,6 +1,7 @@
 using System.Globalization;
 using System.Windows;
 using System.Windows.Controls;
+using System.Windows.Input;
 
 namespace DesktopOrganizer;
 
@@ -9,6 +10,8 @@ internal partial class DailyStudyPlanView : UserControl, IDisposable
     private readonly StudyDayCoordinator _study;
     private readonly FocusWorkspaceController _focus;
     private CancellationTokenSource? _request;
+    private bool _buildingOffline;
+    private StudyBlock? _shownNext;
     private DailyStudyPlan? _windowsBase;
     private DailyStudyPlan? _editorBase;
     private string? _editingId;
@@ -62,8 +65,8 @@ internal partial class DailyStudyPlanView : UserControl, IDisposable
         {
             PlanHeading.Text = plan.Date.ToString("M月d日 dddd", CultureInfo.GetCultureInfo("zh-CN"));
             RequestLabel.Text = _study.PendingQuestion ?? "今天什么时候有空，想先做什么？";
-            GenerateButton.Content = _study.PendingQuestion is null ? "生成草稿" : "补充并生成";
-            PlanKind.Text = draft ? "草稿 · 建议时长可调整" : plan.Blocks.Length == 0 ? "尚未安排" : "已采用";
+            GenerateButton.Content = _study.PendingQuestion is null ? "生成计划" : "补充并生成";
+            PlanKind.Text = draft ? "草稿 · 可编辑" : plan.Revision == 0 ? "尚未安排" : "已应用";
             string windows = string.Join("，", plan.Windows.Select(w => $"{Clock(w.StartMinute)}-{Clock(w.EndMinute)}"));
             if (_windowsBase is null && WindowsBox.Text != windows) WindowsBox.Text = windows;
             WindowsSummary.Text = windows.Length == 0 ? "可直接写学习要求，或展开「可用时段」离线安排。" : $"可用时间  {windows}";
@@ -85,11 +88,11 @@ internal partial class DailyStudyPlanView : UserControl, IDisposable
             var changes = draft ? _study.DescribeChanges(includeAssumption: false) : [];
             ChangesText.Text = string.Join(Environment.NewLine, changes);
             ChangesPanel.Visibility = changes.Length > 0 ? Visibility.Visible : Visibility.Collapsed;
-            DraftActions.Visibility = draft ? Visibility.Visible : Visibility.Collapsed;
-            GenerateButton.Visibility = _request is null ? Visibility.Visible : Visibility.Collapsed;
-            CancelQuestionButton.Visibility = _request is null && _study.PendingQuestion is not null
-                ? Visibility.Visible : Visibility.Collapsed;
+            DiscardButton.Visibility = draft ? Visibility.Visible : Visibility.Collapsed;
+            DiscardButton.IsEnabled = _request is null && !_buildingOffline;
+            CancelQuestionButton.Visibility = _request is null && _study.PendingQuestion is not null ? Visibility.Visible : Visibility.Collapsed;
             CancelRequestButton.Visibility = _request is null ? Visibility.Collapsed : Visibility.Visible;
+            OfflineButton.IsEnabled = _request is null && !_buildingOffline;
             bool conflict = (_windowsBase is not null && !SamePlan(_windowsBase, plan))
                 || (_editorBase is not null && _editorDirty && !SamePlan(_editorBase, plan));
             StatusText.Text = _message ?? _study.Error ?? (conflict ? "草稿已更新。手动输入已保留，请核对当前安排。" : "");
@@ -106,8 +109,38 @@ internal partial class DailyStudyPlanView : UserControl, IDisposable
         int index = BlockList.SelectedIndex;
         EarlierButton.IsEnabled = movable && index > 0 && !_rows[index - 1].Locked;
         LaterButton.IsEnabled = movable && index >= 0 && index + 1 < _rows.Length && !_rows[index + 1].Locked;
-        StartButton.IsEnabled = movable && _study.Draft is null;
-        AdoptButton.IsEnabled = _study.Draft is not null && _windowsBase is null && !_editorDirty;
+        RefreshStartActions();
+    }
+
+    internal void RefreshStartActions()
+    {
+        if (_disposed) return;
+        var next = _study.Next;
+        bool idle = _request is null && !_buildingOffline;
+        bool review = _request is null && _study.PendingQuestion is null;
+        bool apply = review && _study.Draft is not null;
+        bool start = review && _study.Draft is null && next is not null;
+        bool fieldsSaved = _windowsBase is null && !_editorDirty;
+        bool canStart = idle && fieldsSaved && _study.CanStartPlannedBlock;
+        AdoptButton.Visibility = apply ? Visibility.Visible : Visibility.Collapsed;
+        StartNextButton.Visibility = NextBlockText.Visibility = start ? Visibility.Visible : Visibility.Collapsed;
+        RegenerateButton.Visibility = apply || start ? Visibility.Visible : Visibility.Collapsed;
+        GenerateButton.Visibility = _request is null && !apply && !start ? Visibility.Visible : Visibility.Collapsed;
+        GenerateButton.IsEnabled = RegenerateButton.IsEnabled = idle && fieldsSaved;
+        AdoptButton.IsEnabled = apply && idle && fieldsSaved;
+        StartNextButton.IsEnabled = start && canStart;
+        StartButton.IsEnabled = canStart && Selected is { } selected && !selected.HasStarted;
+        if (_shownNext != next)
+        {
+            _shownNext = next;
+            NextBlockText.Text = next is null ? "" : $"下一项  {Clock(next.StartMinute)}  {next.Title} · {next.Minutes} 分钟";
+        }
+    }
+
+    private void PrimaryAction_MouseDown(object sender, MouseButtonEventArgs e)
+    {
+        // A double-click on the changing button must not also confirm or start the plan.
+        if (e.ClickCount > 1) e.Handled = true;
     }
 
     private void Run(Action action)
@@ -137,7 +170,7 @@ internal partial class DailyStudyPlanView : UserControl, IDisposable
 
     private async void Generate_Click(object sender, RoutedEventArgs e)
     {
-        if (_request is not null) return;
+        if (_request is not null || _buildingOffline) return;
         using var request = new CancellationTokenSource();
         string prompt = RequestBox.Text.Trim();
         _request = request;
@@ -196,7 +229,8 @@ internal partial class DailyStudyPlanView : UserControl, IDisposable
     private async Task BuildOfflineAsync()
     {
         if (!OfflineButton.IsEnabled) return;
-        OfflineButton.IsEnabled = false;
+        _buildingOffline = true;
+        Render();
         try
         {
             _message = null;
@@ -213,7 +247,8 @@ internal partial class DailyStudyPlanView : UserControl, IDisposable
         catch (Exception ex) { _message = ex.Message; }
         finally
         {
-            if (!_disposed) { OfflineButton.IsEnabled = true; Render(); }
+            _buildingOffline = false;
+            Render();
         }
     }
 
@@ -415,8 +450,22 @@ internal partial class DailyStudyPlanView : UserControl, IDisposable
         CheckPendingFields();
         CheckBase(null);
         if (_study.Draft is not null || Selected is not { } block) return;
-        if (!_study.StartBlock(block.Id)) throw new InvalidOperationException(_study.Error ?? "当前无法开始，请先结束正在进行的计时。");
+        Start(block);
     });
+
+    private void StartNext_Click(object sender, RoutedEventArgs e) => Run(() =>
+    {
+        CheckPendingFields();
+        var shown = _shownNext;
+        CheckBase(null);
+        if (shown is null || shown != _study.Next || _study.Draft is not null) return;
+        Start(shown);
+    });
+
+    private void Start(StudyBlock block)
+    {
+        if (!_study.StartBlock(block.Id)) throw new InvalidOperationException(_study.Error ?? "当前无法开始，请先结束正在进行的计时。");
+    }
 
     private void Adopt_Click(object sender, RoutedEventArgs e) => Run(() =>
     {

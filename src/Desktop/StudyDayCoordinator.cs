@@ -36,6 +36,8 @@ internal sealed partial class StudyDayCoordinator
     public IReadOnlyList<FocusTaskItem> Tasks => _focus.State.Tasks.Where(t => !t.IsCompleted).ToArray();
     public StudyBlock? Next => Current.Blocks.Where(b => !b.HasStarted && (b.TaskId is null ||
         _focus.State.Tasks.Any(t => t.Id == b.TaskId && !t.IsCompleted))).MinBy(b => b.StartMinute);
+    public bool CanStartPlannedBlock => Draft is null && !_unreadable && _focus.IsInitialized &&
+        !_focus.IsBusy && !_focus.IsWriteProtected && _focus.Countdown.State is FocusCountdownState.Idle or FocusCountdownState.Completed;
 
     private DateOnly Today => DateOnly.FromDateTime(_clock.GetLocalNow().DateTime);
     private StudyBlock[] Locked => Current.Blocks.Where(b => b.HasStarted).ToArray();
@@ -210,8 +212,7 @@ internal sealed partial class StudyDayCoordinator
     {
         CheckDay();
         var block = Current.Blocks.FirstOrDefault(b => b.Id == id);
-        if (Draft is not null || block is null || block.HasStarted || !_focus.IsInitialized || _focus.IsBusy || _focus.IsWriteProtected ||
-            _focus.Countdown.State is FocusCountdownState.Running or FocusCountdownState.Paused ||
+        if (!CanStartPlannedBlock || block is null || block.HasStarted ||
             (block.TaskId is not null && !Tasks.Any(t => t.Id == block.TaskId))) return false;
 
         // A focus checkpoint will distinguish an interrupted round from an unused reservation after a crash.

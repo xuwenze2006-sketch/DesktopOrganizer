@@ -17,8 +17,7 @@ public partial class MainWindow
         StudyNextText.Text = $"下一项  {StudyDayCoordinator.Time(next.StartMinute)}  {next.Title} · {next.Minutes} 分钟";
         StudyNextText.ToolTip = StudyNextText.Text;
         StudyNextButton.ToolTip = _studyDay.Draft is null ? null : "请先采用或放弃正在编辑的草稿。";
-        StudyNextButton.IsEnabled = _studyDay.Draft is null && _focusWorkspace.IsInitialized && !_focusWorkspace.IsBusy &&
-            !_focusWorkspace.IsWriteProtected && _focusCountdown.State is FocusCountdownState.Idle or FocusCountdownState.Completed;
+        StudyNextButton.IsEnabled = _studyDay.CanStartPlannedBlock;
     }
 
     private void StudyNext_Click(object sender, RoutedEventArgs e)
