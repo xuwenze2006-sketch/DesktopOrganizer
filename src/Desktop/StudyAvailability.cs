@@ -9,16 +9,14 @@ internal static class StudyAvailability
     private const string Period = @"(?:凌晨|清晨|早上|上午|中午|下午|傍晚|晚上|今晚)";
     private const string Clock = Number + @"\s*(?::\s*\d{1,2}|[点时](?:钟)?\s*(?:半|一刻|三刻|" + Number + @"\s*分?)?)";
     private static readonly Regex Range = new(
-        @"(?<p1>" + Period + @")?\s*(?<from>" + Clock + @")\s*(?:到|至|[-~～—–])\s*(?<p2>" + Period + @")?\s*(?<to>" + Clock + @")(?![0-9])");
+        @"(?:(?:从\s*)?(?<now>现在|接下来)(?:开始|起)?|(?<p1>" + Period + @")?\s*(?<from>" + Clock + @"))" +
+        @"\s*(?:到|至|[-~～—–])\s*(?<p2>" + Period + @")?\s*(?<to>" + Clock + @")(?![0-9])");
     private static readonly Regex Time = new(
         @"^(?<h>" + Number + @")\s*(?::\s*(?<m>\d{1,2})|[点时]钟?\s*(?:(?<part>半|一刻|三刻)|(?<m>" + Number + @")\s*分?)?)$");
     private static readonly Regex Duration = new(
         @"(?:(?<period>" + Period + @"|现在|今天|接下来)\s*(?:只有|还有|有|剩下|只剩|能学|可用)?|只有|还有|只剩|剩下|可用|^)" +
         @"\s*(?:(?<hour>" + Number + @")\s*个?(?<half>半)?小时(?:\s*(?<minute>" + Number +
         @")\s*分钟)?|(?<half>半)个?小时|(?<minute>" + Number + @")\s*分钟)");
-
-    internal static string WithoutTimes(string request) =>
-        Duration.Replace(Range.Replace(request.Normalize(NormalizationForm.FormKC), ""), "");
 
     internal static bool IsPrioritized(string request, string title) =>
         Regex.IsMatch(request, @"(?:先做|先学|先写|先看|先练|先复习|优先(?:做|学|安排|复习)?)\s*" + Regex.Escape(title),
@@ -28,7 +26,7 @@ internal static class StudyAvailability
     private static readonly Regex AvailabilityWords = new(
         @"^(?:[\s\p{P}]|今天|今日|我|从|在|有空|空闲|有时间|有|可用|可以|能|用于|学习|的|时间|时段|都|和|以及|还有|帮我|请|安排一下)*$");
     private static readonly Regex TaskSuffix = new(
-        @"(?:先做|先学|先写|先看|先练|先复习|优先做|优先学|复习|安排|学习).+?$");
+        @"(?:先做|先学|先写|先看|先练|先复习|优先做|优先学|复习|安排|学习|学).+?$");
     private static readonly Regex ScheduleModifier = new(
         @"没空|没时间|不能|不可|不行|不方便|除外|排除|除了|扣除|提前|推迟|延后|重排|改到|改成|改为|改期|挪到|上课|开会|占用|截止|结束|之前|之后|明天|明晚|后天|昨天|下周");
 
@@ -51,8 +49,9 @@ internal static class StudyAvailability
         {
             string period = match.Groups["p1"].Value;
             var endPeriod = match.Groups["p2"];
-            if (!TryClock(match.Groups["from"].Value.Trim(), period, out int start) ||
-                !TryClock(match.Groups["to"].Value.Trim(), endPeriod.Success ? endPeriod.Value : period, out int end) ||
+            int start = now.Hour * 60 + now.Minute;
+            if (!match.Groups["now"].Success && !TryClock(match.Groups["from"].Value.Trim(), period, out start)) return false;
+            if (!TryClock(match.Groups["to"].Value.Trim(), endPeriod.Success ? endPeriod.Value : period, out int end) ||
                 start >= end) return false;
             parsed.Add(new(start, end));
         }

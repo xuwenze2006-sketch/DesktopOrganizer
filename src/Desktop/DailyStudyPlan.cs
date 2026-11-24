@@ -12,6 +12,8 @@ internal sealed record StudyBlock(string Id, string Title, int StartMinute, int 
 internal sealed record DailyStudyPlan(DateOnly Date, long Revision, StudyWindow[] Windows,
     StudyBlock[] Blocks, string[] Unscheduled)
 {
+    [System.Text.Json.Serialization.JsonIgnore(Condition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull)]
+    public string? Assumption { get; init; }
     public static DailyStudyPlan Empty(DateOnly date) => new(date, 0, [], [], []);
 }
 
@@ -25,6 +27,8 @@ internal static class DailyStudyPlanner
             throw new InvalidDataException("学习计划的日期、版本或内容不完整。");
         if (plan.Unscheduled.Any(string.IsNullOrWhiteSpace))
             throw new InvalidDataException("待安排事项缺少名称。");
+        if (plan.Assumption is { } note && (string.IsNullOrWhiteSpace(note) || note.Length > 240 || note.Any(char.IsControl)))
+            throw new InvalidDataException("时间建议应为不超过 240 字的一行文字。");
         ValidateWindows(plan.Windows);
         ValidateBlocks(plan.Blocks);
         foreach (var block in plan.Blocks)

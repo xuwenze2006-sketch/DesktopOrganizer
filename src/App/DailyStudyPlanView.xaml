@@ -26,7 +26,7 @@
                     <Button x:Name="ReloadPlanButton" Grid.Column="2" Content="重新载入" Margin="8,0,0,0"
                             Style="{StaticResource WarmDialogQuietButtonStyle}" ToolTip="从本机重新读取当天已采用的计划" Click="ReloadPlan_Click"/>
                 </Grid>
-                <TextBlock Text="今天什么时候有空，想先做什么？" Margin="0,8,0,3"/>
+                <TextBlock x:Name="RequestLabel" Text="今天什么时候有空，想先做什么？" TextWrapping="Wrap" Margin="0,8,0,3"/>
                 <Grid>
                     <Grid.ColumnDefinitions><ColumnDefinition Width="*"/><ColumnDefinition Width="Auto"/></Grid.ColumnDefinitions>
                     <TextBox x:Name="RequestBox" MaxLength="2000" MinHeight="33" MaxHeight="80" TextWrapping="Wrap" AcceptsReturn="True"
@@ -34,6 +34,7 @@
                              TextChanged="Request_Changed"/>
                     <StackPanel Grid.Column="1" Orientation="Horizontal" Margin="6,0,0,0">
                         <Button x:Name="GenerateButton" Content="生成草稿" Style="{StaticResource WarmDialogPrimaryButtonStyle}" Click="Generate_Click"/>
+                        <Button x:Name="CancelQuestionButton" Content="取消追问" Visibility="Collapsed" Click="CancelQuestion_Click"/>
                         <Button x:Name="CancelRequestButton" Content="取消生成" Visibility="Collapsed" Click="CancelRequest_Click"/>
                     </StackPanel>
                 </Grid>

@@ -17,10 +17,59 @@ public sealed class StudyPetChatTests
     [DataRow("下午三点到四点，晚上八点到九点半", "Plan")]
     [DataRow("我晚上只能学到八点半了", "Plan")]
     [DataRow("只剩半小时了", "Plan")]
+    [DataRow("现在到晚上，学英语", "Plan")]
+    [DataRow("请记住：现在到晚上，学英语", "Remember")]
+    [DataRow("你觉得我晚上学英语怎么样？", "Chat")]
+    [DataRow("我现在到晚上都在上课", "Chat")]
     [DataRow("我觉得学习太难了", "Chat")]
     [DataRow("我只剩一支笔了", "Chat")]
     public void PlainMessagesReachTheirExpectedAction(string text, string expected) =>
         Assert.AreEqual(expected, StudyPetIntent.Classify(text).ToString());
+
+    [STATestMethod]
+    public void PlainEveningStudyRequestShowsTheSharedDraftWithoutStartingFocus()
+    {
+        using var fixture = new ChatFixture();
+        fixture.Settings.SaveConnection("deepseek-flash", "offline-test-key");
+        fixture.Send("现在到晚上，学英语");
+        Assert.IsNotNull(fixture.Study.Draft);
+        Assert.AreEqual(Visibility.Visible, fixture.Window.DraftCard.Visibility);
+        StringAssert.Contains(fixture.Window.DraftText.Text, "英语听力");
+        StringAssert.Contains(fixture.Window.DraftText.Text, "先按今晚 20:45 结束");
+        Assert.IsNull(fixture.Study.Next);
+        Assert.IsNull(fixture.Focus.Active);
+        Assert.HasCount(1, fixture.Handler.Requests);
+        Assert.AreEqual(1, fixture.Handler.PlanRequests);
+    }
+
+    [STATestMethod]
+    public void TheReplyToAPlannerQuestionContinuesOnlyWithinTheAskingChat()
+    {
+        using var fixture = new ChatFixture();
+        fixture.Settings.SaveConnection("deepseek-flash", "offline-test-key");
+        fixture.Handler.PlanReplies.Enqueue("""{"question":"几点吃完晚饭？"}""");
+        fixture.Send("帮我安排晚饭后的英语");
+        StringAssert.Contains(fixture.LastBubble, "几点吃完晚饭");
+        Assert.AreEqual("", fixture.Window.MessageBoxInput.Text);
+        fixture.Send("七点半左右");
+        Assert.IsNotNull(fixture.Study.Draft);
+        Assert.AreEqual(2, fixture.Handler.PlanRequests);
+        fixture.Send("你好");
+        Assert.AreEqual(2, fixture.Handler.PlanRequests);
+        fixture.Handler.PlanReplies.Enqueue("""{"question":"今天几点有空？"}""");
+        fixture.Send("帮我排英语");
+        fixture.Reopen();
+        fixture.Send("你好");
+        Assert.AreEqual(3, fixture.Handler.PlanRequests);
+        Assert.AreEqual("保存偏好，开始计时。", fixture.LastBubble);
+
+        fixture.Handler.PlanReplies.Enqueue("""{"question":"今天几点有空？"}""");
+        fixture.Send("帮我排听力");
+        fixture.Send("取消追问");
+        Assert.IsNull(fixture.Study.PendingQuestion);
+        Assert.IsNotNull(fixture.Study.Draft);
+        Assert.AreEqual(4, fixture.Handler.PlanRequests);
+    }
 
     [STATestMethod]
     public void RememberRequiresExplicitConfirmationAndUnsentMessagesExpireWithWindow()
@@ -137,11 +186,24 @@ public sealed class StudyPetChatTests
     private sealed class FakeHandler : HttpMessageHandler
     {
         public List<string> Requests { get; } = [];
+        public Queue<string> PlanReplies { get; } = new();
+        public int PlanRequests { get; private set; }
         protected override async Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken cancellationToken)
         {
             using var payload = System.Text.Json.JsonDocument.Parse(await request.Content!.ReadAsStringAsync(cancellationToken));
             Requests.Add(string.Join("\n", payload.RootElement.GetProperty("messages").EnumerateArray()
                 .Select(message => message.GetProperty("content").GetString())));
+            if (payload.RootElement.TryGetProperty("response_format", out _))
+            {
+                PlanRequests++;
+                var plan = PlanReplies.TryDequeue(out var reply) ? reply :
+                    """{"windows":[{"startMinute":480,"endMinute":1245}],"blocks":[{"title":"英语听力","startMinute":480,"minutes":25,"isBreak":false}],"unscheduled":[],"assumption":"先按今晚 20:45 结束"}""";
+                var json = System.Text.Json.JsonSerializer.Serialize(new
+                {
+                    choices = new[] { new { message = new { content = plan }, finish_reason = "stop" } }
+                });
+                return new HttpResponseMessage(HttpStatusCode.OK) { Content = new StringContent(json, Encoding.UTF8, "application/json") };
+            }
             var stream = "data: {\"choices\":[{\"delta\":{\"content\":\"保存偏好，\"}}]}\n\n" +
                          "data: {\"choices\":[{\"delta\":{\"content\":\"开始计时。\"},\"finish_reason\":\"stop\"}]}\n\n" +
                          "data: [DONE]\n\n";

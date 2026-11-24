@@ -133,6 +133,10 @@ public sealed class DailyStudyPlanTests
     [DataRow("今天有两小时三十分钟", 845, 995)]
     [DataRow("23:10—24:00", 1390, 1440)]
     [DataRow("晚上八点到九点半", 1200, 1290)]
+    [DataRow("从现在到今晚十点，学英语", 845, 1320)]
+    [DataRow("现在到晚上9点半，学英语", 845, 1290)]
+    [DataRow("接下来到21：15", 845, 1275)]
+    [DataRow("19:00-20:00，学英语", 1140, 1200)]
     public void Availability_ParsesExplicitRangeOrSuggestedStart(string input, int start, int end)
     {
         Assert.IsTrue(StudyAvailability.TryParse(input, Now, out var windows));
@@ -163,6 +167,10 @@ public sealed class DailyStudyPlanTests
     [DataRow("我下午只有半小时，先做物理")]
     [DataRow("下周19:00-20:00有空")]
     [DataRow("19:00-20:00，另外还有半小时")]
+    [DataRow("现在到晚上，学英语")]
+    [DataRow("接下来到晚上")]
+    [DataRow("从现在到14:00，学英语")]
+    [DataRow("从现在到今晚九点，中间有会，学英语")]
     public void Availability_RejectsUnspecifiedOrImpossibleTime(string text)
     {
         Assert.IsFalse(StudyAvailability.TryParse(text, Now, out var windows));

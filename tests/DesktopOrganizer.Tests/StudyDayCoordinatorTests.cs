@@ -199,6 +199,57 @@ public sealed class StudyDayCoordinatorTests
         Assert.AreEqual("手动改的题目", study.Current.Blocks.Single().Title);
     }
 
+    [TestMethod]
+    public async Task ShortReplyContinuesOnlyTheCurrentPlanningQuestionAndShowsTheSuggestedTimeBeforeAdoption()
+    {
+        var clock = new ManualFocusTimeProvider();
+        var focus = await OpenFocus(new MemoryFocusWorkspaceStore(), clock);
+        var settings = new StudyAssistantSettings(null);
+        settings.SaveConnection("deepseek-flash", "fixture-key");
+        const string goal = "吃完晚饭想练英语听力";
+        const string question = "你大概几点吃完晚饭？";
+        const string assumption = "先留半小时练听力，结束时间可调整。";
+        using var replies = new PlanningReplies(
+            JsonSerializer.Serialize(new { question }),
+            JsonSerializer.Serialize(new { windows = new[] { new { startMinute = 1260, endMinute = 1290 } },
+                blocks = new[] { new { title = "精听并复述一段英语", startMinute = 1260, minutes = 25, isBreak = false } },
+                unscheduled = Array.Empty<string>(), assumption }),
+            JsonSerializer.Serialize(new { question }));
+        using var http = new HttpClient(replies);
+        var study = new StudyDayCoordinator(focus, new DailyStudyPlanStore(null),
+            new StudyAssistantClient(settings, http, clock), settings, clock);
+        var asked = await Assert.ThrowsAsync<InvalidOperationException>(() => study.GenerateAsync(goal, default));
+        Assert.AreEqual(question, asked.Message);
+        Assert.IsNull(study.Draft);
+        await study.GenerateAsync("九点", default);
+        var prior = replies.Contexts[1].GetProperty("clarification");
+        Assert.AreEqual(goal, prior.GetProperty("request").GetString());
+        Assert.AreEqual(question, prior.GetProperty("question").GetString());
+        Assert.AreEqual("九点", replies.Contexts[1].GetProperty("request").GetString());
+        Assert.IsTrue(study.DescribeChanges().Any(line => line.Contains(assumption)));
+        Assert.IsEmpty(study.Current.Blocks);
+        study.Adopt();
+        Assert.AreEqual("精听并复述一段英语", study.Current.Blocks.Single().Title);
+        Assert.IsNull(focus.Active);
+        await Assert.ThrowsAsync<InvalidOperationException>(() => study.GenerateAsync("我还有个新的学习目标", default));
+        Assert.IsTrue(!replies.Contexts[2].TryGetProperty("clarification", out var memo) || memo.ValueKind == JsonValueKind.Null);
+    }
+
+    private sealed class PlanningReplies(params string[] responses) : HttpMessageHandler
+    {
+        public List<JsonElement> Contexts { get; } = [];
+
+        protected override async Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken token)
+        {
+            using var envelope = JsonDocument.Parse(await request.Content!.ReadAsStringAsync(token));
+            using var context = JsonDocument.Parse(envelope.RootElement.GetProperty("messages")[1].GetProperty("content").GetString()!);
+            string response = responses[Contexts.Count];
+            Contexts.Add(context.RootElement.Clone());
+            return new(HttpStatusCode.OK) { Content = new StringContent(JsonSerializer.Serialize(new
+            { choices = new[] { new { message = new { content = response }, finish_reason = "stop" } } }), Encoding.UTF8, "application/json") };
+        }
+    }
+
     private sealed class DelayedReply : HttpMessageHandler
     {
         public TaskCompletionSource Entered { get; } = new(TaskCreationOptions.RunContinuationsAsynchronously);

@@ -15,6 +15,7 @@ public partial class StudyPetChatWindow : Window
     private DailyStudyPlan? _displayedDraft;
     private StudyBlock? _displayedNext;
     private string? _pendingPreference;
+    private string? _awaitedQuestion;
     private bool _closed;
 
     internal StudyPetChatWindow(StudyDayCoordinator study, StudyAssistantClient client,
@@ -122,7 +123,6 @@ public partial class StudyPetChatWindow : Window
             MessageBoxInput.Focus();
             return;
         }
-        var kind = chosen ?? StudyPetIntent.Classify(input);
         AddBubble(input, mine: true);
         SetPreference(null);
         using var request = new CancellationTokenSource();
@@ -132,6 +132,18 @@ public partial class StudyPetChatWindow : Window
         try
         {
             _study.RefreshDay();
+            var kind = chosen ?? StudyPetIntent.Classify(input);
+            bool answering = chosen is null && kind == PetMessageKind.Chat && _awaitedQuestion is not null &&
+                _awaitedQuestion == _study.PendingQuestion;
+            _awaitedQuestion = null;
+            if (answering && input == "取消追问")
+            {
+                _study.CancelQuestion();
+                AddBubble("好，继续聊天。");
+                MessageBoxInput.Clear();
+                return;
+            }
+            if (answering) kind = PetMessageKind.Plan;
             if (kind == PetMessageKind.Remember)
             {
                 var preference = StudyPetIntent.PreferenceText(input);
@@ -188,6 +200,13 @@ public partial class StudyPetChatWindow : Window
         catch (OperationCanceledException) when (request.IsCancellationRequested || _closed)
         {
             if (!_closed) (reply ?? AddBubble("")).Text = "已停止。";
+        }
+        catch (StudyPlanQuestionException ex)
+        {
+            if (_closed) return;
+            _awaitedQuestion = _study.PendingQuestion;
+            (reply ?? AddBubble("")).Text = ex.Message + "\n可以直接补充，或发送「取消追问」继续聊天。";
+            if (MessageBoxInput.Text.Trim() == input) MessageBoxInput.Clear();
         }
         catch (Exception ex) when (IsExpected(ex))
         {
@@ -284,6 +303,10 @@ internal static class StudyPetIntent
             return PetMessageKind.Next;
         if (new[] { "帮我排", "排个", "重排", "排学习", "排一下", "安排学习", "调整计划", "改一下计划",
                 "帮我安排", "只能学到", "改排" }.Any(text.Contains))
+            return PetMessageKind.Plan;
+        // Route a stated time window and learning goal intact. The planner interprets the end time.
+        if (Regex.IsMatch(text, @"^(?:今天)?我?(?:从)?(?:现在|接下来)(?:开始|起)?\s*(?:一直)?(?:到|至)\s*[^，,；;。？！?\s]{1,30}?" +
+                @"(?:[，,；;、\s]+我?(?:想|要|打算|先)?|我?(?:想|要|打算|先))\s*(?:学|复习|预习|练|读|背|做|写|刷).+"))
             return PetMessageKind.Plan;
         if (Regex.IsMatch(text, @"(?:现在|今天|今晚|下午|上午|晚上|还有|只剩下?|提前)\s*(?:只有|有|还剩|空出|可用|还能学)?\s*[\d一二两三四五六七八九十半]+\s*(?:个?小时|分钟)|(?:\d{1,2}[:：]\d{2}|[\d一二两三四五六七八九十]+点)(?:半|\d+分)?\s*(?:到|至|[-–—])",
                 RegexOptions.CultureInvariant))

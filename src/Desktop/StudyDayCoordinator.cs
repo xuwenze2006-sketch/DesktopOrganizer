@@ -1,5 +1,9 @@
 namespace DesktopOrganizer;
 
+internal sealed record StudyPlanClarification(string Request, string Question);
+
+internal sealed class StudyPlanQuestionException(string question) : InvalidOperationException(question);
+
 /// <summary>Both windows edit the same day and draft on the UI thread. The model only proposes changes.</summary>
 internal sealed partial class StudyDayCoordinator
 {
@@ -10,6 +14,7 @@ internal sealed partial class StudyDayCoordinator
     private readonly TimeProvider _clock;
     private long _intent;
     private bool _unreadable;
+    private StudyPlanClarification? _clarification;
 
     public StudyDayCoordinator(FocusWorkspaceController focus, DailyStudyPlanStore store, StudyAssistantClient client,
         StudyAssistantSettings settings, TimeProvider? clock = null)
@@ -26,6 +31,7 @@ internal sealed partial class StudyDayCoordinator
     public DailyStudyPlan Current { get; private set; }
     public DailyStudyPlan? Draft { get; private set; }
     public string? Error { get; private set; }
+    public string? PendingQuestion => _clarification?.Question;
     public event Action? Changed;
     public IReadOnlyList<FocusTaskItem> Tasks => _focus.State.Tasks.Where(t => !t.IsCompleted).ToArray();
     public StudyBlock? Next => Current.Blocks.Where(b => !b.HasStarted && (b.TaskId is null ||
@@ -36,6 +42,14 @@ internal sealed partial class StudyDayCoordinator
     public bool IsLocked(string blockId) => Current.Blocks.Any(b => b.Id == blockId && b.HasStarted);
     public DailyStudyPlan ReadSavedPlan(DateOnly date) => date == Current.Date ? Current : _store.Load(date);
     public void InvalidatePendingProposal() => _intent++;
+
+    public void CancelQuestion()
+    {
+        if (_clarification is null) return;
+        _clarification = null;
+        InvalidatePendingProposal();
+        Changed?.Invoke();
+    }
 
     public void RefreshDay()
     {
@@ -48,6 +62,7 @@ internal sealed partial class StudyDayCoordinator
     private void LoadDay(DateOnly date)
     {
         InvalidatePendingProposal();
+        _clarification = null;
         try
         {
             Current = _store.Load(date);
@@ -88,8 +103,23 @@ internal sealed partial class StudyDayCoordinator
         DailyStudyPlan proposal;
         if (_settings.IsConfigured)
         {
-            proposal = await _client.ProposeAsync(request, basis, tasks, locked, token, history, _focus.Active?.PlanBlockId,
-                _focus.State.FocusMinutes, _focus.State.RestMinutes);
+            var previous = _clarification;
+            try
+            {
+                proposal = await _client.ProposeAsync(request, basis, tasks, locked, token, history, _focus.Active?.PlanBlockId,
+                    _focus.State.FocusMinutes, _focus.State.RestMinutes, previous);
+            }
+            catch (StudyPlanQuestionException question)
+            {
+                token.ThrowIfCancellationRequested();
+                CheckIntent(generation, tasks);
+                string context = previous is null ? request : $"{previous.Request}\n{previous.Question}\n{request}";
+                // Keep short follow-ups together without growing a persistent chat history.
+                if (context.Length > 6000) context = request;
+                _clarification = new(context, question.Message);
+                Changed?.Invoke();
+                throw;
+            }
         }
         else
         {
@@ -140,6 +170,7 @@ internal sealed partial class StudyDayCoordinator
         CheckDay();
         CheckDraft(draft);
         InvalidatePendingProposal();
+        _clarification = null;
         Draft = draft;
         Error = null;
         Changed?.Invoke();
@@ -163,13 +194,14 @@ internal sealed partial class StudyDayCoordinator
         CheckDay();
         var draft = Draft ?? throw new InvalidOperationException("请先生成或编辑草稿。");
         CheckDraft(draft);
-        Current = _store.Save(draft, Current.Revision);
+        Current = _store.Save(draft with { Assumption = null }, Current.Revision);
         Discard();
     }
 
     public void Discard()
     {
         InvalidatePendingProposal();
+        _clarification = null;
         Draft = null;
         Changed?.Invoke();
     }
@@ -199,10 +231,11 @@ internal sealed partial class StudyDayCoordinator
         return true;
     }
 
-    public string[] DescribeChanges()
+    public string[] DescribeChanges(bool includeAssumption = true)
     {
         if (Draft is null) return [];
         var changes = new List<string>();
+        if (includeAssumption && Draft.Assumption is { } assumption) changes.Add($"时间建议  {assumption}");
         var previousWindows = Current.Windows.OrderBy(w => w.StartMinute);
         var windows = Draft.Windows.OrderBy(w => w.StartMinute).ToArray();
         if (!previousWindows.SequenceEqual(windows))

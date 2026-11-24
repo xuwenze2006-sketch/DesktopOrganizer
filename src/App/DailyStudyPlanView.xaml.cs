@@ -61,10 +61,13 @@ internal partial class DailyStudyPlanView : UserControl, IDisposable
         try
         {
             PlanHeading.Text = plan.Date.ToString("M月d日 dddd", CultureInfo.GetCultureInfo("zh-CN"));
+            RequestLabel.Text = _study.PendingQuestion ?? "今天什么时候有空，想先做什么？";
+            GenerateButton.Content = _study.PendingQuestion is null ? "生成草稿" : "补充并生成";
             PlanKind.Text = draft ? "草稿 · 建议时长可调整" : plan.Blocks.Length == 0 ? "尚未安排" : "已采用";
             string windows = string.Join("，", plan.Windows.Select(w => $"{Clock(w.StartMinute)}-{Clock(w.EndMinute)}"));
             if (_windowsBase is null && WindowsBox.Text != windows) WindowsBox.Text = windows;
-            WindowsSummary.Text = windows.Length == 0 ? "填写可用时段，即可离线安排。" : $"可用时间  {windows}";
+            WindowsSummary.Text = windows.Length == 0 ? "可直接写学习要求，或展开「可用时段」离线安排。" : $"可用时间  {windows}";
+            if (draft && plan.Assumption is { } assumption) WindowsSummary.Text += $"\n时间建议  {assumption}";
             ReloadWindowsButton.IsEnabled = _windowsBase is not null;
 
             var rows = plan.Blocks.OrderBy(b => b.StartMinute).Select(b => new BlockRow(b, _study.IsLocked(b.Id))).ToArray();
@@ -79,11 +82,13 @@ internal partial class DailyStudyPlanView : UserControl, IDisposable
             UnscheduledText.Text = string.Join("、", plan.Unscheduled);
             if (UnscheduledText.Text.Length > 0) UnscheduledText.Text = "待安排  " + UnscheduledText.Text;
             UnscheduledText.Visibility = plan.Unscheduled.Length == 0 ? Visibility.Collapsed : Visibility.Visible;
-            var changes = draft ? _study.DescribeChanges() : [];
+            var changes = draft ? _study.DescribeChanges(includeAssumption: false) : [];
             ChangesText.Text = string.Join(Environment.NewLine, changes);
             ChangesPanel.Visibility = changes.Length > 0 ? Visibility.Visible : Visibility.Collapsed;
             DraftActions.Visibility = draft ? Visibility.Visible : Visibility.Collapsed;
             GenerateButton.Visibility = _request is null ? Visibility.Visible : Visibility.Collapsed;
+            CancelQuestionButton.Visibility = _request is null && _study.PendingQuestion is not null
+                ? Visibility.Visible : Visibility.Collapsed;
             CancelRequestButton.Visibility = _request is null ? Visibility.Collapsed : Visibility.Visible;
             bool conflict = (_windowsBase is not null && !SamePlan(_windowsBase, plan))
                 || (_editorBase is not null && _editorDirty && !SamePlan(_editorBase, plan));
@@ -134,11 +139,11 @@ internal partial class DailyStudyPlanView : UserControl, IDisposable
     {
         if (_request is not null) return;
         using var request = new CancellationTokenSource();
+        string prompt = RequestBox.Text.Trim();
         _request = request;
         try
         {
             CheckPendingFields();
-            string prompt = RequestBox.Text.Trim();
             if (prompt.Length == 0) throw new ArgumentException("请告诉我可用的时间或需要调整的内容。");
             _message = null;
             Render();
@@ -146,6 +151,14 @@ internal partial class DailyStudyPlanView : UserControl, IDisposable
             if (!_disposed && ReferenceEquals(request, _request)) ChangesPanel.IsExpanded = true;
         }
         catch (OperationCanceledException) { if (ReferenceEquals(request, _request)) _message = "已取消生成。"; }
+        catch (StudyPlanQuestionException)
+        {
+            if (!_disposed && ReferenceEquals(request, _request) && RequestBox.Text.Trim() == prompt)
+            {
+                RequestBox.Clear();
+                RequestBox.Focus();
+            }
+        }
         catch (Exception ex) { if (ReferenceEquals(request, _request)) _message = ex.Message; }
         finally
         {
@@ -154,6 +167,7 @@ internal partial class DailyStudyPlanView : UserControl, IDisposable
     }
 
     private void CancelRequest_Click(object sender, RoutedEventArgs e) => _request?.Cancel();
+    private void CancelQuestion_Click(object sender, RoutedEventArgs e) => Run(_study.CancelQuestion);
     private void Request_Changed(object sender, TextChangedEventArgs e)
     {
         if (_rendering || _disposed) return;
@@ -173,7 +187,7 @@ internal partial class DailyStudyPlanView : UserControl, IDisposable
     {
         CheckBase(_windowsBase);
         if (_editorDirty) throw new InvalidOperationException("请先保存编辑中的安排或收起编辑。");
-        _study.ReplaceDraft(Displayed with { Windows = ParseWindows(WindowsBox.Text) });
+        _study.ReplaceDraft(Displayed with { Windows = ParseWindows(WindowsBox.Text), Assumption = null });
         _windowsBase = null;
     });
 

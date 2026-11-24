@@ -14,12 +14,77 @@ public sealed class StudyAssistantClientTests
     [TestMethod]
     [DataRow("今晚有空", "从几点")]
     [DataRow("今晚有 90 分钟", "想学什么")]
-    public async Task Propose_AsksForMissingInputsWithoutSendingARequest(string input, string prompt)
+    [DataRow("学英语", "今天有多少时间")]
+    public async Task Propose_PresentsTheModelsQuestionWhenAnEssentialDetailIsMissing(string input, string prompt)
     {
-        var client = MakeClient((_, _) => throw new AssertFailedException("不完整输入不应请求 API。"));
+        var client = MakeClient((_, _) => Task.FromResult(Completion(JsonSerializer.Serialize(new { question = prompt }))));
         var error = await Assert.ThrowsAsync<InvalidOperationException>(() =>
             client.ProposeAsync(input, DailyStudyPlan.Empty(Date), [], [], default));
-        StringAssert.Contains(error.Message, prompt);
+        Assert.AreEqual(prompt, error.Message);
+    }
+
+    [TestMethod]
+    public async Task Propose_FromNowToEveningUsesTheModelsWindowSubtasksAndEditableAssumption()
+    {
+        const string input = "现在到晚上，学英语";
+        const string assumption = "先按今晚 20:45 结束安排，可以调整。";
+        var client = MakeClient(async (message, ct) =>
+        {
+            using var body = JsonDocument.Parse(await message.Content!.ReadAsStringAsync(ct));
+            using var context = JsonDocument.Parse(body.RootElement.GetProperty("messages")[1].GetProperty("content").GetString()!);
+            var data = context.RootElement;
+            Assert.AreEqual(input, data.GetProperty("request").GetString());
+            Assert.AreEqual("19:00", data.GetProperty("localTime").GetString());
+            Assert.AreEqual(JsonValueKind.Null, data.GetProperty("parsedWindows").ValueKind);
+            return Completion(JsonSerializer.Serialize(new
+            {
+                windows = new[] { new { startMinute = 1140, endMinute = 1245 } },
+                blocks = new[] { new { title = "英语听力跟读", startMinute = 1140, minutes = 25, isBreak = false },
+                    new { title = "休息", startMinute = 1165, minutes = 5, isBreak = true },
+                    new { title = "英语阅读和摘词", startMinute = 1170, minutes = 25, isBreak = false } },
+                unscheduled = Array.Empty<string>(), assumption
+            }));
+        }, hour: 19);
+        var draft = await client.ProposeAsync(input, DailyStudyPlan.Empty(Date), [], [], default);
+        CollectionAssert.AreEqual(new[] { new StudyWindow(1140, 1245) }, draft.Windows);
+        CollectionAssert.AreEqual(new[] { "英语听力跟读", "英语阅读和摘词" }, draft.Blocks.Where(b => !b.IsBreak).Select(b => b.Title).ToArray());
+        Assert.IsTrue(draft.Blocks.All(b => b.TaskId is null));
+        Assert.AreEqual(assumption, draft.Assumption);
+    }
+
+    [TestMethod]
+    public async Task Propose_LeavesUnparsedNaturalLanguageForTheModelToClarify()
+    {
+        const string question = "晚饭大概几点结束？我可以从那时开始排听力。";
+        var client = MakeClient(async (message, ct) =>
+        {
+            using var body = JsonDocument.Parse(await message.Content!.ReadAsStringAsync(ct));
+            using var context = JsonDocument.Parse(body.RootElement.GetProperty("messages")[1].GetProperty("content").GetString()!);
+            Assert.AreEqual(JsonValueKind.Null, context.RootElement.GetProperty("parsedWindows").ValueKind);
+            return Completion(JsonSerializer.Serialize(new { question }));
+        });
+        var error = await Assert.ThrowsAsync<InvalidOperationException>(() => client.ProposeAsync(
+            "吃完晚饭才有空，之前要上课，想练听力", DailyStudyPlan.Empty(Date), [], [], default));
+        Assert.AreEqual(question, error.Message);
+    }
+
+    [TestMethod]
+    public async Task Propose_RejectsMalformedClarificationsAndTimeAssumptions()
+    {
+        foreach (var text in new[] { "  ", "一句话\n另一行", new string('问', 241) })
+        {
+            var clarification = MakeClient((_, _) => Task.FromResult(Completion(JsonSerializer.Serialize(new { question = text }))));
+            var error = await Assert.ThrowsAsync<InvalidOperationException>(() => clarification.ProposeAsync(
+                "19:00–20:00", DailyStudyPlan.Empty(Date), [TaskItem], [], default));
+            StringAssert.Contains(error.Message, "追问格式");
+            var proposal = MakeClient((_, _) => Task.FromResult(Completion(JsonSerializer.Serialize(new
+            {
+                windows = new[] { new { startMinute = 1140, endMinute = 1200 } },
+                blocks = Array.Empty<object>(), unscheduled = new[] { TaskItem.Title }, assumption = text
+            }))));
+            await Assert.ThrowsAsync<InvalidOperationException>(() => proposal.ProposeAsync(
+                "19:00–20:00", DailyStudyPlan.Empty(Date), [TaskItem], [], default));
+        }
     }
 
     [TestMethod]
@@ -120,16 +185,17 @@ public sealed class StudyAssistantClientTests
         await Assert.ThrowsAsync<OperationCanceledException>(() => waiting.TestConnectionAsync(cancel.Token));
     }
 
-    private static StudyAssistantClient MakeClient(Func<HttpRequestMessage, CancellationToken, Task<HttpResponseMessage>> reply)
+    private static StudyAssistantClient MakeClient(Func<HttpRequestMessage, CancellationToken, Task<HttpResponseMessage>> reply,
+        int hour = 1)
     {
         var settings = new StudyAssistantSettings(null);
         settings.SaveConnection("deepseek-flash", "fixture-api-key");
-        return new(settings, new HttpClient(new RecordingHandler(reply)), new TestClock());
+        return new(settings, new HttpClient(new RecordingHandler(reply)), new TestClock(hour));
     }
 
-    private sealed class TestClock : TimeProvider
+    private sealed class TestClock(int hour) : TimeProvider
     {
-        public override DateTimeOffset GetUtcNow() => new(2026, 11, 24, 1, 0, 0, TimeSpan.Zero);
+        public override DateTimeOffset GetUtcNow() => new(2026, 11, 24, hour, 0, 0, TimeSpan.Zero);
         public override TimeZoneInfo LocalTimeZone => TimeZoneInfo.Utc;
     }
 
