@@ -10,6 +10,143 @@ namespace DesktopOrganizer.Tests;
 public sealed class FocusWorkbenchWindowTests
 {
     [STATestMethod]
+    public void TodayPlan_EditsTwoWindowsAndTemporaryBlocksInSharedDraftBeforeAdoption()
+    {
+        using var test = new WorkbenchTest(withPlan: true);
+        var window = test.Window;
+        window.OpenTodayPlan();
+        var view = (DailyStudyPlanView)window.TodayPlanTab.Content;
+        Assert.AreSame(window.TodayPlanTab, window.WorkbenchTabs.SelectedItem);
+        view.WindowsBox.Text = "18:00-18:30，19:00-19:30";
+        test.Click(view.SetWindowsButton);
+        test.Click(view.NewButton);
+        view.TitleBox.Text = "复习数学";
+        view.StartBox.Text = "18:00";
+        view.MinutesBox.Text = "20";
+        test.Click(view.SaveBlockButton);
+        var study = test.Study!;
+        Assert.IsEmpty(study.Current.Blocks);
+        Assert.AreEqual("复习数学", study.Draft!.Blocks.Single().Title);
+
+        test.Click(view.NewButton);
+        view.RestBox.IsChecked = true;
+        view.StartBox.Text = "18:20";
+        test.Click(view.SaveBlockButton);
+        test.Click(view.AdoptButton);
+        Assert.IsNull(study.Draft);
+        Assert.AreEqual(2, study.Current.Blocks.Length);
+        Assert.IsTrue(study.Current.Blocks[1].IsBreak);
+        Assert.AreEqual(FocusCountdownState.Idle, test.Controller.Countdown.State);
+
+        view.BlockList.SelectedIndex = 0;
+        test.Click(view.StartButton);
+        Assert.AreEqual(study.Current.Blocks[0].Id, test.Controller.Active!.PlanBlockId);
+        Assert.IsFalse(view.EditButton.IsEnabled);
+    }
+
+    [STATestMethod]
+    public void TodayPlan_RejectsConflictsAndKeepsUnappliedInputAfterAnotherEntryChangesDraft()
+    {
+        using var test = new WorkbenchTest(withPlan: true);
+        test.Window.OpenTodayPlan();
+        var view = (DailyStudyPlanView)test.Window.TodayPlanTab.Content;
+        view.WindowsBox.Text = "20:00-21:00,20:45-21:30";
+        test.Click(view.SetWindowsButton);
+        Assert.IsNull(test.Study!.Draft);
+        StringAssert.Contains(view.StatusText.Text, "重叠");
+        view.WindowsBox.Text = "20:00-21:30";
+        test.Click(view.SetWindowsButton);
+        test.Click(view.NewButton);
+        view.TitleBox.Text = "尚未保存";
+        var external = test.Study.Draft! with { Blocks = [new("another", "桌宠草稿", 1200, 25)] };
+        test.Study.ReplaceDraft(external);
+        test.Click(view.SaveBlockButton);
+        Assert.AreSame(external, test.Study.Draft);
+        Assert.AreEqual("尚未保存", view.TitleBox.Text);
+        StringAssert.Contains(view.StatusText.Text, "已更新");
+    }
+
+    [STATestMethod]
+    public void TaskPlanningEditor_RejectsInvalidDraftThenPersistsOptionalFields()
+    {
+        using var test = new WorkbenchTest();
+        var window = test.Window;
+        window.NewTaskBox.Text = "微积分";
+        test.Click(window.AddTaskButton);
+        window.TaskPriorityBox.SelectedIndex = 2;
+        window.TaskEstimateBox.Text = "65";
+        window.TaskDueBox.Text = "2026-20-01";
+        test.Click(window.SaveTaskPlanningButton);
+        Assert.IsNull(test.Controller.State.Tasks.Single().DueDate);
+        Assert.AreEqual("2026-20-01", window.TaskDueBox.Text);
+        window.TaskDueBox.Text = "2026-12-01";
+        test.Click(window.SaveTaskPlanningButton);
+        var saved = test.Controller.State.Tasks.Single();
+        Assert.AreEqual(2, saved.Priority);
+        Assert.AreEqual(new DateOnly(2026, 12, 1), saved.DueDate);
+        Assert.AreEqual(65, saved.EstimatedMinutes);
+    }
+
+    [STATestMethod]
+    public void ReloadingExternallyChangedPlan_OnlyReplacesDraftAndInputsAfterConfirmation()
+    {
+        var plans = new DailyStudyPlanStore(null);
+        using var test = new WorkbenchTest(withPlan: true, plans: plans);
+        test.Window.OpenTodayPlan();
+        var view = (DailyStudyPlanView)test.Window.TodayPlanTab.Content;
+        var study = test.Study!;
+        view.WindowsBox.Text = "18:00-19:00";
+        test.Click(view.SetWindowsButton);
+        var draft = study.Draft!;
+        view.WindowsBox.Text = "18:00-20:00";
+        var external = plans.Save(study.Current with { Windows = [new(600, 660)] }, study.Current.Revision);
+
+        test.Click(view.ReloadPlanButton);
+        Assert.AreEqual(Visibility.Visible, view.ConfirmReloadPanel.Visibility);
+        test.Click(view.KeepDraftButton);
+        Assert.AreSame(draft, study.Draft);
+        Assert.AreEqual("18:00-20:00", view.WindowsBox.Text);
+
+        test.Click(view.ReloadPlanButton);
+        test.Click(view.ConfirmReloadButton);
+        Assert.IsNull(study.Draft);
+        Assert.AreEqual(external.Revision, study.Current.Revision);
+        Assert.AreEqual("10:00-11:00", view.WindowsBox.Text);
+        Assert.AreEqual(Visibility.Collapsed, view.ConfirmReloadPanel.Visibility);
+    }
+
+    [STATestMethod]
+    public void PastPlan_UsesActualRecordedSecondsByBlockAndKeepsTodayUntouched()
+    {
+        var history = new MemoryFocusWorkspaceStore();
+        var plans = new DailyStudyPlanStore(null);
+        var date = new DateOnly(2026, 10, 19);
+        plans.Load(date);
+        plans.Save(new(date, 0, [new(600, 675)], [
+            new StudyBlock("started", "第一章", 600, 25) { HasStarted = true },
+            new("rest", "歇一会儿", 625, 5, true),
+            new("other", "第二章", 630, 20)], []), 0);
+        var started = new DateTimeOffset(2026, 10, 19, 10, 0, 0, TimeSpan.Zero);
+        var planned = new FocusSessionRecord("session1", null, null, started, date, TimeSpan.Zero,
+            started.AddMinutes(5), 25, TimeSpan.FromMinutes(5).Ticks, FocusSessionOutcome.EarlyEnded)
+            { PlanBlockId = "started", PlanBlockTitle = "第一章" };
+        var free = planned with { Id = "session2", PlanBlockId = null, PlanBlockTitle = null, FocusedTicks = TimeSpan.FromMinutes(2).Ticks };
+        history.AppendHistory([planned, free]);
+        using var test = new WorkbenchTest(history, withPlan: true, plans: plans);
+        test.Window.OpenTodayPlan();
+        var view = (DailyStudyPlanView)test.Window.TodayPlanTab.Content;
+        view.PastDate.SelectedDate = date.ToDateTime(TimeOnly.MinValue);
+        test.Click(view.ReadPastButton);
+        Wait(view.PendingReview);
+        StringAssert.Contains(view.PastSummary.Text, "计划学习 45 分钟");
+        StringAssert.Contains(view.PastSummary.Text, "实际专注 7 分 0 秒");
+        StringAssert.Contains(view.PastDetails.Text, "第一章 · 实际 5 分 0 秒");
+        StringAssert.Contains(view.PastDetails.Text, "第二章 · 未开始");
+        Assert.AreEqual(0L, test.Study!.Current.Revision);
+        Assert.IsNull(test.Study.Draft);
+    }
+
+    [STATestMethod]
     public void RealTaskButtons_ValidateDraftsSelectWithoutStartingAndCompleteReopenDelete()
     {
         using var test = new WorkbenchTest();
@@ -293,12 +430,18 @@ public sealed class FocusWorkbenchWindowTests
         public bool Confirm { get; set; } = true;
         public FocusWorkspaceController Controller { get; }
         public FocusWorkbenchWindow Window { get; }
-        public WorkbenchTest(IFocusWorkspaceStore? store = null)
+        public StudyDayCoordinator? Study { get; }
+        public WorkbenchTest(IFocusWorkspaceStore? store = null, bool withPlan = false, DailyStudyPlanStore? plans = null)
         {
             SynchronizationContext.SetSynchronizationContext(new DispatcherSynchronizationContext(Dispatcher.CurrentDispatcher));
             var clock = new ManualFocusTimeProvider();
             Controller = new(new FocusCountdown(clock), store ?? new MemoryFocusWorkspaceStore(), clock);
-            Window = new(Controller, _ => Confirm);
+            if (withPlan)
+            {
+                var settings = new StudyAssistantSettings(null);
+                Study = new(Controller, plans ?? new DailyStudyPlanStore(null), new StudyAssistantClient(settings), settings, clock);
+            }
+            Window = new(Controller, _ => Confirm, study: Study);
             Wait(Window.PendingAction);
         }
         public void Click(Button button)

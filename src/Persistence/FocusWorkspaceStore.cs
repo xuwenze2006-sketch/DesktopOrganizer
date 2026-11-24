@@ -30,6 +30,7 @@ internal sealed class FocusWorkspaceStore : IFocusWorkspaceStore
     }
 
     private string StatePath => Path.Combine(_root, "state.json");
+    internal string RootDirectory => _root;
     private string CheckpointPath => Path.Combine(_root, "checkpoint.json");
     private string HistoryDirectory => Path.Combine(_root, "history");
 
@@ -178,6 +179,7 @@ internal sealed class FocusWorkspaceStore : IFocusWorkspaceStore
             next.Revision <= 0 || next.Revision - 1 != previous.Revision ||
             next.Active is not null || next.PendingRecords is not [var record]) return null;
         if (record.Id != active.Id || record.TaskId != active.TaskId || record.TaskTitle != active.TaskTitle ||
+            record.PlanBlockId != active.PlanBlockId || record.PlanBlockTitle != active.PlanBlockTitle ||
             record.StartedUtc != active.StartedUtc || record.StartedLocalDate != active.StartedLocalDate ||
             record.StartedOffset != active.StartedOffset || record.PlannedMinutes != active.PlannedMinutes ||
             record.EndedUtc < active.UpdatedUtc || record.FocusedTicks < active.FocusedTicks ||
@@ -422,6 +424,7 @@ internal static class FocusWorkspaceValidation
         foreach (var task in state.Tasks)
         {
             Require(task is not null && !string.IsNullOrWhiteSpace(task.Title), "任务标题无效。");
+            Require(task!.Priority is >= 0 and <= 2 && task.EstimatedMinutes is not (< 1 or > 1440), "任务排程信息无效。");
             Require(task!.CreatedUtc != default && task.CreatedUtc.Offset == TimeSpan.Zero &&
                 task.IsCompleted == task.CompletedUtc.HasValue && (!task.CompletedUtc.HasValue ||
                     task.CompletedUtc.Value.Offset == TimeSpan.Zero && task.CompletedUtc >= task.CreatedUtc), "任务完成时间无效。");
@@ -445,6 +448,7 @@ internal static class FocusWorkspaceValidation
         if (checkpoint.Active is not { } active) return;
         Metadata(active.Id, active.TaskId, active.TaskTitle, active.StartedUtc, active.StartedLocalDate, active.StartedOffset,
             active.PlannedMinutes, active.FocusedTicks, active.UpdatedUtc);
+        PlanBlock(active.PlanBlockId, active.PlanBlockTitle);
         Require(!checkpoint.PendingRecords.Any(record => record.Id == active.Id), "活动轮次不能同时为待写记录。");
     }
 
@@ -453,6 +457,7 @@ internal static class FocusWorkspaceValidation
         Require(record is not null, "历史记录为空。");
         Metadata(record!.Id, record.TaskId, record.TaskTitle, record.StartedUtc, record.StartedLocalDate,
             record.StartedOffset, record.PlannedMinutes, record.FocusedTicks, record.EndedUtc);
+        PlanBlock(record.PlanBlockId, record.PlanBlockTitle);
         Require(Enum.IsDefined(record.Outcome), "历史结果无效。");
     }
 
@@ -482,6 +487,10 @@ internal static class FocusWorkspaceValidation
         Require(minutes is >= 1 and <= 180 && ticks >= 0 && ticks <= TimeSpan.FromMinutes(minutes).Ticks,
             "专注时长无效。");
     }
+
+    private static void PlanBlock(string? id, string? title) =>
+        Require(id is null && title is null || !string.IsNullOrWhiteSpace(id) && !string.IsNullOrWhiteSpace(title),
+            "专注轮次的学习计划关联不完整。");
 
     private static void Settings(int focus, int rest, FocusSoundKind focusSound, FocusSoundKind restSound) =>
         Require(focus is >= 1 and <= 180 && rest is >= 1 and <= 180 && Enum.IsDefined(focusSound) && Enum.IsDefined(restSound), "时长或音色无效。");

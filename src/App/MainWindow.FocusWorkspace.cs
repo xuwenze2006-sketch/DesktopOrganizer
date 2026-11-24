@@ -28,6 +28,8 @@ public partial class MainWindow
         _focusWorkspace.Changed += FocusWorkspace_Changed;
         _focusWorkspace.PresetApplied += FocusWorkspace_PresetApplied;
         await _focusWorkspace.InitializeAsync();
+        if (!_isClosing && !_focusTimerDisposed && _studyDay.Current.Blocks.Any(b => b.StartPending))
+            await _studyDay.RecoverPendingStartsAsync();
         if (Dispatcher.CheckAccess()) { if (!_focusTimerDisposed) RenderFocusCountdown(); }
         else if (!Dispatcher.HasShutdownStarted)
             await Dispatcher.InvokeAsync(() => { if (!_focusTimerDisposed) RenderFocusCountdown(); });
@@ -72,7 +74,7 @@ public partial class MainWindow
             }
             finally { _applyingFocusPreferences = false; }
         }
-        string title = _focusWorkspace.Active?.TaskTitle ??
+        string title = _focusWorkspace.Active?.PlanBlockTitle ?? _focusWorkspace.Active?.TaskTitle ??
             (state.Tasks.FirstOrDefault(task => task.Id == state.SelectedTaskId && !task.IsCompleted)?.Title ?? "自由专注");
         if (_focusWorkspace.IsWriteProtected) title = "自由专注";
         FocusStatusButton.Tag = title;
@@ -84,6 +86,7 @@ public partial class MainWindow
         FocusStartSelectedButton.IsEnabled = _focusWorkspace.IsInitialized && !_focusWorkspace.IsBusy;
         FocusNextFocusButton.IsEnabled = FocusNextBreakButton.IsEnabled = FocusSkipBreakButton.IsEnabled = FocusStartSelectedButton.IsEnabled;
         FocusWorkbenchButton.IsEnabled = _focusWorkspace.IsInitialized;
+        RenderStudyNext();
         FocusBreakButton.Content = FocusNextBreakButton.Content = $"休息 {state.RestMinutes} 分钟";
         FocusNextBreakButton.ToolTip = $"开始 {state.RestMinutes} 分钟休息；休息不计入专注时长";
         var error = _focusWorkspace.Error;
@@ -181,13 +184,21 @@ public partial class MainWindow
         }
     }
 
-    private async void FocusWorkbench_Click(object sender, RoutedEventArgs e)
+    private void FocusWorkbench_Click(object sender, RoutedEventArgs e) => OpenFocusWorkbench(todayPlan: false);
+
+    private async void OpenFocusWorkbench(bool todayPlan)
     {
         if (_isClosing || _focusTimerDisposed || !_focusWorkspace.IsInitialized) return;
         await SaveFocusPreferencesAsync();
         if (_isClosing || _focusTimerDisposed) return;
-        if (_focusWorkbench is { } existing) { existing.Activate(); return; }
-        var workbench = new FocusWorkbenchWindow(_focusWorkspace);
+        _studyDay.RefreshDay();
+        if (_focusWorkbench is { } existing)
+        {
+            if (todayPlan) existing.OpenTodayPlan();
+            existing.Activate();
+            return;
+        }
+        var workbench = new FocusWorkbenchWindow(_focusWorkspace, study: _studyDay);
         _focusWorkbench = workbench;
         // Match other dialogs: desktop-attached host ownership would constrain the
         // workbench to the desktop's Z-order. Its lifecycle is owned explicitly here.
@@ -195,6 +206,7 @@ public partial class MainWindow
         else workbench.WindowStartupLocation = WindowStartupLocation.CenterScreen;
         workbench.Closed += (_, _) => { _focusWorkbench = null; _ = ReadTodayFocusAsync(); };
         workbench.Show();
+        if (todayPlan) workbench.OpenTodayPlan();
     }
 
     private void FocusSettings_Changed(object sender, RoutedEventArgs e)
@@ -214,6 +226,11 @@ public partial class MainWindow
     private void DisposeFocusWorkspace()
     {
         _focusPreferencesTimer?.Stop();
+        _studyDay.InvalidatePendingProposal();
+        _studyDay.Changed -= RenderStudyNext;
+        _focusWorkspace.RoundStarted -= StudyRoundStarted;
+        _studyChat?.Close();
+        _assistantSettingsWindow?.Close();
         _focusWorkspace.Changed -= FocusWorkspace_Changed;
         _focusWorkspace.PresetApplied -= FocusWorkspace_PresetApplied;
         FocusSoundSelector.SelectionChanged -= FocusSoundPreference_Changed;

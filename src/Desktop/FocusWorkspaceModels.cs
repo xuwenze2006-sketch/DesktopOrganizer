@@ -1,7 +1,12 @@
 namespace DesktopOrganizer;
 
 internal sealed record FocusTaskItem(string Id, string Title, bool IsCompleted,
-    DateTimeOffset CreatedUtc, DateTimeOffset? CompletedUtc = null);
+    DateTimeOffset CreatedUtc, DateTimeOffset? CompletedUtc = null)
+{
+    public int Priority { get; init; }
+    public DateOnly? DueDate { get; init; }
+    public int? EstimatedMinutes { get; init; }
+}
 
 internal sealed record FocusPreset(string Id, string Name, int FocusMinutes, int RestMinutes,
     FocusSoundKind FocusSound, FocusSoundKind RestSound, bool IsBuiltIn = false);
@@ -34,11 +39,19 @@ internal enum FocusSessionOutcome { Completed, EarlyEnded, Interrupted }
 
 internal sealed record FocusSessionRecord(string Id, string? TaskId, string? TaskTitle,
     DateTimeOffset StartedUtc, DateOnly StartedLocalDate, TimeSpan StartedOffset,
-    DateTimeOffset EndedUtc, int PlannedMinutes, long FocusedTicks, FocusSessionOutcome Outcome);
+    DateTimeOffset EndedUtc, int PlannedMinutes, long FocusedTicks, FocusSessionOutcome Outcome)
+{
+    public string? PlanBlockId { get; init; }
+    public string? PlanBlockTitle { get; init; }
+}
 
 internal sealed record FocusActiveSession(string Id, string? TaskId, string? TaskTitle,
     DateTimeOffset StartedUtc, DateOnly StartedLocalDate, TimeSpan StartedOffset,
-    int PlannedMinutes, long FocusedTicks, DateTimeOffset UpdatedUtc);
+    int PlannedMinutes, long FocusedTicks, DateTimeOffset UpdatedUtc)
+{
+    public string? PlanBlockId { get; init; }
+    public string? PlanBlockTitle { get; init; }
+}
 
 internal sealed record FocusCheckpoint
 {

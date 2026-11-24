@@ -17,7 +17,7 @@
         <TabControl x:Name="WorkbenchTabs" Grid.Row="1" SelectionChanged="WorkbenchTabs_SelectionChanged" Background="{StaticResource WarmDialogSurfaceBrush}">
             <TabItem Header="任务">
                 <Grid Margin="10">
-                    <Grid.RowDefinitions><RowDefinition Height="Auto"/><RowDefinition Height="Auto"/><RowDefinition Height="*"/><RowDefinition Height="Auto"/><RowDefinition Height="Auto"/></Grid.RowDefinitions>
+                    <Grid.RowDefinitions><RowDefinition Height="Auto"/><RowDefinition Height="Auto"/><RowDefinition Height="*"/><RowDefinition Height="Auto"/><RowDefinition Height="Auto"/><RowDefinition Height="Auto"/></Grid.RowDefinitions>
                     <Grid><Grid.ColumnDefinitions><ColumnDefinition Width="*"/><ColumnDefinition Width="Auto"/></Grid.ColumnDefinitions>
                         <TextBox x:Name="NewTaskBox" Style="{StaticResource WarmDialogTextBoxStyle}" ToolTip="新任务，最多120个字符" AutomationProperties.Name="新任务名称"/>
                         <Button x:Name="AddTaskButton" Grid.Column="1" Content="添加任务" Margin="8,0,0,0" Style="{StaticResource WarmDialogPrimaryButtonStyle}" Click="AddTask_Click"/>
@@ -39,6 +39,22 @@
                         <Button x:Name="CompleteTaskButton" Content="标为完成" Margin="0,0,6,4" Style="{StaticResource WarmDialogSecondaryButtonStyle}" Click="CompleteTask_Click"/>
                         <Button x:Name="DeleteTaskButton" Content="删除任务" Margin="0,0,0,4" Style="{StaticResource WarmDialogDangerButtonStyle}" Click="DeleteTask_Click"/>
                     </WrapPanel>
+                    <Expander x:Name="TaskPlanningEditor" Grid.Row="5" Header="排程偏好" Margin="0,3,0,0">
+                        <WrapPanel Margin="0,6,0,0">
+                            <StackPanel Margin="0,0,8,2"><TextBlock Text="优先级"/>
+                                <ComboBox x:Name="TaskPriorityBox" MinWidth="78" SelectedIndex="0" Style="{StaticResource WarmDialogComboBoxStyle}" AutomationProperties.Name="任务优先级">
+                                    <ComboBoxItem Content="普通"/><ComboBoxItem Content="重要"/><ComboBoxItem Content="紧急"/>
+                                </ComboBox>
+                            </StackPanel>
+                            <StackPanel Margin="0,0,8,2"><TextBlock Text="截止日期（选填）"/>
+                                <TextBox x:Name="TaskDueBox" Width="115" Style="{StaticResource WarmDialogTextBoxStyle}" ToolTip="格式 2026-12-31" AutomationProperties.Name="任务截止日期"/>
+                            </StackPanel>
+                            <StackPanel Margin="0,0,8,2"><TextBlock Text="预计分钟（选填）"/>
+                                <TextBox x:Name="TaskEstimateBox" Width="94" Style="{StaticResource WarmDialogTextBoxStyle}" AutomationProperties.Name="任务预计用时"/>
+                            </StackPanel>
+                            <Button x:Name="SaveTaskPlanningButton" Content="保存偏好" VerticalAlignment="Bottom" Margin="0,0,0,2" Style="{StaticResource WarmDialogSecondaryButtonStyle}" Click="SaveTaskPlanning_Click"/>
+                        </WrapPanel>
+                    </Expander>
                 </Grid>
             </TabItem>
             <TabItem Header="记录">
@@ -69,6 +85,7 @@
                     <WrapPanel Grid.Row="2"><Button x:Name="ApplyPresetButton" Content="应用所选方案" Margin="0,0,6,4" Style="{StaticResource WarmDialogPrimaryButtonStyle}" Click="ApplyPreset_Click"/><Button x:Name="SavePresetButton" Content="保存修改" Margin="0,0,6,4" Style="{StaticResource WarmDialogSecondaryButtonStyle}" Click="SavePreset_Click"/><Button x:Name="SaveAsPresetButton" Content="另存为新方案" Margin="0,0,6,4" Style="{StaticResource WarmDialogSecondaryButtonStyle}" Click="SaveAsPreset_Click"/><Button x:Name="DeletePresetButton" Content="删除方案" Margin="0,0,0,4" Style="{StaticResource WarmDialogDangerButtonStyle}" Click="DeletePreset_Click"/></WrapPanel>
                 </Grid>
             </TabItem>
+            <TabItem x:Name="TodayPlanTab" Header="今日计划" Visibility="Collapsed"/>
         </TabControl>
         <DockPanel x:Name="ErrorPanel" Grid.Row="2" Margin="0,8,0,0" Visibility="Collapsed" LastChildFill="True"><Button x:Name="RetryButton" DockPanel.Dock="Right" Content="重试保存" Margin="8,0,0,0" Style="{StaticResource WarmDialogSecondaryButtonStyle}" Click="Retry_Click"/><TextBlock x:Name="ErrorText" Foreground="#FF854D3A" TextWrapping="Wrap" VerticalAlignment="Center"/></DockPanel>
     </Grid>

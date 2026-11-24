@@ -1,0 +1,81 @@
+namespace DesktopOrganizer;
+
+public partial class MainWindow
+{
+    private readonly StudyDayCoordinator _studyDay;
+    private readonly StudyAssistantSettings _studySettings;
+    private readonly StudyAssistantClient _studyClient;
+    private StudyPetChatWindow? _studyChat;
+    private StudyAssistantSettingsWindow? _assistantSettingsWindow;
+
+    private void RenderStudyNext()
+    {
+        if (_isClosing || _focusTimerDisposed) return;
+        var next = _studyDay.Next;
+        StudyNextRow.Visibility = next is null ? Visibility.Collapsed : Visibility.Visible;
+        if (next is null) return;
+        StudyNextText.Text = $"下一项  {StudyDayCoordinator.Time(next.StartMinute)}  {next.Title} · {next.Minutes} 分钟";
+        StudyNextText.ToolTip = StudyNextText.Text;
+        StudyNextButton.ToolTip = _studyDay.Draft is null ? null : "请先采用或放弃正在编辑的草稿。";
+        StudyNextButton.IsEnabled = _studyDay.Draft is null && _focusWorkspace.IsInitialized && !_focusWorkspace.IsBusy &&
+            !_focusWorkspace.IsWriteProtected && _focusCountdown.State is FocusCountdownState.Idle or FocusCountdownState.Completed;
+    }
+
+    private void StudyNext_Click(object sender, RoutedEventArgs e)
+    {
+        var shown = _studyDay.Next;
+        _studyDay.RefreshDay();
+        if (shown is null || _studyDay.Next != shown) return;
+        try
+        {
+            if (!_studyDay.StartBlock(shown.Id)) StatusText.Text = _studyDay.Draft is null
+                ? "请先结束当前轮次，或检查待办是否已完成。" : "请先采用或放弃正在编辑的草稿。";
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or InvalidDataException or InvalidOperationException)
+        { StatusText.Text = ex.Message; }
+    }
+
+    private void StudyRoundStarted(bool isBreak)
+    {
+        if (!isBreak) _lastFocusMinutes = (int)_focusCountdown.Duration.TotalMinutes;
+        ReactToStudyEvent(isBreak ? "rest" : "wave");
+    }
+
+    private void ReactToStudyEvent(string action)
+    {
+        if (_isClosing || _focusTimerDisposed || !DesktopPet.IsVisible || _isDesktopPetDragging) return;
+        switch (action)
+        {
+            case "wave": DesktopPet.Wave(); break;
+            case "touch": DesktopPet.ReactToTouch(); break;
+            case "rest": DesktopPet.Rest(); break;
+        }
+    }
+
+    private void StudySettings_Click(object sender, RoutedEventArgs e)
+    {
+        if (_assistantSettingsWindow is { } existing) { existing.Activate(); return; }
+        var dialog = new StudyAssistantSettingsWindow(_studySettings, _studyClient);
+        _assistantSettingsWindow = dialog;
+        ConfigureModalDialogOwner(dialog);
+        dialog.Closed += (_, _) => _assistantSettingsWindow = null;
+        dialog.ShowDialog();
+    }
+
+    private void StudyPetChat_Click(object sender, RoutedEventArgs e)
+    {
+        _studyDay.RefreshDay();
+        if (_studyChat is { } existing) { existing.Activate(); return; }
+        var chat = new StudyPetChatWindow(_studyDay, _studyClient, _studySettings,
+            () => OpenFocusWorkbench(todayPlan: true), ReactToStudyEvent);
+        _studyChat = chat;
+        if (!_isAttachedToDesktop) chat.Owner = this;
+        var pet = GetDesktopPetPosition();
+        var work = _desktopGeometry.FindMonitorForPoint(pet).WorkArea;
+        chat.WindowStartupLocation = WindowStartupLocation.Manual;
+        chat.Left = Left + Math.Clamp(pet.X + DesktopPet.ActualWidth + 8, work.Left, Math.Max(work.Left, work.Right - chat.Width));
+        chat.Top = Top + Math.Clamp(pet.Y, work.Top, Math.Max(work.Top, work.Bottom - chat.Height));
+        chat.Closed += (_, _) => _studyChat = null;
+        chat.Show();
+    }
+}

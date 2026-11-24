@@ -23,6 +23,7 @@
                 <ResourceDictionary Source="/DesktopOrganizer;component/src/App/WarmDialogResources.xaml"/>
             </ResourceDictionary.MergedDictionaries>
         <ContextMenu x:Key="DesktopPetMenu" x:Shared="False" Opened="DesktopPetMenu_Opened">
+            <MenuItem Header="和我聊聊…" Click="StudyPetChat_Click"/>
             <MenuItem Header="选择桌宠…" Click="DesktopPetPicker_Click"/>
             <Separator/>
             <MenuItem Header="小黑猫 · PixelPaws" Tag="pixelpaws" IsCheckable="True" Click="DesktopPetCharacter_Click"/>
@@ -1107,11 +1108,12 @@
                                      Header="系统"
                                      Style="{StaticResource PanelTabItemStyle}">
                                 <StackPanel>
-                                    <TextBlock Margin="4,0,4,3"
-                                               Text="运行状态、日志与安全退出"
-                                               Foreground="{StaticResource MutedTextBrush}"
-                                               FontFamily="Microsoft YaHei UI"
-                                               FontSize="11.5"/>
+                                    <DockPanel Margin="4,0,4,3">
+                                        <Button DockPanel.Dock="Right" Content="学习助手设置" Click="StudySettings_Click"
+                                                Style="{StaticResource CompactButton}" ToolTip="连接 DeepSeek，管理已保存的学习偏好"/>
+                                        <TextBlock Text="运行状态、日志与安全退出" VerticalAlignment="Center"
+                                                   Foreground="{StaticResource MutedTextBrush}" FontSize="11.5"/>
+                                    </DockPanel>
                                     <UniformGrid Height="152" Columns="2" VerticalAlignment="Top">
                                         <ToggleButton x:Name="AutoStartToggle"
                                                       Content="开机自启"
@@ -1182,6 +1184,12 @@
                                             <Button x:Name="FocusWorkbenchButton" Grid.Column="1" Content="任务与记录" Margin="8,0,0,0"
                                                     Style="{StaticResource CompactButton}" Click="FocusWorkbench_Click"/>
                                         </Grid>
+                                        <DockPanel x:Name="StudyNextRow" Visibility="Collapsed" Margin="0,0,0,6">
+                                            <Button x:Name="StudyNextButton" Content="开始这一项" DockPanel.Dock="Right" Margin="6,0,0,0"
+                                                    Style="{StaticResource CompactButton}" Click="StudyNext_Click"/>
+                                            <TextBlock x:Name="StudyNextText" TextTrimming="CharacterEllipsis" VerticalAlignment="Center"
+                                                       Foreground="{StaticResource SecondaryTextBrush}"/>
+                                        </DockPanel>
                                     <Grid>
                                         <Grid.RowDefinitions>
                                             <RowDefinition Height="Auto"/>

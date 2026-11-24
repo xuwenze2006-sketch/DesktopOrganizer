@@ -28,6 +28,7 @@ public partial class MainWindow
 
     private void FocusCountdown_Completed()
     {
+        ReactToStudyEvent(_focusCountdown.IsBreak ? "wave" : "touch");
         if (FocusSoundToggle.IsChecked == true) PlayFocusSound(SelectedSound(_focusCountdown.IsBreak));
     }
 

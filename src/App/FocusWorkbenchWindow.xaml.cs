@@ -20,21 +20,35 @@ public partial class FocusWorkbenchWindow : Window
     private int _historyPage;
     private FocusSessionRecord[] _history = [];
     private bool _historyLoading;
+    private readonly DailyStudyPlanView? _planView;
+    private string? _planningTaskId;
 
     internal Task PendingAction { get; private set; } = Task.CompletedTask;
     internal Task PendingHistory { get; private set; } = Task.CompletedTask;
 
-    internal FocusWorkbenchWindow(FocusWorkspaceController controller, Func<string, bool>? confirmDelete = null)
+    internal FocusWorkbenchWindow(FocusWorkspaceController controller, Func<string, bool>? confirmDelete = null,
+        StudyDayCoordinator? study = null)
     {
         _controller = controller;
         _confirmDelete = confirmDelete ?? (message => MessageBox.Show(this, message, "确认删除",
             MessageBoxButton.YesNo, MessageBoxImage.Question, MessageBoxResult.No) == MessageBoxResult.Yes);
         InitializeComponent();
+        if (study is not null)
+        {
+            _planView = new DailyStudyPlanView(study, controller);
+            TodayPlanTab.Content = _planView;
+            TodayPlanTab.Visibility = Visibility.Visible;
+        }
         _ready = true;
         _controller.Changed += Controller_Changed;
-        Closed += (_, _) => { _closed = true; _historyGeneration++; _controller.Changed -= Controller_Changed; };
+        Closed += (_, _) => { _closed = true; _historyGeneration++; _controller.Changed -= Controller_Changed; _planView?.Dispose(); };
         RefreshView();
         PendingAction = InitializeWindowAsync();
+    }
+
+    internal void OpenTodayPlan()
+    {
+        if (_planView is not null) WorkbenchTabs.SelectedItem = TodayPlanTab;
     }
 
     private async Task InitializeWindowAsync()
@@ -64,7 +78,7 @@ public partial class FocusWorkbenchWindow : Window
             if (WorkbenchTabs.SelectedIndex == 1) PendingHistory = RefreshHistoryAsync();
         }
         _lastActiveId = _controller.Active?.Id;
-        string target = _controller.Active?.TaskTitle ?? _controller.State.Tasks
+        string target = _controller.Active?.PlanBlockTitle ?? _controller.Active?.TaskTitle ?? _controller.State.Tasks
             .FirstOrDefault(task => task.Id == _controller.State.SelectedTaskId)?.Title ?? "自由专注";
         CurrentTargetText.Text = _controller.Active is not null
             ? $"本轮目标已锁定：{target}（暂停时也保持锁定）" : $"下次目标：{target} · 选择目标不会开始计时";
@@ -103,6 +117,7 @@ public partial class FocusWorkbenchWindow : Window
         EmptyTasksText.Visibility = TaskList.Items.Count == 0 ? Visibility.Visible : Visibility.Collapsed;
         // A background timer notification must not replace either editing draft.
         if (string.IsNullOrEmpty(TaskNameBox.Text) && SelectedTask is { } task) TaskNameBox.Text = task.Task.Title;
+        if (_planningTaskId != SelectedTask?.Task.Id) LoadTaskPlanning();
         if (string.IsNullOrEmpty(PresetNameBox.Text) && SelectedPreset is { } preset) LoadPresetDraft(preset.Preset);
     }
 
@@ -112,6 +127,7 @@ public partial class FocusWorkbenchWindow : Window
         AddTaskButton.IsEnabled = CanEdit;
         NewTaskBox.IsEnabled = CanEdit;
         TaskNameBox.IsEnabled = RenameTaskButton.IsEnabled = CompleteTaskButton.IsEnabled = DeleteTaskButton.IsEnabled = taskEditable;
+        TaskPlanningEditor.IsEnabled = taskEditable && SelectedTask?.Task.IsCompleted == false;
         CompleteTaskButton.Content = SelectedTask?.Task.IsCompleted == true ? "重新打开" : "标为完成";
         SelectTaskButton.IsEnabled = CanEdit && _controller.Active is null && SelectedTask?.Task.IsCompleted == false;
         FreeFocusButton.IsEnabled = CanEdit && _controller.Active is null;
@@ -179,8 +195,38 @@ public partial class FocusWorkbenchWindow : Window
     {
         if (!_ready || _renderingLists) return;
         TaskNameBox.Text = SelectedTask?.Task.Title ?? string.Empty;
+        LoadTaskPlanning();
         UpdateControls();
     }
+
+    private void LoadTaskPlanning()
+    {
+        var task = SelectedTask?.Task;
+        _planningTaskId = task?.Id;
+        TaskPriorityBox.SelectedIndex = task?.Priority ?? 0;
+        TaskDueBox.Text = task?.DueDate?.ToString("yyyy-MM-dd", CultureInfo.InvariantCulture) ?? string.Empty;
+        TaskEstimateBox.Text = task?.EstimatedMinutes?.ToString(CultureInfo.InvariantCulture) ?? string.Empty;
+    }
+
+    private void SaveTaskPlanning_Click(object sender, RoutedEventArgs e) => PendingAction = RunCommandAsync(async () =>
+    {
+        if (SelectedTask is not { } row) return false;
+        DateOnly? due = null;
+        if (!string.IsNullOrWhiteSpace(TaskDueBox.Text))
+        {
+            if (!DateOnly.TryParseExact(TaskDueBox.Text.Trim(), "yyyy-MM-dd", CultureInfo.InvariantCulture,
+                    DateTimeStyles.None, out var date)) throw new ArgumentException("截止日期请使用年-月-日，例如 2026-12-31。");
+            due = date;
+        }
+        int? estimate = null;
+        if (!string.IsNullOrWhiteSpace(TaskEstimateBox.Text))
+        {
+            if (!int.TryParse(TaskEstimateBox.Text.Trim(), out var minutes) || minutes is < 1 or > 1440)
+                throw new ArgumentException("预计用时请填写 1–1440 的整数分钟。");
+            estimate = minutes;
+        }
+        return await _controller.UpdateTaskPlanningAsync(row.Task.Id, TaskPriorityBox.SelectedIndex, due, estimate);
+    });
     private void HideCompleted_Changed(object sender, RoutedEventArgs e)
     {
         if (!_ready) return;
@@ -238,6 +284,7 @@ public partial class FocusWorkbenchWindow : Window
     private void WorkbenchTabs_SelectionChanged(object sender, SelectionChangedEventArgs e)
     {
         if (!_ready || !ReferenceEquals(e.Source, WorkbenchTabs)) return;
+        if (WorkbenchTabs.SelectedItem == TodayPlanTab) _planView?.Activate();
         if (WorkbenchTabs.SelectedIndex == 1 && _historyDirty) PendingHistory = RefreshHistoryAsync();
     }
     private void HistoryRange_Changed(object sender, SelectionChangedEventArgs e)
@@ -274,8 +321,8 @@ public partial class FocusWorkbenchWindow : Window
             _historyDirty = false;
             _historyPage = Math.Min(_historyPage, Math.Max(0, (_history.Length - 1) / 50));
             HistorySummaryText.Text = $"已结算投入 {Duration(_history.Sum(row => row.FocusedTicks))} · 完成 {_history.Count(row => row.Outcome == FocusSessionOutcome.Completed)} 轮 · 共 {_history.Length} 条";
-            TaskHistorySummaryText.Text = string.Join("\n", _history.GroupBy(row => row.TaskId ?? string.Empty).Select(group =>
-                $"{group.First().TaskTitle ?? "自由专注"}：{Duration(group.Sum(row => row.FocusedTicks))} · 完成 {group.Count(row => row.Outcome == FocusSessionOutcome.Completed)} 轮"));
+            TaskHistorySummaryText.Text = string.Join("\n", _history.GroupBy(row => row.TaskId ?? row.PlanBlockId ?? string.Empty).Select(group =>
+                $"{group.First().TaskTitle ?? group.First().PlanBlockTitle ?? "自由专注"}：{Duration(group.Sum(row => row.FocusedTicks))} · 完成 {group.Count(row => row.Outcome == FocusSessionOutcome.Completed)} 轮"));
             _uiError = null;
             RenderHistoryPage();
         }
@@ -289,7 +336,7 @@ public partial class FocusWorkbenchWindow : Window
     private void RenderHistoryPage()
     {
         HistoryList.ItemsSource = _history.Skip(_historyPage * 50).Take(50).Select(row =>
-            $"{row.StartedLocalDate:yyyy-MM-dd} {row.StartedUtc.ToOffset(row.StartedOffset):HH:mm} · {row.TaskTitle ?? "自由专注"}\n" +
+            $"{row.StartedLocalDate:yyyy-MM-dd} {row.StartedUtc.ToOffset(row.StartedOffset):HH:mm} · {row.PlanBlockTitle ?? row.TaskTitle ?? "自由专注"}\n" +
             $"{OutcomeLabel(row.Outcome)} · 投入 {Duration(row.FocusedTicks)} / 计划 {row.PlannedMinutes} 分钟" +
             (DateOnly.FromDateTime(row.EndedUtc.ToOffset(row.StartedOffset).DateTime) != row.StartedLocalDate ? " · 跨日，归开始日" : string.Empty)).ToArray();
         EmptyHistoryText.Visibility = _history.Length == 0 ? Visibility.Visible : Visibility.Collapsed;

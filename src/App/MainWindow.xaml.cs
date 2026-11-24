@@ -365,6 +365,14 @@ namespace DesktopOrganizer
                 focusWorkspaceStore ?? new MemoryFocusWorkspaceStore(), focusTimeProvider,
                 new DispatcherSynchronizationContext(Dispatcher));
             _focusClock = focusTimeProvider ?? TimeProvider.System;
+            string? studyRoot = (focusWorkspaceStore as FocusWorkspaceStore)?.RootDirectory;
+            _studySettings = new StudyAssistantSettings(studyRoot is null ? null : Path.Combine(studyRoot, "Assistant"));
+            _studyClient = new StudyAssistantClient(_studySettings, clock: _focusClock);
+            _studyDay = new StudyDayCoordinator(_focusWorkspace,
+                new DailyStudyPlanStore(studyRoot is null ? null : Path.Combine(studyRoot, "Plans")),
+                _studyClient, _studySettings, _focusClock);
+            _studyDay.Changed += RenderStudyNext;
+            _focusWorkspace.RoundStarted += StudyRoundStarted;
             _focusCountdown.Completed += FocusCountdown_Completed;
             _focusTimer = new DispatcherTimer(DispatcherPriority.Background)
             {

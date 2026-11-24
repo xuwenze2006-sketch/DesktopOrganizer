@@ -1,0 +1,311 @@
+using System.Net.Http;
+using System.Text.RegularExpressions;
+
+namespace DesktopOrganizer;
+
+public partial class StudyPetChatWindow : Window
+{
+    private readonly StudyDayCoordinator _study;
+    private readonly StudyAssistantClient _client;
+    private readonly StudyAssistantSettings _settings;
+    private readonly Action _openPlan;
+    private readonly Action<string> _react;
+    private readonly List<(string Role, string Content)> _history = [];
+    private CancellationTokenSource? _request;
+    private DailyStudyPlan? _displayedDraft;
+    private StudyBlock? _displayedNext;
+    private string? _pendingPreference;
+    private bool _closed;
+
+    internal StudyPetChatWindow(StudyDayCoordinator study, StudyAssistantClient client,
+        StudyAssistantSettings settings, Action openPlan, Action<string> react)
+    {
+        _study = study;
+        _client = client;
+        _settings = settings;
+        _openPlan = openPlan;
+        _react = react;
+        InitializeComponent();
+        _study.Changed += Study_Changed;
+        Loaded += (_, _) => MessageBoxInput.Focus();
+        Closed += (_, _) =>
+        {
+            _closed = true;
+            _study.Changed -= Study_Changed;
+            _request?.Cancel();
+            _history.Clear();
+        };
+        AddBubble("今天想聊什么？也可以告诉我你几点有空。");
+        RefreshDay();
+    }
+
+    private void RefreshDay()
+    {
+        try { _study.RefreshDay(); RenderStudy(); }
+        catch (Exception ex) when (IsExpected(ex)) { AddBubble(ex.Message); }
+    }
+
+    private void Study_Changed()
+    {
+        if (_closed) return;
+        if (Dispatcher.CheckAccess()) RenderStudy();
+        else _ = Dispatcher.InvokeAsync(() => { if (!_closed) RenderStudy(); });
+    }
+
+    private void RenderStudy()
+    {
+        _displayedNext = _study.Next;
+        NextText.Text = _displayedNext is { } next ? "下一项 · " + FormatBlock(next) : string.Empty;
+        NextText.ToolTip = NextText.Text;
+        StartNextButton.Visibility = _displayedNext is null ? Visibility.Collapsed : Visibility.Visible;
+        StartNextButton.IsEnabled = _study.Draft is null;
+        StartNextButton.ToolTip = _study.Draft is null ? null : "请先采用或放弃正在编辑的草稿。";
+        if (ReferenceEquals(_study.Draft, _displayedDraft)) return;
+        _displayedDraft = _study.Draft;
+        DraftCard.Visibility = _displayedDraft is null ? Visibility.Collapsed : Visibility.Visible;
+        if (_displayedDraft is { } draft)
+        {
+            var changes = _study.DescribeChanges();
+            DraftText.Text = changes.Length > 0 ? string.Join(Environment.NewLine, changes) :
+                $"可用时段共 {draft.Windows.Length} 段，已安排的任务保持原样。";
+        }
+    }
+
+    private static string FormatBlock(StudyBlock block) =>
+        $"{block.StartMinute / 60:00}:{block.StartMinute % 60:00}  {block.Title} · {block.Minutes} 分钟";
+
+    private TextBlock AddBubble(string message, bool mine = false)
+    {
+        var label = new TextBlock { Text = message, TextWrapping = TextWrapping.Wrap };
+        var bubble = new Border
+        {
+            Child = label, Padding = new Thickness(10, 7, 10, 7), Margin = new Thickness(0, 2, 0, 4),
+            HorizontalAlignment = mine ? HorizontalAlignment.Right : HorizontalAlignment.Left,
+            CornerRadius = new CornerRadius(9),
+            Background = (Brush)FindResource(mine ? "WarmDialogSelectedBrush" : "WarmDialogHeaderBrush")
+        };
+        System.Windows.Automation.AutomationProperties.SetName(bubble, mine ? "你" : "桌宠");
+        Conversation.Children.Add(bubble);
+        if (Conversation.Children.Count > 30) Conversation.Children.RemoveAt(0);
+        ConversationScroll.ScrollToEnd();
+        return label;
+    }
+
+    private async void Send_Click(object sender, RoutedEventArgs e) =>
+        await SubmitAsync(null);
+
+    private async void MakePlan_Click(object sender, RoutedEventArgs e) =>
+        await SubmitAsync(PetMessageKind.Plan);
+
+    private async void Remember_Click(object sender, RoutedEventArgs e) =>
+        await SubmitAsync(PetMessageKind.Remember);
+
+    private async void MessageBoxInput_PreviewKeyDown(object sender, KeyEventArgs e)
+    {
+        if (e.Key != Key.Enter || Keyboard.Modifiers != ModifierKeys.Control) return;
+        e.Handled = true;
+        if (!e.IsRepeat) await SubmitAsync(null);
+    }
+
+    internal async Task SubmitAsync(PetMessageKind? chosen = null)
+    {
+        if (_closed || _request is not null) return;
+        string input = MessageBoxInput.Text.Trim();
+        if (input.Length == 0)
+        {
+            AddBubble(chosen switch
+            {
+                PetMessageKind.Remember => "想让我记住哪条偏好？把它写在输入框里。",
+                PetMessageKind.Plan => "今天几点有空？可以写“现在有 90 分钟”，也可以给两段时间。",
+                _ => "写下想聊的话，再点发送。"
+            });
+            MessageBoxInput.Focus();
+            return;
+        }
+        var kind = chosen ?? StudyPetIntent.Classify(input);
+        AddBubble(input, mine: true);
+        SetPreference(null);
+        using var request = new CancellationTokenSource();
+        _request = request;
+        UpdateButtons();
+        TextBlock? reply = null;
+        try
+        {
+            _study.RefreshDay();
+            if (kind == PetMessageKind.Remember)
+            {
+                var preference = StudyPetIntent.PreferenceText(input);
+                if (string.IsNullOrWhiteSpace(preference) || preference.Length > StudyAssistantSettings.MaxPreferenceLength ||
+                    preference.Any(char.IsControl))
+                    throw new ArgumentException($"请写一行要记住的偏好，最多 {StudyAssistantSettings.MaxPreferenceLength} 字。");
+                SetPreference(preference);
+            }
+            else if (kind == PetMessageKind.Next)
+                AddBubble(_study.Next is { } next ? "下一项是 " + FormatBlock(next) : "今天还没有待开始的计划段。你可以打开今日计划手动安排。");
+            else if (kind == PetMessageKind.Plan)
+            {
+                reply = AddBubble("正在拟定学习计划…");
+                await _study.GenerateAsync(input, request.Token);
+                request.Token.ThrowIfCancellationRequested();
+                if (_closed) return;
+                RenderStudy();
+                if (_study.Draft is null) throw new InvalidOperationException(_study.Error ?? "没有收到可采用的草稿，请补充可用时段。");
+                reply.Text = "草稿已就绪。看看时间安排，合适再点「采用」。";
+            }
+            else
+            {
+                if (!_settings.IsConfigured)
+                    throw new InvalidOperationException("在系统设置里连接 DeepSeek 后就能聊天。查询下一项和查看今日计划可离线使用。");
+                reply = AddBubble("…");
+                var turns = _history.Append(("user", input)).ToArray();
+                string context = StudyPetIntent.NeedsStudyContext(input)
+                    ? "今天已采用的计划：" + string.Join("；", _study.Current.Blocks.Select(block =>
+                        FormatBlock(block) + (block.HasStarted ? "（已开始过）" : ""))) : string.Empty;
+                bool hasText = false;
+                string answer = await _client.ChatAsync(turns, context, delta =>
+                {
+                    void ShowDelta()
+                    {
+                        if (_closed || request.IsCancellationRequested || !ReferenceEquals(_request, request)) return;
+                        reply.Text = hasText ? reply.Text + delta : delta;
+                        hasText = true;
+                        ConversationScroll.ScrollToEnd();
+                    }
+                    if (Dispatcher.CheckAccess()) ShowDelta();
+                    else _ = Dispatcher.InvokeAsync(ShowDelta);
+                }, request.Token);
+                request.Token.ThrowIfCancellationRequested();
+                if (_closed) return;
+                if (string.IsNullOrWhiteSpace(answer)) throw new InvalidDataException("没有收到回复，请重试。");
+                reply.Text = answer;
+                _history.Add(("user", input));
+                _history.Add(("assistant", answer));
+                if (_history.Count > 12) _history.RemoveRange(0, _history.Count - 12);
+                if (StudyPetIntent.Reaction(input) is { } reaction) _react(reaction);
+            }
+            if (MessageBoxInput.Text.Trim() == input) MessageBoxInput.Clear();
+        }
+        catch (OperationCanceledException) when (request.IsCancellationRequested || _closed)
+        {
+            if (!_closed) (reply ?? AddBubble("")).Text = "已停止。";
+        }
+        catch (Exception ex) when (IsExpected(ex))
+        {
+            if (!_closed) (reply ?? AddBubble("")).Text = ex is OperationCanceledException
+                ? "等待回复超时，请重试。" : ex.Message;
+        }
+        finally
+        {
+            _request = null;
+            if (!_closed) { UpdateButtons(); ConversationScroll.ScrollToEnd(); }
+        }
+    }
+
+    private static bool IsExpected(Exception ex) => ex is InvalidOperationException or ArgumentException or
+        IOException or InvalidDataException or UnauthorizedAccessException or HttpRequestException or JsonException or OperationCanceledException;
+
+    private void UpdateButtons()
+    {
+        bool idle = _request is null;
+        SendButton.Visibility = idle ? Visibility.Visible : Visibility.Collapsed;
+        StopButton.Visibility = idle ? Visibility.Collapsed : Visibility.Visible;
+        MakePlanButton.IsEnabled = RememberButton.IsEnabled = AdoptButton.IsEnabled = DiscardButton.IsEnabled = idle;
+    }
+
+    private void SetPreference(string? value)
+    {
+        _pendingPreference = value;
+        PreferenceText.Text = value is null ? string.Empty : $"保存为长期偏好？\n{value}";
+        PreferenceCard.Visibility = value is null ? Visibility.Collapsed : Visibility.Visible;
+    }
+
+    private void SavePreference_Click(object sender, RoutedEventArgs e)
+    {
+        if (_pendingPreference is not { } preference) return;
+        try
+        {
+            _settings.AddPreference(preference);
+            SetPreference(null);
+            AddBubble("记住了。你可以在系统设置里查看或删除这条偏好。");
+        }
+        catch (Exception ex) when (IsExpected(ex)) { AddBubble(ex.Message); }
+    }
+
+    private void Adopt_Click(object sender, RoutedEventArgs e)
+    {
+        try
+        {
+            var shown = _displayedDraft;
+            _study.RefreshDay();
+            if (shown is null || !ReferenceEquals(shown, _study.Draft))
+                throw new InvalidOperationException("草稿已变化，请先查看最新安排。");
+            _study.Adopt();
+            RenderStudy();
+            AddBubble("已采用，专注面板也已更新。");
+        }
+        catch (Exception ex) when (IsExpected(ex)) { AddBubble(ex.Message); }
+    }
+
+    private void StartNext_Click(object sender, RoutedEventArgs e)
+    {
+        try
+        {
+            var shown = _displayedNext;
+            _study.RefreshDay();
+            if (shown is null || shown != _study.Next || !_study.StartBlock(shown.Id))
+                AddBubble(_study.Error ?? "这一项暂时不能开始，请查看当前计时和今日计划。");
+            else AddBubble("已开始 · " + shown.Title);
+            RenderStudy();
+        }
+        catch (Exception ex) when (IsExpected(ex)) { AddBubble(ex.Message); }
+    }
+
+    private void CancelPreference_Click(object sender, RoutedEventArgs e) => SetPreference(null);
+    private void Discard_Click(object sender, RoutedEventArgs e)
+    {
+        if (_displayedDraft is not null && ReferenceEquals(_displayedDraft, _study.Draft)) _study.Discard();
+        RenderStudy();
+    }
+    private void Stop_Click(object sender, RoutedEventArgs e) => _request?.Cancel();
+    private void OpenPlan_Click(object sender, RoutedEventArgs e) => _openPlan();
+}
+
+internal enum PetMessageKind { Chat, Plan, Next, Remember }
+
+internal static class StudyPetIntent
+{
+    private static readonly string[] RememberPrefixes = ["请帮我记住", "帮我记住", "请记住", "记住", "记一下我的偏好"];
+
+    internal static PetMessageKind Classify(string input)
+    {
+        var text = input.Trim().TrimEnd('?', '？', '。', '！', '!');
+        if (RememberPrefixes.Any(word => text.StartsWith(word, StringComparison.Ordinal))) return PetMessageKind.Remember;
+        if (text is "下一项" or "下一项是什么" or "下一项是什么任务" or "接下来学什么" or "接下来做什么" or "下一个任务是什么")
+            return PetMessageKind.Next;
+        if (new[] { "帮我排", "排个", "重排", "排学习", "排一下", "安排学习", "调整计划", "改一下计划",
+                "帮我安排", "只能学到", "改排" }.Any(text.Contains))
+            return PetMessageKind.Plan;
+        if (Regex.IsMatch(text, @"(?:现在|今天|今晚|下午|上午|晚上|还有|只剩下?|提前)\s*(?:只有|有|还剩|空出|可用|还能学)?\s*[\d一二两三四五六七八九十半]+\s*(?:个?小时|分钟)|(?:\d{1,2}[:：]\d{2}|[\d一二两三四五六七八九十]+点)(?:半|\d+分)?\s*(?:到|至|[-–—])",
+                RegexOptions.CultureInvariant))
+            return PetMessageKind.Plan;
+        return PetMessageKind.Chat;
+    }
+
+    internal static string PreferenceText(string input)
+    {
+        string text = input.Trim();
+        string? prefix = RememberPrefixes.FirstOrDefault(word => text.StartsWith(word, StringComparison.Ordinal));
+        return (prefix is null ? text : text[prefix.Length..]).TrimStart('：', ':', '，', ',', ' ').Trim();
+    }
+
+    internal static bool NeedsStudyContext(string input) =>
+        new[] { "学习", "计划", "任务", "专注", "下一项", "安排", "这一项" }.Any(input.Contains);
+
+    internal static string? Reaction(string input)
+    {
+        string text = input.Trim().TrimEnd('。', '！', '!', '？', '?');
+        if (text is "你好" or "嗨" or "早上好" or "打个招呼" or "挥挥手") return "wave";
+        if (text is "休息一下" or "去休息吧" or "晚安") return "rest";
+        return text is "鼓励我" or "给我打气" or "摸摸头" or "夸夸我" ? "touch" : null;
+    }
+}

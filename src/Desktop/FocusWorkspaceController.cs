@@ -113,24 +113,34 @@ internal sealed class FocusWorkspaceController
         Notify();
     }
 
-    public bool Start(int minutes, bool isBreak)
+    public event Action<bool>? RoundStarted;
+
+    public bool Start(int minutes, bool isBreak) => StartRound(minutes, isBreak, null);
+
+    internal bool StartPlannedBlock(StudyBlock block) => StartRound(block.Minutes, block.IsBreak, block);
+
+    private bool StartRound(int minutes, bool isBreak, StudyBlock? block)
     {
         lock (_gate)
         {
             if (!IsInitialized || IsBusy || _shutdown) return false;
             Refresh();
+            var targetId = block is null ? State.SelectedTaskId : block.TaskId;
+            var task = IsWriteProtected ? null : State.Tasks.FirstOrDefault(task => task.Id == targetId && !task.IsCompleted);
+            if (block is not null && (IsWriteProtected || (targetId is not null && task is null))) return false;
             if (!Countdown.Start(minutes, isBreak)) return false;
             if (!isBreak)
             {
                 var utc = _clock.GetUtcNow();
                 var local = TimeZoneInfo.ConvertTime(utc, _clock.LocalTimeZone);
-                var task = IsWriteProtected ? null : State.Tasks.FirstOrDefault(task => task.Id == State.SelectedTaskId && !task.IsCompleted);
                 Active = new(Guid.NewGuid().ToString("N"), task?.Id, task?.Title, utc,
-                    DateOnly.FromDateTime(local.DateTime), local.Offset, minutes, 0, utc);
+                    DateOnly.FromDateTime(local.DateTime), local.Offset, minutes, 0, utc)
+                    { PlanBlockId = block?.Id, PlanBlockTitle = block?.Title };
                 _lastCheckpointAt = _clock.GetTimestamp();
                 QueueCheckpoint();
             }
         }
+        RoundStarted?.Invoke(isBreak);
         Notify();
         return true;
     }
@@ -209,6 +219,15 @@ internal sealed class FocusWorkspaceController
     {
         var name = Normalize(title, 120);
         return state with { Tasks = [.. state.Tasks, new(Guid.NewGuid().ToString("N"), name, false, _clock.GetUtcNow())] };
+    });
+
+    public Task<bool> UpdateTaskPlanningAsync(string id, int priority, DateOnly? dueDate, int? estimatedMinutes) => Edit(state =>
+    {
+        RequireTaskEditable(id);
+        Require(state.Tasks.Any(task => task.Id == id && !task.IsCompleted), "请选择未完成的任务。");
+        Require(priority is >= 0 and <= 2 && estimatedMinutes is not (< 1 or > 1440), "优先级或预计用时无效。");
+        return state with { Tasks = state.Tasks.Select(task => task.Id == id
+            ? task with { Priority = priority, DueDate = dueDate, EstimatedMinutes = estimatedMinutes } : task).ToArray() };
     });
 
     public Task<bool> RenameTaskAsync(string id, string title) => Edit(state =>
@@ -318,6 +337,25 @@ internal sealed class FocusWorkspaceController
                 SetHistoryError("历史读取失败：" + exception.Message);
                 throw;
             }
+        });
+    }
+
+    internal async Task<FocusSessionRecord[]> ReadPlanHistoryAsync(DateOnly date)
+    {
+        await InitializeAsync();
+        return await Enqueue(() =>
+        {
+            var records = new List<FocusSessionRecord>();
+            FocusHistoryPage page;
+            int skip = 0;
+            do
+            {
+                page = _store.ReadHistory(date, date, skip, 50);
+                records.AddRange(page.Rows.Where(row => row.PlanBlockId is not null));
+                skip += page.Rows.Length;
+            } while (page.Rows.Length > 0 && skip < page.Total);
+            lock (_gate) records.AddRange(_pending.Where(row => row.StartedLocalDate == date && row.PlanBlockId is not null));
+            return records.DistinctBy(row => row.Id).ToArray();
         });
     }
 
@@ -486,7 +524,8 @@ internal sealed class FocusWorkspaceController
     private static bool IsStorageFailure(Exception exception) => exception is IOException or InvalidDataException or UnauthorizedAccessException or NotSupportedException;
     private static FocusSessionRecord Record(FocusActiveSession active, FocusSessionOutcome outcome, DateTimeOffset ended) =>
         new(active.Id, active.TaskId, active.TaskTitle, active.StartedUtc, active.StartedLocalDate,
-            active.StartedOffset, ended, active.PlannedMinutes, active.FocusedTicks, outcome);
+            active.StartedOffset, ended, active.PlannedMinutes, active.FocusedTicks, outcome)
+            { PlanBlockId = active.PlanBlockId, PlanBlockTitle = active.PlanBlockTitle };
     private void SetError(string? message)
     {
         lock (_gate) _commandError = message;
