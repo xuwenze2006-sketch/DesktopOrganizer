@@ -11,6 +11,7 @@ public partial class MainWindow
     private void RenderStudyNext()
     {
         if (_isClosing || _focusTimerDisposed) return;
+        if (_studyReminderWindow is not null) RefreshStudyReminder();
         var next = _studyDay.Next;
         StudyNextRow.Visibility = next is null ? Visibility.Collapsed : Visibility.Visible;
         if (next is null) return;
@@ -77,4 +78,6 @@ public partial class MainWindow
         chat.Closed += (_, _) => _studyChat = null;
         chat.Show();
     }
+
+    private void OpenTodayPlanFromPet_Click(object sender, RoutedEventArgs e) => OpenFocusWorkbench(todayPlan: true);
 }

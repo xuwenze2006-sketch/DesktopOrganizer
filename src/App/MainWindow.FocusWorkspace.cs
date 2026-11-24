@@ -226,6 +226,7 @@ public partial class MainWindow
     private void DisposeFocusWorkspace()
     {
         _focusPreferencesTimer?.Stop();
+        CloseStudyReminder();
         _studyDay.InvalidatePendingProposal();
         _studyDay.Changed -= RenderStudyNext;
         _focusWorkspace.RoundStarted -= StudyRoundStarted;

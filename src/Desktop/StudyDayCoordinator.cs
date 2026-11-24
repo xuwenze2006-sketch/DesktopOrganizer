@@ -17,13 +17,16 @@ internal sealed partial class StudyDayCoordinator
     private StudyPlanClarification? _clarification;
 
     public StudyDayCoordinator(FocusWorkspaceController focus, DailyStudyPlanStore store, StudyAssistantClient client,
-        StudyAssistantSettings settings, TimeProvider? clock = null)
+        StudyAssistantSettings settings, TimeProvider? clock = null, StudyReminderChoiceStore? reminderChoices = null)
     {
         _focus = focus;
         _store = store;
         _client = client;
         _settings = settings;
         _clock = clock ?? TimeProvider.System;
+        RemindersEnabled = settings.RemindersEnabled;
+        _reminderChoices = reminderChoices ?? new StudyReminderChoiceStore(null);
+        _reminderSchedule = ReadReminderSchedule();
         Current = DailyStudyPlan.Empty(Today);
         LoadDay(Today);
     }

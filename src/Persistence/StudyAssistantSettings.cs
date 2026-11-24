@@ -6,7 +6,10 @@ internal sealed class StudyAssistantSettings
     internal const int MaxPreferences = 24;
     internal const int MaxPreferenceLength = 200;
 
-    private sealed record Document(int Version, string Model, string[] Preferences);
+    private sealed record Document(int Version, string Model, string[] Preferences)
+    {
+        public bool RemindersEnabled { get; init; } = true;
+    }
     private static readonly Document Defaults = new(1, DefaultModel, []);
     private static readonly object Gate = new();
     private readonly string? _path;
@@ -25,6 +28,7 @@ internal sealed class StudyAssistantSettings
     internal string Model => ReadForDisplay(out _).Model;
     internal string[] Preferences => [.. ReadForDisplay(out _).Preferences];
     internal string? Warning { get { ReadForDisplay(out string? warning); return warning; } }
+    internal bool RemindersEnabled => ReadForDisplay(out var warning).RemindersEnabled && warning is null;
 
     internal bool IsConfigured
     {
@@ -81,6 +85,15 @@ internal sealed class StudyAssistantSettings
     }
 
     internal void DeleteApiKey() { lock (Gate) _credential.Delete(); }
+
+    internal void SetRemindersEnabled(bool enabled)
+    {
+        lock (Gate)
+        {
+            Document current = Read();
+            if (current.RemindersEnabled != enabled) Write(current with { RemindersEnabled = enabled });
+        }
+    }
 
     internal void AddPreference(string preference)
     {

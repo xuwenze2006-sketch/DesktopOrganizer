@@ -23,6 +23,7 @@
                 <ResourceDictionary Source="/DesktopOrganizer;component/src/App/WarmDialogResources.xaml"/>
             </ResourceDictionary.MergedDictionaries>
         <ContextMenu x:Key="DesktopPetMenu" x:Shared="False" Opened="DesktopPetMenu_Opened">
+            <MenuItem Header="打开今日学习计划" Click="OpenTodayPlanFromPet_Click"/>
             <MenuItem Header="和我聊聊…" Click="StudyPetChat_Click"/>
             <MenuItem Header="选择桌宠…" Click="DesktopPetPicker_Click"/>
             <Separator/>

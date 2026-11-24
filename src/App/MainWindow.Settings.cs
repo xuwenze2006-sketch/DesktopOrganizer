@@ -180,6 +180,7 @@ namespace DesktopOrganizer
         private void HealthMonitorTimer_Tick(object? sender, EventArgs e)
         {
             _studyDay.RefreshDay();
+            RefreshStudyReminder();
             DateTime now = DateTime.UtcNow;
             TimeSpan expected = _healthMonitorTimer.Interval;
             TimeSpan elapsed = now - _lastHealthTickUtc;

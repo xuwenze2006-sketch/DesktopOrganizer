@@ -52,6 +52,9 @@
                            Style="{StaticResource WarmDialogSectionHeadingStyle}"/>
                 <TextBlock x:Name="PlanKind" Grid.Column="1" VerticalAlignment="Center" Foreground="{StaticResource WarmDialogStrongAccentBrush}"/>
                 <StackPanel Grid.Column="2" Orientation="Horizontal">
+                    <CheckBox x:Name="ReminderToggle" Content="桌宠到点提醒" Margin="14,0,0,0" VerticalAlignment="Center"
+                              ToolTip="已应用的时段到点后，桌宠会浮出提醒。可以直接开始，也可以选择 5 分钟后提醒。"
+                              Click="ReminderToggle_Click"/>
                     <Button x:Name="RegenerateButton" Content="调整计划" Visibility="Collapsed" Margin="8,0,0,0"
                             Style="{StaticResource WarmDialogQuietButtonStyle}" Click="AdjustPlan_Click"/>
                     <Button x:Name="CancelQuestionButton" Content="取消追问" Visibility="Collapsed" Margin="8,0,0,0"

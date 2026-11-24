@@ -65,6 +65,7 @@ internal partial class DailyStudyPlanView : UserControl, IDisposable
         try
         {
             PlanHeading.Text = plan.Date.ToString("M月d日 dddd", CultureInfo.GetCultureInfo("zh-CN"));
+            ReminderToggle.IsChecked = _study.RemindersEnabled;
             RequestLabel.Text = _study.PendingQuestion ?? (_adjustingRequest ? "想怎样调整今天的计划？" : "今天什么时候有空，想先做什么？");
             GenerateButton.Content = _study.PendingQuestion is null ? "生成计划" : "补充并生成";
             PlanKind.Text = draft ? "草稿 · 可编辑" : plan.Revision == 0 ? "尚未安排" : "已应用";
@@ -95,7 +96,7 @@ internal partial class DailyStudyPlanView : UserControl, IDisposable
             OfflineButton.IsEnabled = _request is null && !_buildingOffline;
             bool conflict = (_windowsBase is not null && !SamePlan(_windowsBase, plan))
                 || (_editorBase is not null && _editorDirty && !SamePlan(_editorBase, plan));
-            StatusText.Text = _message ?? _study.Error ?? (conflict ? "草稿已更新。手动输入已保留，请核对当前安排。" : "");
+            StatusText.Text = _message ?? _study.Error ?? (conflict ? "草稿已更新。手动输入已保留，请核对当前安排。" : _study.ReminderWarning ?? "");
             StatusText.Visibility = StatusText.Text.Length > 0 ? Visibility.Visible : Visibility.Collapsed;
             UpdateActions();
         }
@@ -181,6 +182,9 @@ internal partial class DailyStudyPlanView : UserControl, IDisposable
         Render();
         if (_adjustingRequest) RequestBox.Focus();
     }
+
+    private void ReminderToggle_Click(object sender, RoutedEventArgs e) =>
+        Run(() => _study.SetRemindersEnabled(ReminderToggle.IsChecked == true));
 
     private void PrimaryAction_MouseDown(object sender, MouseButtonEventArgs e)
     {

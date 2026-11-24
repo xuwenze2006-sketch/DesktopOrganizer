@@ -370,7 +370,7 @@ namespace DesktopOrganizer
             _studyClient = new StudyAssistantClient(_studySettings, clock: _focusClock);
             _studyDay = new StudyDayCoordinator(_focusWorkspace,
                 new DailyStudyPlanStore(studyRoot is null ? null : Path.Combine(studyRoot, "Plans")),
-                _studyClient, _studySettings, _focusClock);
+                _studyClient, _studySettings, _focusClock, new StudyReminderChoiceStore(studyRoot));
             _studyDay.Changed += RenderStudyNext;
             _focusWorkspace.RoundStarted += StudyRoundStarted;
             _focusCountdown.Completed += FocusCountdown_Completed;

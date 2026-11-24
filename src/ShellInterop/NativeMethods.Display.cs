@@ -56,9 +56,22 @@ namespace DesktopOrganizer
             out uint dpiX,
             out uint dpiY);
 
+        [DllImport("user32.dll")]
+        private static extern IntPtr MonitorFromWindow(IntPtr window, uint flags);
+
         private const uint MonitorInfoPrimary = 0x00000001;
         private const int MonitorDpiTypeEffective = 0;
         private const uint SwpNoZOrderForDisplayBounds = 0x0004;
+
+        internal static string? GetForegroundApplicationMonitorName(IntPtr organizerWindow, IntPtr desktopHost)
+        {
+            var foreground = GetForegroundRootWindow();
+            if (!IsMeaningfulExternalApplicationWindow(foreground, organizerWindow, desktopHost))
+                return null;
+            var monitor = MonitorFromWindow(foreground, 0);
+            var info = new MonitorInfoEx { Size = Marshal.SizeOf<MonitorInfoEx>(), DeviceName = string.Empty };
+            return monitor != IntPtr.Zero && GetMonitorInfo(monitor, ref info) ? info.DeviceName : null;
+        }
 
         public static IReadOnlyList<DesktopMonitorNativeInfo> GetDesktopMonitors()
         {

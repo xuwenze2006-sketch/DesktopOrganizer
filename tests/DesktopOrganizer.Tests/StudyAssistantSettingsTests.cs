@@ -50,6 +50,32 @@ public sealed class StudyAssistantSettingsTests
     }
 
     [TestMethod]
+    public void ReminderSwitch_UpgradesLegacySettingsAndPersistsIndependentlyOfCredentials()
+    {
+        using var folder = new SettingsFolder();
+        string path = Path.Combine(folder.Path, "assistant-settings.json");
+        const string legacy = """{"Version":1,"Model":"deepseek-v4-pro","Preferences":["先做计算物理"]}""";
+        File.WriteAllText(path, legacy);
+        var vault = new UnavailableCredential();
+        var settings = new StudyAssistantSettings(folder.Path, vault);
+
+        Assert.IsTrue(settings.RemindersEnabled);
+        settings.SetRemindersEnabled(true);
+        Assert.AreEqual(legacy, File.ReadAllText(path));
+        Assert.IsFalse(File.Exists(path + ".bak"));
+
+        settings.SetRemindersEnabled(false);
+        var reloaded = new StudyAssistantSettings(folder.Path, vault);
+        Assert.IsFalse(reloaded.RemindersEnabled);
+        Assert.AreEqual("deepseek-v4-pro", reloaded.Model);
+        CollectionAssert.AreEqual(new[] { "先做计算物理" }, reloaded.Preferences);
+        reloaded.AddPreference("早点休息");
+        Assert.IsFalse(settings.RemindersEnabled);
+        reloaded.SetRemindersEnabled(true);
+        Assert.IsTrue(settings.RemindersEnabled);
+    }
+
+    [TestMethod]
     public void CorruptOrMissingMainSettings_ProtectDataBeforeChangingCredentials()
     {
         using var folder = new SettingsFolder();
@@ -60,6 +86,8 @@ public sealed class StudyAssistantSettingsTests
         string file = Path.Combine(folder.Path, "assistant-settings.json");
         File.WriteAllText(file, "{");
         Assert.IsNotNull(settings.Warning);
+        Assert.IsFalse(settings.RemindersEnabled);
+        Assert.ThrowsExactly<InvalidOperationException>(() => settings.SetRemindersEnabled(true));
         Assert.ThrowsExactly<InvalidOperationException>(() => settings.SaveConnection("test-model", "new-key"));
         Assert.AreEqual("{", File.ReadAllText(file));
         Assert.AreEqual("old-key", vault.Read());
@@ -97,6 +125,13 @@ public sealed class StudyAssistantSettingsTests
         Assert.AreEqual(StudyAssistantSettings.MaxPreferences, settings.Preferences.Length);
         Assert.AreEqual("keep-key", settings.GetApiKey());
         Assert.AreEqual("deepseek-flash", settings.Model);
+    }
+
+    private sealed class UnavailableCredential : IStudyAssistantCredential
+    {
+        public string? Read() => throw new AssertFailedException("提醒设置不应访问密钥。");
+        public void Write(string key) => throw new AssertFailedException("提醒设置不应更改密钥。");
+        public void Delete() => throw new AssertFailedException("提醒设置不应删除密钥。");
     }
 
     private sealed class SettingsFolder : IDisposable
