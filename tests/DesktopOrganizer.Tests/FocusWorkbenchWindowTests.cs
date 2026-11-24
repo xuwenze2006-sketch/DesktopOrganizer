@@ -65,8 +65,97 @@ public sealed class FocusWorkbenchWindowTests
         test.Click(next);
         Assert.AreEqual(study.Current.Blocks[0].Id, test.Controller.Active!.PlanBlockId);
         Assert.IsTrue(study.Current.Blocks[0].HasStarted);
+        Assert.AreEqual("正在专注", view.HeroLabel.Text);
+        Assert.AreEqual(study.Current.Blocks[0].Title, view.NextBlockText.Text);
         Assert.IsFalse(next.IsEnabled && next.Visibility == Visibility.Visible, "计时中不能再开始下一项。");
         Assert.IsTrue(draft.Blocks.Skip(1).SequenceEqual(study.Current.Blocks.Skip(1)));
+    }
+
+    [STATestMethod]
+    public void TodayPlan_LongTimelineScrollsAsOneListAndKeepsTheNextActionInPlace()
+    {
+        using var test = new WorkbenchTest(withPlan: true);
+        var window = test.Window;
+        window.OpenTodayPlan();
+        var view = (DailyStudyPlanView)window.TodayPlanTab.Content;
+        var study = test.Study!;
+        var blocks = Enumerable.Range(0, 10).SelectMany(i => new StudyBlock[]
+        {
+            new($"study-{i}", $"英语听力第 {i + 1} 节", 540 + 30 * i, 25),
+            new($"break-{i}", "休息", 565 + 30 * i, 5, true)
+        }).ToArray();
+        study.ReplaceDraft(study.Current with { Windows = [new(540, 840)], Blocks = blocks });
+        test.Click(view.AdoptButton);
+
+        Layout(window, new Size(600, 420), 1, root =>
+        {
+            var scroll = view.FindName("TimelineScroll") as ScrollViewer;
+            Assert.IsNotNull(scroll);
+            Assert.AreEqual(Visibility.Collapsed, window.CurrentTargetText.Visibility);
+            Assert.IsTrue(scroll.ScrollableHeight > 0 && scroll.ViewportHeight > 0);
+            var first = (ListBoxItem)view.BlockList.ItemContainerGenerator.ContainerFromIndex(0);
+            var rest = (ListBoxItem)view.BlockList.ItemContainerGenerator.ContainerFromIndex(1);
+            Assert.IsTrue(first.ActualHeight > rest.ActualHeight && rest.ActualHeight > 0, "休息段应更紧凑。");
+            var owners = new List<ScrollViewer>();
+            for (DependencyObject? node = first; node is not null; node = VisualTreeHelper.GetParent(node))
+                if (node is ScrollViewer owner) owners.Add(owner);
+            CollectionAssert.AreEqual(new[] { scroll }, owners, "鼠标在时段上时只应有一个滚动区域。");
+
+            var primary = view.StartNextButton;
+            Inside(primary, root);
+            var buttonTop = primary.TranslatePoint(new Point(), root);
+            double firstTop = first.TranslatePoint(new Point(), root).Y;
+            scroll.ScrollToBottom();
+            root.UpdateLayout();
+            Assert.IsTrue(scroll.VerticalOffset > 0 && first.TranslatePoint(new Point(), root).Y < firstTop);
+            Assert.AreEqual(buttonTop, primary.TranslatePoint(new Point(), root));
+            Inside(primary, root);
+            view.BlockList.SelectedIndex = blocks.Length - 1;
+            Assert.IsTrue(view.EditButton.IsEnabled, "滚动后的休息段仍能选中并编辑。");
+            view.BlockList.SelectedIndex = -1;
+            scroll.ScrollToTop();
+            root.UpdateLayout();
+        });
+    }
+
+    [STATestMethod]
+    public void TodayPlan_AdjustOpensInputAndKeepsTheAdoptedPlanUntilExplicitApply()
+    {
+        using var test = new WorkbenchTest(withPlan: true);
+        var window = test.Window;
+        window.NewTaskBox.Text = "英语听力";
+        test.Click(window.AddTaskButton);
+        window.OpenTodayPlan();
+        var view = (DailyStudyPlanView)window.TodayPlanTab.Content;
+        var study = test.Study!;
+        view.RequestBox.Text = "19:00-20:00，学英语听力";
+        test.Click(view.GenerateButton);
+        test.Click(view.AdoptButton);
+        var saved = study.Current;
+        var input = view.FindName("RequestEditor") as FrameworkElement;
+        Assert.IsNotNull(input);
+        Assert.AreEqual(Visibility.Collapsed, input.Visibility);
+        Assert.AreEqual("调整计划", view.RegenerateButton.Content);
+        test.Click(view.RegenerateButton);
+        Assert.AreEqual(Visibility.Visible, input.Visibility);
+        Assert.AreEqual(Visibility.Visible, view.GenerateButton.Visibility);
+        Assert.IsNull(study.Draft, "打开输入框不应触发排程。");
+        Assert.AreSame(saved, study.Current);
+
+        test.Click(view.RegenerateButton);
+        Assert.AreEqual(Visibility.Collapsed, input.Visibility);
+        Assert.AreEqual(Visibility.Visible, view.StartNextButton.Visibility);
+        Assert.AreSame(saved, study.Current);
+        test.Click(view.RegenerateButton);
+        view.RequestBox.Text = "20:00-21:00，学英语听力";
+        test.Click(view.GenerateButton);
+        Assert.AreSame(saved, study.Current);
+        Assert.AreEqual(1200, study.Draft!.Windows.Single().StartMinute);
+        test.Click(view.AdoptButton);
+        Assert.IsNull(study.Draft);
+        Assert.AreEqual(1200, study.Current.Windows.Single().StartMinute);
+        Assert.AreEqual(Visibility.Collapsed, input.Visibility);
+        Assert.AreEqual(FocusCountdownState.Idle, test.Controller.Countdown.State);
     }
 
     [STATestMethod]

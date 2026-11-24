@@ -7,6 +7,7 @@
     <SolidColorBrush x:Key="WarmDialogSecondaryTextBrush" Color="{x:Static local:WarmPaperTheme.SecondaryTextColor}"/>
     <SolidColorBrush x:Key="WarmDialogBorderBrush" Color="{x:Static local:WarmPaperTheme.BorderColor}"/>
     <SolidColorBrush x:Key="WarmDialogAccentBrush" Color="{x:Static local:WarmPaperTheme.SageAccentColor}"/>
+    <SolidColorBrush x:Key="WarmDialogStrongAccentBrush" Color="#FF476650"/>
     <SolidColorBrush x:Key="WarmDialogHeaderBrush" Color="{x:Static local:WarmPaperTheme.HeaderSurfaceColor}"/>
     <SolidColorBrush x:Key="WarmDialogMutedBrush" Color="{x:Static local:WarmPaperTheme.MutedTextColor}"/>
     <SolidColorBrush x:Key="WarmDialogHoverBrush" Color="{x:Static local:WarmPaperTheme.WarmHoverColor}"/>
@@ -66,9 +67,9 @@
         </Setter>
     </Style>
     <Style x:Key="WarmDialogPrimaryButtonStyle" TargetType="Button" BasedOn="{StaticResource WarmDialogSecondaryButtonStyle}">
-        <Setter Property="Background" Value="#FF476650"/>
+        <Setter Property="Background" Value="{StaticResource WarmDialogStrongAccentBrush}"/>
         <Setter Property="Foreground" Value="#FFFFFFFF"/>
-        <Setter Property="BorderBrush" Value="#FF476650"/>
+        <Setter Property="BorderBrush" Value="{StaticResource WarmDialogStrongAccentBrush}"/>
         <Setter Property="FontWeight" Value="SemiBold"/>
         <Setter Property="Template">
             <Setter.Value>

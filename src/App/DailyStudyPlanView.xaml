@@ -11,44 +11,129 @@
             </Style>
             <Style TargetType="TextBox" BasedOn="{StaticResource WarmDialogTextBoxStyle}"/>
             <Style TargetType="ComboBox" BasedOn="{StaticResource WarmDialogComboBoxStyle}"/>
+            <Style x:Key="TimelineItemStyle" TargetType="ListBoxItem">
+                <Setter Property="FocusVisualStyle" Value="{StaticResource WarmDialogFocusVisualStyle}"/>
+                <Setter Property="HorizontalContentAlignment" Value="Stretch"/>
+                <Setter Property="AutomationProperties.Name">
+                    <Setter.Value>
+                        <MultiBinding StringFormat="{}{0}，{1}，{2}">
+                            <Binding Path="Range"/><Binding Path="Title"/><Binding Path="Detail"/>
+                        </MultiBinding>
+                    </Setter.Value>
+                </Setter>
+                <Setter Property="Template">
+                    <Setter.Value>
+                        <ControlTemplate TargetType="ListBoxItem">
+                            <Border x:Name="RowSurface" Background="Transparent" CornerRadius="5" Padding="7,0">
+                                <ContentPresenter HorizontalAlignment="{TemplateBinding HorizontalContentAlignment}"/>
+                            </Border>
+                            <ControlTemplate.Triggers>
+                                <Trigger Property="IsMouseOver" Value="True">
+                                    <Setter TargetName="RowSurface" Property="Background" Value="{StaticResource WarmDialogHoverBrush}"/>
+                                </Trigger>
+                                <Trigger Property="IsSelected" Value="True">
+                                    <Setter TargetName="RowSurface" Property="Background" Value="{StaticResource WarmDialogSelectedBrush}"/>
+                                </Trigger>
+                            </ControlTemplate.Triggers>
+                        </ControlTemplate>
+                    </Setter.Value>
+                </Setter>
+            </Style>
         </ResourceDictionary>
     </UserControl.Resources>
-    <Grid Margin="10">
+    <Grid Margin="12,8,12,6">
         <Grid.RowDefinitions>
             <RowDefinition Height="Auto"/><RowDefinition Height="*"/><RowDefinition Height="Auto"/>
         </Grid.RowDefinitions>
-        <StackPanel Margin="0,0,6,4">
-            <Grid>
-                <Grid.ColumnDefinitions><ColumnDefinition Width="*"/><ColumnDefinition Width="Auto"/><ColumnDefinition Width="Auto"/><ColumnDefinition Width="Auto"/></Grid.ColumnDefinitions>
-                <TextBlock x:Name="PlanHeading" VerticalAlignment="Center" Style="{StaticResource WarmDialogSectionHeadingStyle}"/>
-                <TextBlock x:Name="PlanKind" Grid.Column="1" VerticalAlignment="Center" Foreground="{StaticResource WarmDialogSecondaryTextBrush}"/>
-                <Button x:Name="RegenerateButton" Grid.Column="2" Content="重新生成" Margin="8,0,0,0" Visibility="Collapsed"
-                        Style="{StaticResource WarmDialogQuietButtonStyle}" Click="Generate_Click"/>
-                <Button x:Name="ReloadPlanButton" Grid.Column="3" Content="重新载入" Margin="8,0,0,0"
-                        Style="{StaticResource WarmDialogQuietButtonStyle}" ToolTip="从本机重新读取当天已采用的计划" Click="ReloadPlan_Click"/>
+        <StackPanel Margin="0,0,0,6">
+            <Grid MinHeight="32">
+                <Grid.ColumnDefinitions><ColumnDefinition/><ColumnDefinition Width="Auto"/><ColumnDefinition Width="Auto"/></Grid.ColumnDefinitions>
+                <TextBlock x:Name="PlanHeading" VerticalAlignment="Center" TextTrimming="CharacterEllipsis"
+                           Style="{StaticResource WarmDialogSectionHeadingStyle}"/>
+                <TextBlock x:Name="PlanKind" Grid.Column="1" VerticalAlignment="Center" Foreground="{StaticResource WarmDialogStrongAccentBrush}"/>
+                <StackPanel Grid.Column="2" Orientation="Horizontal">
+                    <Button x:Name="RegenerateButton" Content="调整计划" Visibility="Collapsed" Margin="8,0,0,0"
+                            Style="{StaticResource WarmDialogQuietButtonStyle}" Click="AdjustPlan_Click"/>
+                    <Button x:Name="CancelQuestionButton" Content="取消追问" Visibility="Collapsed" Margin="8,0,0,0"
+                            Style="{StaticResource WarmDialogQuietButtonStyle}" Click="CancelQuestion_Click"/>
+                </StackPanel>
             </Grid>
-            <TextBlock x:Name="RequestLabel" Text="今天什么时候有空，想先做什么？" TextWrapping="Wrap" Margin="0,8,0,3"/>
-            <Grid>
-                <Grid.ColumnDefinitions><ColumnDefinition Width="*"/><ColumnDefinition Width="Auto"/><ColumnDefinition Width="100"/></Grid.ColumnDefinitions>
-                <TextBox x:Name="RequestBox" MaxLength="2000" MinHeight="33" MaxHeight="80" TextWrapping="Wrap" AcceptsReturn="True"
-                         VerticalScrollBarVisibility="Auto" ToolTip="例如：今晚七点到九点，先做计算物理。" AutomationProperties.Name="今日排程要求"
-                         TextChanged="Request_Changed"/>
-                <Button x:Name="CancelQuestionButton" Grid.Column="1" Content="取消追问" Visibility="Collapsed" Click="CancelQuestion_Click"/>
-                <Grid Grid.Column="2" Margin="6,0,0,0" PreviewMouseLeftButtonDown="PrimaryAction_MouseDown">
-                    <Button x:Name="GenerateButton" Content="生成计划" Style="{StaticResource WarmDialogPrimaryButtonStyle}" Click="Generate_Click"/>
-                    <Button x:Name="AdoptButton" Content="应用计划" Style="{StaticResource WarmDialogPrimaryButtonStyle}" Visibility="Collapsed" Click="Adopt_Click"/>
-                    <Button x:Name="StartNextButton" Content="开始下一项" Style="{StaticResource WarmDialogPrimaryButtonStyle}" Visibility="Collapsed" Click="StartNext_Click"/>
-                    <Button x:Name="CancelRequestButton" Content="取消生成" Visibility="Collapsed" Margin="0" Click="CancelRequest_Click"/>
+            <Border Margin="0,4,0,0" CornerRadius="9" Background="{StaticResource WarmDialogSelectedBrush}" Padding="14,10">
+                <Grid MinHeight="60">
+                    <Grid.ColumnDefinitions><ColumnDefinition/><ColumnDefinition Width="108"/></Grid.ColumnDefinitions>
+                    <StackPanel x:Name="RequestEditor" VerticalAlignment="Center" Margin="0,0,12,0">
+                        <TextBlock x:Name="RequestLabel" Text="今天什么时候有空，想先做什么？" TextWrapping="Wrap" Margin="0,0,0,4"/>
+                        <TextBox x:Name="RequestBox" MaxLength="2000" MinHeight="32" MaxHeight="55" TextWrapping="Wrap" AcceptsReturn="True"
+                                 VerticalScrollBarVisibility="Auto" ToolTip="例如：今晚七点到九点，先做计算物理。" AutomationProperties.Name="今日排程要求"
+                                 TextChanged="Request_Changed"/>
+                    </StackPanel>
+                    <StackPanel x:Name="HeroSummary" Visibility="Collapsed" Margin="0,0,12,0" VerticalAlignment="Center">
+                        <TextBlock x:Name="HeroLabel" FontSize="11" FontWeight="SemiBold" Foreground="{StaticResource WarmDialogStrongAccentBrush}"/>
+                        <TextBlock x:Name="NextBlockText" FontSize="19" FontWeight="SemiBold" TextTrimming="CharacterEllipsis"
+                                   ToolTip="{Binding Text, RelativeSource={RelativeSource Self}}"/>
+                        <TextBlock x:Name="HeroDetail" Foreground="{StaticResource WarmDialogSecondaryTextBrush}" TextTrimming="CharacterEllipsis"
+                                   ToolTip="{Binding Text, RelativeSource={RelativeSource Self}}"/>
+                    </StackPanel>
+                    <Grid Grid.Column="1" Height="38" Margin="0,11,0,0" VerticalAlignment="Top" PreviewMouseLeftButtonDown="PrimaryAction_MouseDown">
+                        <Button x:Name="GenerateButton" Content="生成计划" Style="{StaticResource WarmDialogPrimaryButtonStyle}" Click="Generate_Click"/>
+                        <Button x:Name="AdoptButton" Content="应用计划" Style="{StaticResource WarmDialogPrimaryButtonStyle}" Visibility="Collapsed" Click="Adopt_Click"/>
+                        <Button x:Name="StartNextButton" Content="开始下一项" Style="{StaticResource WarmDialogPrimaryButtonStyle}" Visibility="Collapsed" Click="StartNext_Click"/>
+                        <Button x:Name="CancelRequestButton" Content="取消生成" Visibility="Collapsed" Margin="0" Click="CancelRequest_Click"/>
+                    </Grid>
                 </Grid>
-            </Grid>
-            <TextBlock x:Name="NextBlockText" Visibility="Collapsed" Margin="0,5,0,0" TextTrimming="CharacterEllipsis"
-                       ToolTip="{Binding Text, RelativeSource={RelativeSource Self}}" Foreground="{StaticResource WarmDialogSecondaryTextBrush}"/>
+            </Border>
         </StackPanel>
-        <ScrollViewer Grid.Row="1" VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Disabled">
+        <ScrollViewer x:Name="TimelineScroll" Grid.Row="1" VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Disabled">
             <StackPanel Margin="0,0,6,4">
+                <Grid Margin="2,3,0,2">
+                    <Grid.ColumnDefinitions><ColumnDefinition Width="Auto"/><ColumnDefinition/><ColumnDefinition Width="Auto"/></Grid.ColumnDefinitions>
+                    <TextBlock x:Name="TimelineHeading" Text="今日安排" VerticalAlignment="Center" Style="{StaticResource WarmDialogSectionHeadingStyle}"/>
+                    <TextBlock x:Name="WindowsSummary" Grid.Column="1" VerticalAlignment="Center" Margin="12,0,4,0" TextTrimming="CharacterEllipsis"
+                               ToolTip="{Binding Text, RelativeSource={RelativeSource Self}}" Foreground="{StaticResource WarmDialogSecondaryTextBrush}"/>
+                    <Button x:Name="NewButton" Grid.Column="2" Content="添加时段" Style="{StaticResource WarmDialogQuietButtonStyle}" Click="New_Click"/>
+                </Grid>
+                <ListBox x:Name="BlockList" Style="{StaticResource WarmDialogListBoxStyle}" Padding="0" ItemContainerStyle="{StaticResource TimelineItemStyle}"
+                         AutomationProperties.Name="今日学习安排" SelectionChanged="BlockList_SelectionChanged">
+                    <ListBox.Template><ControlTemplate TargetType="ListBox"><ItemsPresenter/></ControlTemplate></ListBox.Template>
+                    <ListBox.ItemsPanel><ItemsPanelTemplate><StackPanel/></ItemsPanelTemplate></ListBox.ItemsPanel>
+                    <ListBox.ItemTemplate>
+                        <DataTemplate>
+                            <Grid x:Name="TimeSlot" MinHeight="36">
+                                <Grid.ColumnDefinitions><ColumnDefinition Width="46"/><ColumnDefinition Width="18"/><ColumnDefinition/><ColumnDefinition Width="Auto"/></Grid.ColumnDefinitions>
+                                <TextBlock Text="{Binding StartTime}" VerticalAlignment="Center" Foreground="{StaticResource WarmDialogSecondaryTextBrush}" ToolTip="{Binding Range}"/>
+                                <Grid Grid.Column="1" IsHitTestVisible="False">
+                                    <Grid.RowDefinitions><RowDefinition/><RowDefinition/></Grid.RowDefinitions>
+                                    <Rectangle x:Name="LineBefore" Width="1" Fill="{StaticResource WarmDialogBorderBrush}"/>
+                                    <Rectangle x:Name="LineAfter" Grid.Row="1" Width="1" Fill="{StaticResource WarmDialogBorderBrush}"/>
+                                    <Ellipse x:Name="TimeDot" Grid.RowSpan="2" Width="8" Height="8" Fill="{StaticResource WarmDialogSurfaceBrush}"
+                                             Stroke="{StaticResource WarmDialogSecondaryTextBrush}" VerticalAlignment="Center"/>
+                                </Grid>
+                                <TextBlock x:Name="SlotTitle" Grid.Column="2" Margin="7,0" VerticalAlignment="Center" Text="{Binding Title}" FontWeight="SemiBold"
+                                           TextTrimming="CharacterEllipsis" ToolTip="{Binding Title}"/>
+                                <TextBlock Grid.Column="3" VerticalAlignment="Center" Text="{Binding Detail}" Foreground="{StaticResource WarmDialogSecondaryTextBrush}"/>
+                            </Grid>
+                            <DataTemplate.Triggers>
+                                <DataTrigger Binding="{Binding IsFirst}" Value="True"><Setter TargetName="LineBefore" Property="Visibility" Value="Hidden"/></DataTrigger>
+                                <DataTrigger Binding="{Binding IsLast}" Value="True"><Setter TargetName="LineAfter" Property="Visibility" Value="Hidden"/></DataTrigger>
+                                <DataTrigger Binding="{Binding IsBreak}" Value="True">
+                                    <Setter TargetName="TimeSlot" Property="MinHeight" Value="24"/>
+                                    <Setter TargetName="TimeDot" Property="Width" Value="5"/>
+                                    <Setter TargetName="TimeDot" Property="Height" Value="5"/>
+                                    <Setter TargetName="SlotTitle" Property="FontWeight" Value="Normal"/>
+                                    <Setter TargetName="SlotTitle" Property="Foreground" Value="{StaticResource WarmDialogSecondaryTextBrush}"/>
+                                </DataTrigger>
+                                <DataTrigger Binding="{Binding IsNext}" Value="True">
+                                    <Setter TargetName="TimeDot" Property="Fill" Value="{StaticResource WarmDialogAccentBrush}"/>
+                                    <Setter TargetName="TimeDot" Property="Stroke" Value="{StaticResource WarmDialogAccentBrush}"/>
+                                    <Setter TargetName="SlotTitle" Property="Foreground" Value="{StaticResource WarmDialogStrongAccentBrush}"/>
+                                </DataTrigger>
+                            </DataTemplate.Triggers>
+                        </DataTemplate>
+                    </ListBox.ItemTemplate>
+                </ListBox>
                 <Expander x:Name="WindowsEditor" Header="可用时段" Margin="0,8,0,4">
                     <StackPanel Margin="2,5">
-                        <TextBlock Text="按 24 小时制填写，例如 15:00-16:00，19:00-20:30。" FontSize="12" Foreground="{StaticResource WarmDialogSecondaryTextBrush}"/>
+                        <TextBlock Text="按 24 小时制填写，例如 15:00-16:00，19:00-20:30。" Foreground="{StaticResource WarmDialogSecondaryTextBrush}"/>
                         <TextBox x:Name="WindowsBox" AutomationProperties.Name="可用时间范围" TextWrapping="Wrap" Margin="0,4,0,2" TextChanged="Windows_Changed"/>
                         <WrapPanel>
                             <Button x:Name="SetWindowsButton" Content="更新时段" Click="SetWindows_Click"/>
@@ -57,28 +142,6 @@
                         </WrapPanel>
                     </StackPanel>
                 </Expander>
-                <TextBlock x:Name="WindowsSummary" Margin="0,0,0,6" TextWrapping="Wrap" Foreground="{StaticResource WarmDialogSecondaryTextBrush}"/>
-                <ListBox x:Name="BlockList" Style="{StaticResource WarmDialogListBoxStyle}" MinHeight="60" MaxHeight="200"
-                         AutomationProperties.Name="今日学习安排" SelectionChanged="BlockList_SelectionChanged">
-                    <ListBox.ItemTemplate>
-                        <DataTemplate>
-                            <Grid Margin="1,3">
-                                <Grid.ColumnDefinitions><ColumnDefinition Width="105"/><ColumnDefinition Width="*"/><ColumnDefinition Width="Auto"/></Grid.ColumnDefinitions>
-                                <TextBlock Text="{Binding Range}" FontWeight="SemiBold"/>
-                                <TextBlock Grid.Column="1" Text="{Binding Title}" TextTrimming="CharacterEllipsis" ToolTip="{Binding Title}"/>
-                                <TextBlock Grid.Column="2" Text="{Binding Detail}" Margin="6,0,0,0" Foreground="{StaticResource WarmDialogSecondaryTextBrush}"/>
-                            </Grid>
-                        </DataTemplate>
-                    </ListBox.ItemTemplate>
-                </ListBox>
-                <WrapPanel Margin="0,3,0,3">
-                    <Button x:Name="StartButton" Content="开始这一项" Click="Start_Click"/>
-                    <Button x:Name="NewButton" Content="添加时段" Click="New_Click"/>
-                    <Button x:Name="EditButton" Content="编辑所选" Click="Edit_Click"/>
-                    <Button x:Name="EarlierButton" Content="上移" Click="Earlier_Click"/>
-                    <Button x:Name="LaterButton" Content="下移" Click="Later_Click"/>
-                    <Button x:Name="RemoveButton" Content="移出安排" Click="Remove_Click"/>
-                </WrapPanel>
                 <Border x:Name="BlockEditor" Visibility="Collapsed" Style="{StaticResource WarmDialogCardStyle}" Margin="0,4">
                     <StackPanel>
                         <TextBlock x:Name="EditorHeading" FontWeight="SemiBold"/>
@@ -105,6 +168,14 @@
                     </StackPanel>
                 </Border>
                 <TextBlock x:Name="UnscheduledText" TextWrapping="Wrap" Margin="0,5" Foreground="{StaticResource WarmDialogSecondaryTextBrush}"/>
+                <Expander x:Name="ChangesPanel" Header="本次调整" Visibility="Collapsed" Margin="0,4">
+                    <TextBlock x:Name="ChangesText" TextWrapping="Wrap" Margin="2,4"/>
+                </Expander>
+                <WrapPanel Margin="0,3">
+                    <Button x:Name="DiscardButton" Content="放弃草稿" Visibility="Collapsed" Style="{StaticResource WarmDialogQuietButtonStyle}" Click="Discard_Click"/>
+                    <Button x:Name="ReloadPlanButton" Content="重新载入" Style="{StaticResource WarmDialogQuietButtonStyle}"
+                            ToolTip="从本机重新读取当天已应用的计划" Click="ReloadPlan_Click"/>
+                </WrapPanel>
                 <Expander x:Name="PastPlanPanel" Header="回看以前的计划" Margin="0,6,0,2" Expanded="PastPlan_Expanded">
                     <StackPanel Margin="2,5">
                         <WrapPanel>
@@ -117,20 +188,29 @@
                 </Expander>
             </StackPanel>
         </ScrollViewer>
-        <StackPanel Grid.Row="2" Margin="0,5,0,0">
+        <StackPanel Grid.Row="2">
             <TextBlock x:Name="StatusText" TextWrapping="Wrap" Foreground="#FF854D3A" AutomationProperties.LiveSetting="Polite"/>
             <WrapPanel x:Name="ConfirmReloadPanel" Visibility="Collapsed">
-                <TextBlock Text="放弃当前草稿与未保存的编辑，重新载入已采用的计划？" VerticalAlignment="Center" TextWrapping="Wrap" Margin="0,2,6,2"/>
+                <TextBlock Text="放弃当前草稿与未保存的编辑，重新载入已应用的计划？" VerticalAlignment="Center" TextWrapping="Wrap" Margin="0,2,6,2"/>
                 <Button x:Name="KeepDraftButton" Content="保留编辑" Click="KeepDraft_Click"/>
                 <Button x:Name="ConfirmReloadButton" Content="放弃并载入" Click="ConfirmReload_Click"/>
             </WrapPanel>
-            <Expander x:Name="ChangesPanel" Header="本次调整" Visibility="Collapsed" Margin="0,2,0,3">
-                <ScrollViewer MaxHeight="80" VerticalScrollBarVisibility="Auto">
-                    <TextBlock x:Name="ChangesText" TextWrapping="Wrap" Margin="2,3" />
-                </ScrollViewer>
-            </Expander>
-            <Button x:Name="DiscardButton" Content="放弃草稿" HorizontalAlignment="Left" Visibility="Collapsed"
-                    Style="{StaticResource WarmDialogQuietButtonStyle}" Click="Discard_Click"/>
+            <WrapPanel x:Name="TimelineTools" Margin="0,5,0,0">
+                <WrapPanel.Style>
+                    <Style TargetType="WrapPanel">
+                        <Style.Triggers>
+                            <DataTrigger Binding="{Binding SelectedItem, ElementName=BlockList}" Value="{x:Null}">
+                                <Setter Property="Visibility" Value="Collapsed"/>
+                            </DataTrigger>
+                        </Style.Triggers>
+                    </Style>
+                </WrapPanel.Style>
+                <Button x:Name="StartButton" Content="开始所选项" Click="Start_Click"/>
+                <Button x:Name="EditButton" Content="编辑所选" Click="Edit_Click"/>
+                <Button x:Name="EarlierButton" Content="上移" Click="Earlier_Click"/>
+                <Button x:Name="LaterButton" Content="下移" Click="Later_Click"/>
+                <Button x:Name="RemoveButton" Content="移出安排" Click="Remove_Click"/>
+            </WrapPanel>
         </StackPanel>
     </Grid>
 </UserControl>

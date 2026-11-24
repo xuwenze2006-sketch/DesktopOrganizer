@@ -6,15 +6,50 @@
     <Window.Resources>
         <ResourceDictionary>
             <ResourceDictionary.MergedDictionaries><ResourceDictionary Source="WarmDialogResources.xaml"/></ResourceDictionary.MergedDictionaries>
+            <Style x:Key="WorkbenchTabStyle" TargetType="TabItem">
+                <Setter Property="Padding" Value="13,6"/>
+                <Setter Property="Margin" Value="0,0,4,0"/>
+                <Setter Property="MinHeight" Value="32"/>
+                <Setter Property="Foreground" Value="{StaticResource WarmDialogSecondaryTextBrush}"/>
+                <Setter Property="FocusVisualStyle" Value="{StaticResource WarmDialogFocusVisualStyle}"/>
+                <Setter Property="Template">
+                    <Setter.Value>
+                        <ControlTemplate TargetType="TabItem">
+                            <Border x:Name="TabSurface" Background="Transparent" CornerRadius="6" Padding="{TemplateBinding Padding}">
+                                <ContentPresenter ContentSource="Header" RecognizesAccessKey="True"
+                                                  HorizontalAlignment="Center" VerticalAlignment="Center"/>
+                            </Border>
+                            <ControlTemplate.Triggers>
+                                <Trigger Property="IsMouseOver" Value="True">
+                                    <Setter TargetName="TabSurface" Property="Background" Value="{StaticResource WarmDialogHoverBrush}"/>
+                                </Trigger>
+                                <Trigger Property="IsSelected" Value="True">
+                                    <Setter TargetName="TabSurface" Property="Background" Value="{StaticResource WarmDialogSelectedBrush}"/>
+                                    <Setter Property="Foreground" Value="{StaticResource WarmDialogTextBrush}"/>
+                                    <Setter Property="FontWeight" Value="SemiBold"/>
+                                </Trigger>
+                            </ControlTemplate.Triggers>
+                        </ControlTemplate>
+                    </Setter.Value>
+                </Setter>
+            </Style>
         </ResourceDictionary>
     </Window.Resources>
-    <Grid Margin="16">
-        <Grid.RowDefinitions><RowDefinition Height="Auto"/><RowDefinition Height="*"/><RowDefinition Height="Auto"/></Grid.RowDefinitions>
-        <StackPanel Margin="0,0,0,10">
-            <TextBlock Text="专注工作台" FontSize="20" FontWeight="SemiBold"/>
-            <TextBlock x:Name="CurrentTargetText" TextTrimming="CharacterEllipsis" Margin="0,4,0,0"/>
-        </StackPanel>
-        <TabControl x:Name="WorkbenchTabs" Grid.Row="1" SelectionChanged="WorkbenchTabs_SelectionChanged" Background="{StaticResource WarmDialogSurfaceBrush}">
+    <Grid Margin="10" Background="{StaticResource WarmDialogSurfaceBrush}">
+        <Grid.RowDefinitions><RowDefinition Height="*"/><RowDefinition Height="Auto"/><RowDefinition Height="Auto"/></Grid.RowDefinitions>
+        <TabControl x:Name="WorkbenchTabs" ItemContainerStyle="{StaticResource WorkbenchTabStyle}"
+                    AutomationProperties.Name="工作台页面" SelectionChanged="WorkbenchTabs_SelectionChanged">
+            <TabControl.Template>
+                <ControlTemplate TargetType="TabControl">
+                    <Grid KeyboardNavigation.TabNavigation="Local">
+                        <Grid.RowDefinitions><RowDefinition Height="Auto"/><RowDefinition Height="*"/></Grid.RowDefinitions>
+                        <Border BorderThickness="0,0,0,1" BorderBrush="{StaticResource WarmDialogBorderBrush}" Padding="4,0,4,7">
+                            <TabPanel IsItemsHost="True" HorizontalAlignment="Left" KeyboardNavigation.TabIndex="0"/>
+                        </Border>
+                        <ContentPresenter x:Name="PART_SelectedContentHost" Grid.Row="1" ContentSource="SelectedContent"/>
+                    </Grid>
+                </ControlTemplate>
+            </TabControl.Template>
             <TabItem Header="任务">
                 <Grid Margin="10">
                     <Grid.RowDefinitions><RowDefinition Height="Auto"/><RowDefinition Height="Auto"/><RowDefinition Height="*"/><RowDefinition Height="Auto"/><RowDefinition Height="Auto"/><RowDefinition Height="Auto"/></Grid.RowDefinitions>
@@ -69,7 +104,7 @@
                     <DockPanel Grid.Row="4" Margin="0,8,0,0"><StackPanel DockPanel.Dock="Right" Orientation="Horizontal"><Button x:Name="PreviousHistoryButton" Content="上一页" Style="{StaticResource WarmDialogSecondaryButtonStyle}" Click="PreviousHistory_Click"/><Button x:Name="NextHistoryButton" Content="下一页" Margin="6,0,0,0" Style="{StaticResource WarmDialogSecondaryButtonStyle}" Click="NextHistory_Click"/></StackPanel><TextBlock x:Name="HistoryPageText" VerticalAlignment="Center" Text="每页50轮"/></DockPanel>
                 </Grid>
             </TabItem>
-            <TabItem Header="方案">
+            <TabItem Header="专注方案">
                 <Grid Margin="10"><Grid.RowDefinitions><RowDefinition Height="*"/><RowDefinition Height="Auto"/><RowDefinition Height="Auto"/></Grid.RowDefinitions>
                     <Grid><Grid.ColumnDefinitions><ColumnDefinition Width="0.8*" MinWidth="150"/><ColumnDefinition Width="1.2*"/></Grid.ColumnDefinitions>
                         <ListBox x:Name="PresetList" Margin="0,0,10,0" Style="{StaticResource WarmDialogListBoxStyle}" SelectionChanged="PresetList_SelectionChanged"><ListBox.ItemTemplate><DataTemplate><TextBlock Text="{Binding Label}" TextWrapping="Wrap"/></DataTemplate></ListBox.ItemTemplate></ListBox>
@@ -87,6 +122,18 @@
             </TabItem>
             <TabItem x:Name="TodayPlanTab" Header="今日计划" Visibility="Collapsed"/>
         </TabControl>
+        <TextBlock x:Name="CurrentTargetText" Grid.Row="1" TextTrimming="CharacterEllipsis" Margin="10,2,10,2"
+                   Foreground="{StaticResource WarmDialogSecondaryTextBrush}">
+            <TextBlock.Style>
+                <Style TargetType="TextBlock">
+                    <Style.Triggers>
+                        <DataTrigger Binding="{Binding IsSelected, ElementName=TodayPlanTab}" Value="True">
+                            <Setter Property="Visibility" Value="Collapsed"/>
+                        </DataTrigger>
+                    </Style.Triggers>
+                </Style>
+            </TextBlock.Style>
+        </TextBlock>
         <DockPanel x:Name="ErrorPanel" Grid.Row="2" Margin="0,8,0,0" Visibility="Collapsed" LastChildFill="True"><Button x:Name="RetryButton" DockPanel.Dock="Right" Content="重试保存" Margin="8,0,0,0" Style="{StaticResource WarmDialogSecondaryButtonStyle}" Click="Retry_Click"/><TextBlock x:Name="ErrorText" Foreground="#FF854D3A" TextWrapping="Wrap" VerticalAlignment="Center"/></DockPanel>
     </Grid>
 </Window>

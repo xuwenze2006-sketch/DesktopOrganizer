@@ -11,6 +11,7 @@ internal partial class DailyStudyPlanView : UserControl, IDisposable
     private readonly FocusWorkspaceController _focus;
     private CancellationTokenSource? _request;
     private bool _buildingOffline;
+    private bool _adjustingRequest;
     private StudyBlock? _shownNext;
     private DailyStudyPlan? _windowsBase;
     private DailyStudyPlan? _editorBase;
@@ -64,28 +65,27 @@ internal partial class DailyStudyPlanView : UserControl, IDisposable
         try
         {
             PlanHeading.Text = plan.Date.ToString("M月d日 dddd", CultureInfo.GetCultureInfo("zh-CN"));
-            RequestLabel.Text = _study.PendingQuestion ?? "今天什么时候有空，想先做什么？";
+            RequestLabel.Text = _study.PendingQuestion ?? (_adjustingRequest ? "想怎样调整今天的计划？" : "今天什么时候有空，想先做什么？");
             GenerateButton.Content = _study.PendingQuestion is null ? "生成计划" : "补充并生成";
             PlanKind.Text = draft ? "草稿 · 可编辑" : plan.Revision == 0 ? "尚未安排" : "已应用";
             string windows = string.Join("，", plan.Windows.Select(w => $"{Clock(w.StartMinute)}-{Clock(w.EndMinute)}"));
             if (_windowsBase is null && WindowsBox.Text != windows) WindowsBox.Text = windows;
-            WindowsSummary.Text = windows.Length == 0 ? "可直接写学习要求，或展开「可用时段」离线安排。" : $"可用时间  {windows}";
-            if (draft && plan.Assumption is { } assumption) WindowsSummary.Text += $"\n时间建议  {assumption}";
+            WindowsSummary.Text = windows.Replace('-', '–');
+            TimelineHeading.Text = plan.Windows.Length > 0 && plan.Windows.All(w => w.StartMinute >= 18 * 60) ? "晚间安排" : "今日安排";
             ReloadWindowsButton.IsEnabled = _windowsBase is not null;
-
-            var rows = plan.Blocks.OrderBy(b => b.StartMinute).Select(b => new BlockRow(b, _study.IsLocked(b.Id))).ToArray();
-            if (!_rows.SequenceEqual(rows))
+            RefreshTimeline(plan, draft ? null : _study.Next);
+            if (draft)
             {
-                var id = Selected?.Id;
-                _rows = rows;
-                BlockList.ItemsSource = rows;
-                BlockList.SelectedItem = rows.FirstOrDefault(r => r.Block.Id == id);
+                int restCount = plan.Blocks.Count(b => b.IsBreak);
+                HeroLabel.Text = "计划草稿";
+                NextBlockText.Text = $"{plan.Blocks.Length - restCount} 段学习 · {restCount} 次休息";
+                HeroDetail.Text = plan.Assumption is { } note ? $"时间建议  {note}" : "可先核对时间轴，或选中时段进行编辑。";
             }
 
             UnscheduledText.Text = string.Join("、", plan.Unscheduled);
             if (UnscheduledText.Text.Length > 0) UnscheduledText.Text = "待安排  " + UnscheduledText.Text;
             UnscheduledText.Visibility = plan.Unscheduled.Length == 0 ? Visibility.Collapsed : Visibility.Visible;
-            var changes = draft ? _study.DescribeChanges(includeAssumption: false) : [];
+            var changes = draft ? _study.DescribeChanges() : [];
             ChangesText.Text = string.Join(Environment.NewLine, changes);
             ChangesPanel.Visibility = changes.Length > 0 ? Visibility.Visible : Visibility.Collapsed;
             DiscardButton.Visibility = draft ? Visibility.Visible : Visibility.Collapsed;
@@ -100,6 +100,17 @@ internal partial class DailyStudyPlanView : UserControl, IDisposable
             UpdateActions();
         }
         finally { _rendering = false; }
+    }
+
+    private void RefreshTimeline(DailyStudyPlan plan, StudyBlock? next)
+    {
+        var rows = plan.Blocks.OrderBy(b => b.StartMinute).Select((b, i) =>
+            new BlockRow(b, b.Id == next?.Id, i == 0, i == plan.Blocks.Length - 1)).ToArray();
+        if (_rows.SequenceEqual(rows)) return;
+        var id = Selected?.Id;
+        _rows = rows;
+        BlockList.ItemsSource = rows;
+        BlockList.SelectedItem = rows.FirstOrDefault(r => r.Block.Id == id);
     }
 
     private void UpdateActions()
@@ -117,24 +128,58 @@ internal partial class DailyStudyPlanView : UserControl, IDisposable
         if (_disposed) return;
         var next = _study.Next;
         bool idle = _request is null && !_buildingOffline;
-        bool review = _request is null && _study.PendingQuestion is null;
-        bool apply = review && _study.Draft is not null;
-        bool start = review && _study.Draft is null && next is not null;
+        bool hasPlan = _study.Draft is not null || _study.Current.Revision > 0;
+        bool compose = !hasPlan || _adjustingRequest || _study.PendingQuestion is not null || _request is not null;
+        bool apply = !compose && _study.Draft is not null;
+        bool showStart = !compose && _study.Draft is null;
         bool fieldsSaved = _windowsBase is null && !_editorDirty;
         bool canStart = idle && fieldsSaved && _study.CanStartPlannedBlock;
         AdoptButton.Visibility = apply ? Visibility.Visible : Visibility.Collapsed;
-        StartNextButton.Visibility = NextBlockText.Visibility = start ? Visibility.Visible : Visibility.Collapsed;
-        RegenerateButton.Visibility = apply || start ? Visibility.Visible : Visibility.Collapsed;
-        GenerateButton.Visibility = _request is null && !apply && !start ? Visibility.Visible : Visibility.Collapsed;
+        RequestEditor.Visibility = compose ? Visibility.Visible : Visibility.Collapsed;
+        HeroSummary.Visibility = compose ? Visibility.Collapsed : Visibility.Visible;
+        StartNextButton.Visibility = showStart ? Visibility.Visible : Visibility.Collapsed;
+        RegenerateButton.Visibility = hasPlan && _request is null && _study.PendingQuestion is null ? Visibility.Visible : Visibility.Collapsed;
+        RegenerateButton.Content = _adjustingRequest ? "收起调整" : "调整计划";
+        GenerateButton.Visibility = _request is null && compose ? Visibility.Visible : Visibility.Collapsed;
         GenerateButton.IsEnabled = RegenerateButton.IsEnabled = idle && fieldsSaved;
         AdoptButton.IsEnabled = apply && idle && fieldsSaved;
-        StartNextButton.IsEnabled = start && canStart;
+        StartNextButton.IsEnabled = showStart && next is not null && canStart;
         StartButton.IsEnabled = canStart && Selected is { } selected && !selected.HasStarted;
         if (_shownNext != next)
         {
             _shownNext = next;
-            NextBlockText.Text = next is null ? "" : $"下一项  {Clock(next.StartMinute)}  {next.Title} · {next.Minutes} 分钟";
+            // A task can also be completed from the Tasks tab while this day remains open.
+            if (!_rendering && _study.Draft is null) RefreshTimeline(_study.Current, next);
         }
+        if (showStart) ShowCurrentOrNext(next);
+    }
+
+    private void ShowCurrentOrNext(StudyBlock? next)
+    {
+        var clock = _focus.Countdown;
+        if (clock.State is FocusCountdownState.Running or FocusCountdownState.Paused)
+        {
+            bool paused = clock.State == FocusCountdownState.Paused;
+            HeroLabel.Text = paused ? "计时已暂停" : clock.IsBreak ? "正在休息" : "正在专注";
+            NextBlockText.Text = clock.IsBreak ? "休息" : _focus.Active?.PlanBlockTitle ?? _focus.Active?.TaskTitle ?? "自由专注";
+            HeroDetail.Text = $"剩余 {clock.DisplayTime}";
+            StartNextButton.Content = paused ? "已暂停" : "计时中";
+        }
+        else
+        {
+            HeroLabel.Text = next is null ? "今日计划" : "下一项";
+            NextBlockText.Text = next?.Title ?? "暂无待开始的时段";
+            HeroDetail.Text = next is null ? "可调整计划或添加时段。" : $"计划 {Clock(next.StartMinute)}–{Clock(next.StartMinute + next.Minutes)} · {next.Minutes} 分钟";
+            StartNextButton.Content = next is null ? "暂无下一项" : "开始下一项";
+        }
+    }
+
+    private void AdjustPlan_Click(object sender, RoutedEventArgs e)
+    {
+        _adjustingRequest = !_adjustingRequest;
+        _message = null;
+        Render();
+        if (_adjustingRequest) RequestBox.Focus();
     }
 
     private void PrimaryAction_MouseDown(object sender, MouseButtonEventArgs e)
@@ -181,7 +226,7 @@ internal partial class DailyStudyPlanView : UserControl, IDisposable
             _message = null;
             Render();
             await _study.GenerateAsync(prompt, request.Token);
-            if (!_disposed && ReferenceEquals(request, _request)) ChangesPanel.IsExpanded = true;
+            if (!_disposed && ReferenceEquals(request, _request)) ShowGeneratedDraft();
         }
         catch (OperationCanceledException) { if (ReferenceEquals(request, _request)) _message = "已取消生成。"; }
         catch (StudyPlanQuestionException)
@@ -200,7 +245,11 @@ internal partial class DailyStudyPlanView : UserControl, IDisposable
     }
 
     private void CancelRequest_Click(object sender, RoutedEventArgs e) => _request?.Cancel();
-    private void CancelQuestion_Click(object sender, RoutedEventArgs e) => Run(_study.CancelQuestion);
+    private void CancelQuestion_Click(object sender, RoutedEventArgs e) => Run(() =>
+    {
+        _adjustingRequest = false;
+        _study.CancelQuestion();
+    });
     private void Request_Changed(object sender, TextChangedEventArgs e)
     {
         if (_rendering || _disposed) return;
@@ -220,7 +269,7 @@ internal partial class DailyStudyPlanView : UserControl, IDisposable
     {
         CheckBase(_windowsBase);
         if (_editorDirty) throw new InvalidOperationException("请先保存编辑中的安排或收起编辑。");
-        _study.ReplaceDraft(Displayed with { Windows = ParseWindows(WindowsBox.Text), Assumption = null });
+        SaveEditedDraft(Displayed with { Windows = ParseWindows(WindowsBox.Text), Assumption = null });
         _windowsBase = null;
     });
 
@@ -242,7 +291,7 @@ internal partial class DailyStudyPlanView : UserControl, IDisposable
             if (_disposed) return;
             if (WindowsBox.Text == input) _windowsBase = null;
             if (!_editorDirty && ReferenceEquals(editor, _editorBase)) HideEditor();
-            ChangesPanel.IsExpanded = true;
+            ShowGeneratedDraft();
         }
         catch (Exception ex) { _message = ex.Message; }
         finally
@@ -250,6 +299,13 @@ internal partial class DailyStudyPlanView : UserControl, IDisposable
             _buildingOffline = false;
             Render();
         }
+    }
+
+    private void ShowGeneratedDraft()
+    {
+        _adjustingRequest = false;
+        ChangesPanel.IsExpanded = true;
+        TimelineScroll.ScrollToTop();
     }
 
     private void ReloadWindows_Click(object sender, RoutedEventArgs e) => Run(() => _windowsBase = null);
@@ -397,7 +453,7 @@ internal partial class DailyStudyPlanView : UserControl, IDisposable
         var updated = new StudyBlock(_editingId ?? Guid.NewGuid().ToString("N"), title, start, minutes, RestBox.IsChecked == true,
             RestBox.IsChecked == true ? null : (TaskBox.SelectedItem as TaskChoice)?.Id);
         var blocks = plan.Blocks.Where(b => b.Id != updated.Id).Append(updated).OrderBy(b => b.StartMinute).ToArray();
-        _study.ReplaceDraft(plan with { Blocks = blocks, Unscheduled = plan.Unscheduled.Where(t => t != title).ToArray() });
+        SaveEditedDraft(plan with { Blocks = blocks, Unscheduled = plan.Unscheduled.Where(t => t != title).ToArray() });
         HideEditor();
         BlockList.SelectedItem = _rows.FirstOrDefault(r => r.Block.Id == updated.Id);
     });
@@ -418,7 +474,7 @@ internal partial class DailyStudyPlanView : UserControl, IDisposable
         var plan = Displayed;
         if (Selected is not { } selected || _study.IsLocked(selected.Id)) return;
         var backlog = selected.IsBreak ? plan.Unscheduled : plan.Unscheduled.Append(selected.Title).Distinct().ToArray();
-        _study.ReplaceDraft(plan with { Blocks = plan.Blocks.Where(b => b.Id != selected.Id).ToArray(), Unscheduled = backlog });
+        SaveEditedDraft(plan with { Blocks = plan.Blocks.Where(b => b.Id != selected.Id).ToArray(), Unscheduled = backlog });
         HideEditor();
     });
 
@@ -441,9 +497,15 @@ internal partial class DailyStudyPlanView : UserControl, IDisposable
         int secondStart = sameWindow ? second.StartMinute + second.Minutes - first.Minutes : second.StartMinute;
         blocks[firstIndex] = second with { StartMinute = first.StartMinute };
         blocks[firstIndex + 1] = first with { StartMinute = secondStart };
-        _study.ReplaceDraft(plan with { Blocks = blocks });
+        SaveEditedDraft(plan with { Blocks = blocks });
         HideEditor();
     });
+
+    private void SaveEditedDraft(DailyStudyPlan plan)
+    {
+        _study.ReplaceDraft(plan);
+        _adjustingRequest = false;
+    }
 
     private void Start_Click(object sender, RoutedEventArgs e) => Run(() =>
     {
@@ -471,12 +533,14 @@ internal partial class DailyStudyPlanView : UserControl, IDisposable
     {
         CheckPendingFields();
         _study.Adopt();
+        _adjustingRequest = false;
         HideEditor();
     });
 
     private void Discard_Click(object sender, RoutedEventArgs e) => Run(() =>
     {
         _study.Discard();
+        _adjustingRequest = false;
         _windowsBase = null;
         HideEditor();
     });
@@ -508,6 +572,7 @@ internal partial class DailyStudyPlanView : UserControl, IDisposable
         pending?.Cancel();
         _study.ReloadSaved();
         if (_study.Error is not null) return;
+        _adjustingRequest = false;
         _windowsBase = null;
         HideEditor();
     });
@@ -574,10 +639,13 @@ internal partial class DailyStudyPlanView : UserControl, IDisposable
     }
 
     private sealed record TaskChoice(string? Id, string Title, int? Estimate);
-    private sealed record BlockRow(StudyBlock Block, bool Locked)
+    private sealed record BlockRow(StudyBlock Block, bool IsNext, bool IsFirst, bool IsLast)
     {
-        public string Range => $"{Clock(Block.StartMinute)}–{Clock(Block.StartMinute + Block.Minutes)}";
+        public bool Locked => Block.HasStarted;
+        public bool IsBreak => Block.IsBreak;
+        public string StartTime => Clock(Block.StartMinute);
+        public string Range => $"{StartTime}–{Clock(Block.StartMinute + Block.Minutes)}";
         public string Title => Block.Title;
-        public string Detail => (Locked ? "已开始 · " : Block.IsBreak ? "休息 · " : "") + $"{Block.Minutes} 分钟";
+        public string Detail => (Locked ? "已开始 · " : "") + $"{Block.Minutes} 分钟";
     }
 }
