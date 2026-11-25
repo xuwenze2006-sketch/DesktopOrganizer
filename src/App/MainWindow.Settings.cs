@@ -181,6 +181,7 @@ namespace DesktopOrganizer
         {
             _studyDay.RefreshDay();
             RefreshStudyReminder();
+            RefreshDesktopAgenda();
             DateTime now = DateTime.UtcNow;
             TimeSpan expected = _healthMonitorTimer.Interval;
             TimeSpan elapsed = now - _lastHealthTickUtc;
@@ -534,6 +535,7 @@ namespace DesktopOrganizer
             }
 
             _organizerPaused = paused;
+            RefreshDesktopAgenda();
             UpdateDesktopPetVisibility();
 
             if (_organizerPaused)

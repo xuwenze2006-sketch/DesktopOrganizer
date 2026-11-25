@@ -11,6 +11,7 @@ public partial class MainWindow
     private void RenderStudyNext()
     {
         if (_isClosing || _focusTimerDisposed) return;
+        RefreshDesktopAgenda();
         if (_studyReminderWindow is not null) RefreshStudyReminder();
         var next = _studyDay.Next;
         StudyNextRow.Visibility = next is null ? Visibility.Collapsed : Visibility.Visible;

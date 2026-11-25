@@ -624,6 +624,9 @@
                                 PreviewMouseMove="DesktopPet_MouseMove"
                                 PreviewMouseLeftButtonUp="DesktopPet_MouseUp"
                                 LostMouseCapture="DesktopPet_LostMouseCapture"/>
+        <local:DesktopAgendaView x:Name="AgendaCard" Panel.ZIndex="1" Visibility="Collapsed"
+                                 HorizontalAlignment="Right" VerticalAlignment="Bottom"
+                                 AutomationProperties.AutomationId="DesktopAgendaCard" AutomationProperties.Name="今日日程"/>
         <local:PetSpeechBubble x:Name="PetSpeech" Panel.ZIndex="1"/>
 
         <!-- 回收站不再参与普通图标、分类和挤压排列，而是独立的系统小组件。 -->

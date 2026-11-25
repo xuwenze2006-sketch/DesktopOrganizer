@@ -43,6 +43,7 @@ namespace DesktopOrganizer
             DesktopGeometry previousGeometry = _desktopGeometry;
             bool windowBoundsChanged = ConfigureDesktopBounds();
             RefreshDesktopGeometry(hwnd);
+            PositionDesktopAgenda();
             bool geometryChanged = !previousGeometry.IsEquivalentTo(_desktopGeometry);
 
             if (remapExistingLayout && _desktopSnapshotInitialized && geometryChanged)
@@ -139,6 +140,7 @@ namespace DesktopOrganizer
             UpdateInboxButton();
             InitializeRecycleBinWidget();
             InitializeDesktopPet();
+            InitializeDesktopAgenda();
             await RefreshDesktopSnapshotAsync(clearIconCache: false, statusMessage: null);
             if (_isClosing || _lifetimeCts.IsCancellationRequested || Dispatcher.HasShutdownStarted)
             {
@@ -898,6 +900,7 @@ namespace DesktopOrganizer
 
         private bool IsInteractiveClientPoint(Point point)
         {
+            if (ContainsDesktopAgendaPoint(point)) return true;
             if (PetSpeech.ContainsReplyPoint(RootGrid, point)) return true;
             Point petPosition = GetDesktopPetPosition();
             if (DesktopPet.ContainsOpaquePoint(new Point(point.X - petPosition.X, point.Y - petPosition.Y)))
