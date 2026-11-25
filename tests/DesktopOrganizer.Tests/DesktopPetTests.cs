@@ -972,6 +972,9 @@ public sealed class DesktopPetTests
     public void SceneTap_DoesNotTriggerCharacterAction_WhileCharacterTapDoes()
     {
         using var f = new Fixture();
+        f.Set("_isAttachedToDesktop", true);
+        StudyPetChatWindow? chat = null;
+        f.Window.PresentPetChat = window => chat = window;
         f.Enable("vpet");
         f.Invoke("SetDesktopPetScene", true);
         f.Pet.Rest();
@@ -983,10 +986,13 @@ public sealed class DesktopPetTests
         f.Set("_desktopPetDragCharacter", false);
         f.Invoke("DesktopPet_MouseUp", f.Pet, e);
         Assert.AreEqual("sleepLoop", f.Pet.CurrentClip);
+        Assert.IsNull(chat);
         f.Set("_isDesktopPetDragging", true);
         f.Set("_desktopPetDragCharacter", true);
         f.Invoke("DesktopPet_MouseUp", f.Pet, e);
         Assert.AreEqual("sleepEnd", f.Pet.CurrentClip);
+        Assert.IsNotNull(chat);
+        chat.Close();
         AdvanceUntil(f.Pet, "touchStart");
     }
 

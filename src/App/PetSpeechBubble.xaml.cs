@@ -5,12 +5,16 @@ namespace DesktopOrganizer;
 internal partial class PetSpeechBubble : UserControl
 {
     private readonly DispatcherTimer _expiry;
+    internal string Message { get; private set; } = string.Empty;
+    internal event Action? ReplyRequested;
 
     public PetSpeechBubble()
     {
         InitializeComponent();
         _expiry = new DispatcherTimer(DispatcherPriority.Background, Dispatcher);
         _expiry.Tick += (_, _) => Dismiss();
+        ReplyButton.MouseEnter += (_, _) => _expiry.Stop();
+        ReplyButton.MouseLeave += (_, _) => { if (IsVisible) _expiry.Start(); };
         Unloaded += (_, _) => Dismiss();
         IsVisibleChanged += (_, args) => { if (args.NewValue is false) Dismiss(); };
     }
@@ -19,6 +23,7 @@ internal partial class PetSpeechBubble : UserControl
     {
         string line = string.Join(" ", text.Split((char[]?)null, StringSplitOptions.RemoveEmptyEntries));
         if (line.Length == 0) { Dismiss(); return; }
+        Message = text;
         const int maxElements = 50;
         var starts = StringInfo.ParseCombiningCharacters(line);
         ReplyText.Text = starts.Length <= maxElements ? line : line[..starts[maxElements]].TrimEnd() + "…";
@@ -29,7 +34,17 @@ internal partial class PetSpeechBubble : UserControl
 
         _expiry.Stop();
         _expiry.Interval = TimeSpan.FromSeconds(4 + Math.Min(starts.Length, maxElements) * .16);
-        _expiry.Start();
+        if (!ReplyButton.IsMouseOver) _expiry.Start();
+    }
+
+    private void ReplyButton_Click(object sender, RoutedEventArgs e) => ReplyRequested?.Invoke();
+
+    internal bool ContainsReplyPoint(UIElement root, Point point)
+    {
+        if (!ReplyButton.IsVisible || ReplyButton.RenderSize.Width <= 0 || ReplyButton.RenderSize.Height <= 0) return false;
+        var local = root.TranslatePoint(point, this);
+        return new Rect(RenderSize).Contains(local) &&
+            new Rect(ReplyButton.RenderSize).Contains(TranslatePoint(local, ReplyButton));
     }
 
     internal void Reposition(Rect character, Rect workArea)
@@ -70,6 +85,7 @@ internal partial class PetSpeechBubble : UserControl
     {
         _expiry.Stop();
         Visibility = Visibility.Collapsed;
+        Message = string.Empty;
         ReplyText.Text = string.Empty;
     }
 }

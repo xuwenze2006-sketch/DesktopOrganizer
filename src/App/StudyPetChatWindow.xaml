@@ -12,7 +12,10 @@
             <Style TargetType="Button" BasedOn="{StaticResource WarmDialogSecondaryButtonStyle}"/>
         </ResourceDictionary>
     </Window.Resources>
-    <Grid Margin="14,10,14,12">
+    <Grid>
+    <Border x:Name="ChatSurface" Background="{StaticResource WarmDialogSurfaceBrush}" BorderBrush="#99A895">
+    <Grid x:Name="ChatGrid" Margin="14,10,14,12">
+        <Grid.ColumnDefinitions><ColumnDefinition/><ColumnDefinition Width="Auto"/></Grid.ColumnDefinitions>
         <Grid.RowDefinitions>
             <RowDefinition Height="Auto"/>
             <RowDefinition Height="*"/>
@@ -21,16 +24,32 @@
             <RowDefinition Height="Auto"/>
             <RowDefinition Height="Auto"/>
         </Grid.RowDefinitions>
-        <DockPanel Margin="0,0,0,7" LastChildFill="True">
+        <DockPanel x:Name="FullHeader" Grid.ColumnSpan="2" Margin="0,0,0,7" LastChildFill="True">
             <Button Content="今日计划" DockPanel.Dock="Right" Click="OpenPlan_Click" Style="{StaticResource WarmDialogQuietButtonStyle}"/>
             <TextBlock Text="桌面伙伴" VerticalAlignment="Center" FontWeight="SemiBold" FontSize="18"/>
         </DockPanel>
 
-        <ScrollViewer x:Name="ConversationScroll" Grid.Row="1" VerticalScrollBarVisibility="Auto"
+        <DockPanel x:Name="BubbleHeader" Grid.ColumnSpan="2" Margin="0,0,0,4" Visibility="Collapsed">
+            <Button x:Name="CloseBubbleButton" DockPanel.Dock="Right" Content="×" Padding="4,0" MinHeight="22" MinWidth="24"
+                    ToolTip="收起气泡 (Esc)" AutomationProperties.Name="收起气泡" Click="CloseBubble_Click"
+                    Style="{StaticResource WarmDialogQuietButtonStyle}"/>
+            <Button x:Name="ExpandChatButton" DockPanel.Dock="Right" Content="展开" Padding="5,0" MinHeight="22"
+                    AutomationProperties.Name="展开完整聊天" Click="ExpandChat_Click" Style="{StaticResource WarmDialogQuietButtonStyle}"/>
+            <TextBlock Text="桌面伙伴" Foreground="{StaticResource WarmDialogStrongAccentBrush}" FontWeight="SemiBold"
+                       VerticalAlignment="Center"/>
+        </DockPanel>
+        <ScrollViewer x:Name="ConversationScroll" Grid.Row="1" Grid.ColumnSpan="2" VerticalScrollBarVisibility="Auto"
                       HorizontalScrollBarVisibility="Disabled" AutomationProperties.Name="本次对话">
             <StackPanel x:Name="Conversation" Margin="1,0,4,0"/>
         </ScrollViewer>
-        <StackPanel Grid.Row="2" Margin="0,5,0,4">
+        <ScrollViewer x:Name="CompactScroll" Grid.Row="1" Grid.ColumnSpan="2" Visibility="Collapsed"
+                      VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Disabled">
+            <StackPanel x:Name="CompactTurn">
+                <TextBlock x:Name="CompactReply" TextWrapping="Wrap" FontSize="14" Margin="1,0,4,4"
+                           AutomationProperties.LiveSetting="Polite"/>
+            </StackPanel>
+        </ScrollViewer>
+        <StackPanel x:Name="PlanCards" Grid.Row="2" Grid.ColumnSpan="2" Margin="0,5,0,4">
             <Border x:Name="DraftCard" Style="{StaticResource WarmDialogCardStyle}" Padding="8" Visibility="Collapsed">
                 <DockPanel LastChildFill="True">
                     <StackPanel DockPanel.Dock="Right" Margin="6,0,0,0" VerticalAlignment="Center">
@@ -57,21 +76,28 @@
                 </StackPanel>
             </Border>
         </StackPanel>
-        <DockPanel Grid.Row="3" Margin="0,0,0,5" LastChildFill="True">
+        <DockPanel x:Name="NextActions" Grid.Row="3" Grid.ColumnSpan="2" Margin="0,0,0,5" LastChildFill="True">
             <Button x:Name="StartNextButton" Content="开始这一项" DockPanel.Dock="Right" Click="StartNext_Click" Margin="6,0,0,0" Visibility="Collapsed"/>
             <TextBlock x:Name="NextText" VerticalAlignment="Center" Foreground="{StaticResource WarmDialogSecondaryTextBrush}"
                        TextTrimming="CharacterEllipsis"/>
         </DockPanel>
-        <TextBox x:Name="MessageBoxInput" Grid.Row="4" Style="{StaticResource WarmDialogTextBoxStyle}" MinHeight="44"
+        <TextBox x:Name="MessageBoxInput" Grid.Row="4" Grid.ColumnSpan="2" Style="{StaticResource WarmDialogTextBoxStyle}" MinHeight="44"
                  MaxHeight="90" MaxLength="2000" TextWrapping="Wrap" AcceptsReturn="True" VerticalScrollBarVisibility="Auto"
                  PreviewKeyDown="MessageBoxInput_PreviewKeyDown" AutomationProperties.Name="给桌宠的消息"
                  ToolTip="输入消息或今天的可用时间，Ctrl+Enter 发送"/>
-        <DockPanel Grid.Row="5" Margin="0,7,0,0" LastChildFill="False">
+        <DockPanel x:Name="ComposerActions" Grid.Row="5" Grid.ColumnSpan="2" Margin="0,7,0,0" LastChildFill="False">
             <Button x:Name="SendButton" DockPanel.Dock="Right" Content="发送" Click="Send_Click" Style="{StaticResource WarmDialogPrimaryButtonStyle}"/>
             <Button x:Name="StopButton" DockPanel.Dock="Right" Content="停止" Click="Stop_Click" Visibility="Collapsed"/>
             <Button x:Name="MakePlanButton" Content="排学习表" Click="MakePlan_Click"/>
             <Button x:Name="RememberButton" Content="记住偏好" Margin="4,0,0,0" Click="Remember_Click"
                     Style="{StaticResource WarmDialogQuietButtonStyle}"/>
         </DockPanel>
+    </Grid>
+    </Border>
+    <Path x:Name="BubbleTail" Width="16" Height="9" HorizontalAlignment="Left" VerticalAlignment="Bottom"
+          Visibility="Collapsed" IsHitTestVisible="False" Stroke="#99A895" StrokeThickness="1" StrokeLineJoin="Round"
+          Fill="{StaticResource WarmDialogSurfaceBrush}" Data="M 0,0 L 8,8.5 L 16,0" RenderTransformOrigin=".5,.5">
+        <Path.RenderTransform><ScaleTransform x:Name="BubbleTailDirection"/></Path.RenderTransform>
+    </Path>
     </Grid>
 </Window>

@@ -17,7 +17,7 @@ public sealed class PetSpeechBubbleTests
         var pet = new Rect(625, 217, 40, 55);
         bubble.Present("到了看例题的时间，先从上次标记的那一页开始。", pet, work);
         Assert.AreEqual(Visibility.Visible, bubble.Visibility);
-        Assert.IsFalse(bubble.IsHitTestVisible);
+        Assert.IsFalse(bubble.ReplyText.IsHitTestVisible);
         Assert.IsFalse(bubble.Focusable);
         var bounds = Bounds(bubble);
         Assert.IsTrue(work.Contains(bounds));
@@ -32,6 +32,27 @@ public sealed class PetSpeechBubbleTests
         Assert.IsTrue(bounds.Top >= pet.Bottom);
         Assert.AreEqual(VerticalAlignment.Top, bubble.Tail.VerticalAlignment);
         Assert.IsTrue(bounds.Left + bubble.Tail.Margin.Left + bubble.Tail.Width / 2 <= pet.Right);
+    }
+
+    [STATestMethod]
+    public void DesktopHitTestOnlyClaimsTheVisibleReplyButton()
+    {
+        using var f = new DesktopPetTests.Fixture();
+        f.Enable();
+        var bubble = f.Window.PetSpeech;
+        var root = f.Window.RootGrid;
+        bubble.Present("一起读英语吧。", new Rect(300, 230, 48, 56), new Rect(0, 0, 1000, 700));
+        f.Measure(1);
+        Point reply = CenterOnRoot(bubble.ReplyButton);
+        Point text = CenterOnRoot(bubble.ReplyText);
+        Assert.IsTrue(f.Hit(reply.X, reply.Y));
+        Assert.IsFalse(f.Hit(text.X, text.Y));
+        Assert.AreSame(root, root.InputHitTest(text), "气泡的纸面和正文均可穿透，桌面底层仍能收到鼠标。");
+        bubble.Dismiss();
+        Assert.IsFalse(f.Hit(reply.X, reply.Y));
+
+        Point CenterOnRoot(FrameworkElement element) =>
+            element.TranslatePoint(new Point(element.ActualWidth / 2, element.ActualHeight / 2), root);
     }
 
     [STATestMethod]

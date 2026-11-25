@@ -29,6 +29,7 @@ public partial class StudyPetChatWindow : Window
         _openPlan = openPlan;
         _react = react;
         InitializeComponent();
+        InitializeBubbleInput();
         _study.Changed += Study_Changed;
         Loaded += (_, _) => MessageBoxInput.Focus();
         Closed += (_, _) =>
@@ -91,6 +92,7 @@ public partial class StudyPetChatWindow : Window
         Conversation.Children.Add(bubble);
         if (Conversation.Children.Count > 30) Conversation.Children.RemoveAt(0);
         ConversationScroll.ScrollToEnd();
+        if (!mine) BindCompactReply(label);
         return label;
     }
 
@@ -114,9 +116,9 @@ public partial class StudyPetChatWindow : Window
 
     private async void MessageBoxInput_PreviewKeyDown(object sender, KeyEventArgs e)
     {
-        if (e.Key != Key.Enter || Keyboard.Modifiers != ModifierKeys.Control) return;
+        if (!ShouldSubmit(IsBubbleMode, e.Key, Keyboard.Modifiers, _composing)) return;
         e.Handled = true;
-        if (!e.IsRepeat) await SubmitAsync(null);
+        if (!e.IsRepeat && (!IsBubbleMode || !string.IsNullOrWhiteSpace(MessageBoxInput.Text))) await SubmitAsync(null);
     }
 
     internal async Task SubmitAsync(PetMessageKind? chosen = null)

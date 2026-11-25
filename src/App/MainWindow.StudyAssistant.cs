@@ -67,15 +67,58 @@ public partial class MainWindow
         dialog.ShowDialog();
     }
 
-    private void StudyPetChat_Click(object sender, RoutedEventArgs e)
+    private void StudyPetChat_Click(object sender, RoutedEventArgs e) => OpenPetChat(bubble: false);
+
+    private void ReplyToPetSpeech() => OpenPetChat(bubble: true, PetSpeech.Message);
+
+    private void OpenPetChat(bool bubble, string? openingText = null)
     {
+        if (_isClosing || (bubble && (!DesktopPet.IsVisible || _isDesktopPetDragging))) return;
         _studyDay.RefreshDay();
-        if (_studyChat is { } existing) { existing.Activate(); return; }
+        var chat = _studyChat ?? CreatePetChat();
+        bool reposition = bubble || !chat.IsVisible || chat.IsBubbleMode != bubble;
+        chat.SetBubbleMode(bubble, openingText);
+        PetSpeech.Dismiss();
+        if (reposition)
+        {
+            if (bubble) PlacePetChatBubble(chat);
+            else PlaceFullPetChat(chat);
+        }
+        PresentPetChat(chat);
+    }
+
+    internal Action<StudyPetChatWindow> PresentPetChat { get; set; } = chat =>
+    {
+        if (!chat.IsVisible) chat.Show();
+        if (chat.WindowState == WindowState.Minimized) chat.WindowState = WindowState.Normal;
+        chat.Activate();
+        chat.MessageBoxInput.Focus();
+    };
+
+    private StudyPetChatWindow CreatePetChat()
+    {
         var chat = new StudyPetChatWindow(_studyDay, _studyClient, _studySettings,
             () => OpenFocusWorkbench(todayPlan: true), ReactToStudyEvent);
-        chat.Replied += ShowPetSpeech;
         _studyChat = chat;
         if (!_isAttachedToDesktop) chat.Owner = this;
+        chat.ExpandRequested += () => OpenPetChat(bubble: false);
+        chat.Replied += text =>
+        {
+            if (!chat.IsBubbleMode) ShowPetSpeech(text);
+        };
+        chat.Loaded += (_, _) => { if (chat.IsBubbleMode) PlacePetChatBubble(chat); };
+        chat.Closed += (_, _) => _studyChat = null;
+        return chat;
+    }
+
+    private void PlacePetChatBubble(StudyPetChatWindow chat)
+    {
+        var character = GetPetCharacterOnDesktop();
+        PetChatBubblePlacement.Place(chat, this, character, _desktopGeometry.FindMonitorForRect(character));
+    }
+
+    private void PlaceFullPetChat(StudyPetChatWindow chat)
+    {
         var character = GetPetCharacterOnDesktop();
         var work = _desktopGeometry.FindMonitorForRect(character).WorkArea;
         double right = work.Right - character.Right;
@@ -84,8 +127,6 @@ public partial class MainWindow
         chat.WindowStartupLocation = WindowStartupLocation.Manual;
         chat.Left = Left + Math.Clamp(x, work.Left, Math.Max(work.Left, work.Right - chat.Width));
         chat.Top = Top + Math.Clamp(character.Top, work.Top, Math.Max(work.Top, work.Bottom - chat.Height));
-        chat.Closed += (_, _) => { chat.Replied -= ShowPetSpeech; _studyChat = null; };
-        chat.Show();
     }
 
     private void OpenTodayPlanFromPet_Click(object sender, RoutedEventArgs e) => OpenFocusWorkbench(todayPlan: true);

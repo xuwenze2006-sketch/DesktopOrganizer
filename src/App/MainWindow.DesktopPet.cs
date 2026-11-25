@@ -160,7 +160,7 @@ namespace DesktopOrganizer
             }
         }
 
-        private void TouchDesktopPet()
+        private void TouchDesktopPet(bool openInput = false)
         {
             var next = _studyDay.Next;
             string reply = _focusCountdown.State switch
@@ -173,7 +173,8 @@ namespace DesktopOrganizer
             };
             _alternateTouchReply = !_alternateTouchReply;
             DesktopPet.ReactToTouch();
-            ShowPetSpeech(reply);
+            if (openInput) OpenPetChat(bubble: true, _studyChat is null ? reply : null);
+            else ShowPetSpeech(reply);
         }
 
         private void DesktopPetTouch_Click(object sender, RoutedEventArgs e) => TouchDesktopPet();
@@ -217,7 +218,8 @@ namespace DesktopOrganizer
 
         private void ShowPetSpeech(string text)
         {
-            if (_isClosing || !DesktopPet.IsVisible || _isDesktopPetDragging) return;
+            if (_isClosing || !DesktopPet.IsVisible || _isDesktopPetDragging ||
+                _studyChat is { IsBubbleMode: true, IsVisible: true }) return;
             var character = GetPetCharacterOnDesktop();
             PetSpeech.Present(text, character, _desktopGeometry.FindMonitorForRect(character).WorkArea);
         }
@@ -226,6 +228,8 @@ namespace DesktopOrganizer
 
         private void RepositionPetSpeech()
         {
+            if (_studyChat is { IsBubbleMode: true, IsVisible: true } chat)
+                PlacePetChatBubble(chat);
             if (PetSpeech?.Visibility != Visibility.Visible) return;
             var character = GetPetCharacterOnDesktop();
             PetSpeech.Reposition(character, _desktopGeometry.FindMonitorForRect(character).WorkArea);
@@ -277,6 +281,7 @@ namespace DesktopOrganizer
             if (!visible)
             {
                 PetSpeech.Dismiss();
+                if (_studyChat is { IsBubbleMode: true, IsVisible: true } bubble) bubble.Hide();
                 CompleteDesktopPetDrag(commit: false);
             }
             DesktopPet.SetActive(visible);
@@ -353,7 +358,7 @@ namespace DesktopOrganizer
             if (!_isDesktopPetDragging) return;
             bool tapped = !_desktopPetDragMoved && _desktopPetDragCharacter;
             CompleteDesktopPetDrag(commit: true);
-            if (tapped) TouchDesktopPet();
+            if (tapped) TouchDesktopPet(openInput: true);
             e.Handled = true;
         }
 

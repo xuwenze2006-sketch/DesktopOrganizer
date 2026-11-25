@@ -898,6 +898,7 @@ namespace DesktopOrganizer
 
         private bool IsInteractiveClientPoint(Point point)
         {
+            if (PetSpeech.ContainsReplyPoint(RootGrid, point)) return true;
             Point petPosition = GetDesktopPetPosition();
             if (DesktopPet.ContainsOpaquePoint(new Point(point.X - petPosition.X, point.Y - petPosition.Y)))
                 return true;

@@ -189,7 +189,7 @@ public sealed class StudyPetChatTests
 
     private static void Click(Button button) => button.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
 
-    private sealed class ChatFixture : IDisposable
+    internal sealed class ChatFixture : IDisposable
     {
         private readonly SynchronizationContext? _previous = SynchronizationContext.Current;
         private readonly HttpClient _http;
@@ -244,7 +244,7 @@ public sealed class StudyPetChatTests
         }
     }
 
-    private sealed class FakeHandler : HttpMessageHandler
+    internal sealed class FakeHandler : HttpMessageHandler
     {
         public List<string> Requests { get; } = [];
         public Queue<string> PlanReplies { get; } = new();
