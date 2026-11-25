@@ -1,0 +1,64 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>桌宠工作室 · 实时预览</title>
+  <link rel="stylesheet" href="preview.css">
+  <script defer src="vendor/three.min.js"></script>
+  <script defer src="stage.js"></script>
+  <script defer src="character.js"></script>
+  <script defer src="preview.js"></script>
+</head>
+<body>
+  <main class="studio">
+    <header class="masthead">
+      <div class="wordmark">
+        <span class="book-mark" aria-hidden="true"></span>
+        <h1>桌宠工作室</h1>
+      </div>
+      <button id="desk-size" class="size-toggle" type="button" aria-pressed="false">
+        <span class="size-icon" aria-hidden="true"></span>桌面尺寸
+      </button>
+    </header>
+    <div class="workbench">
+      <figure class="scene-preview">
+        <div class="scene-frame">
+          <div id="viewport" aria-label="可互动的三维桌宠场景">
+            <button id="palm-target" type="button" aria-label="碰一下她的手掌" title="碰一下她的手掌" hidden></button>
+            <div id="render-error" role="alert" hidden>无法显示 3D 场景。请用已开启图形加速的 Edge 或 Chrome 打开。</div>
+          </div>
+        </div>
+        <figcaption class="scene-caption">
+          <span class="status-dot" aria-hidden="true"></span>
+          <span id="pet-status" role="status" aria-live="polite" aria-atomic="true">把鼠标移到她身边，看看她的反应。</span>
+        </figcaption>
+      </figure>
+      <aside class="control-rail" aria-label="桌宠设置与互动">
+        <section class="control-section">
+          <h2 id="scene-heading">场景</h2>
+          <div class="scene-choices" role="group" aria-labelledby="scene-heading">
+            <button type="button" class="scene-choice" data-theme="day" aria-pressed="true">
+              <span class="swatch swatch-day" aria-hidden="true"><i></i></span><span>日间窗边</span>
+            </button>
+            <button type="button" class="scene-choice" data-theme="night" aria-pressed="false">
+              <span class="swatch swatch-night" aria-hidden="true"><i></i></span><span>夜间台灯</span>
+            </button>
+            <button type="button" class="scene-choice" data-theme="clear" aria-pressed="false">
+              <span class="swatch swatch-clear" aria-hidden="true"><i></i></span><span>仅人物</span>
+            </button>
+          </div>
+        </section>
+        <section class="control-section">
+          <h2 id="action-heading">互动</h2>
+          <div class="actions" role="group" aria-labelledby="action-heading">
+            <button id="high-five" type="button" class="action-secondary">击掌</button>
+            <button id="focus-toggle" type="button" class="action-primary">开始陪读</button>
+            <button id="finish-focus" type="button" class="action-quiet" disabled>结束陪读</button>
+          </div>
+        </section>
+      </aside>
+    </div>
+  </main>
+</body>
+</html>

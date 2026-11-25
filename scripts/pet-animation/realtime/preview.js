@@ -1,0 +1,259 @@
+(() => {
+  "use strict";
+
+  const find = (id) => document.getElementById(id);
+  const viewport = find("viewport");
+  const status = find("pet-status");
+  const palmButton = find("palm-target");
+  const inviteButton = find("high-five");
+  const studyButton = find("focus-toggle");
+  const finishButton = find("finish-focus");
+  const sizeButton = find("desk-size");
+  const themeButtons = Array.from(document.querySelectorAll("button[data-theme]"));
+  const motionPreference = matchMedia("(prefers-reduced-motion: reduce)");
+  let stopRendering = () => {};
+
+  function showError(error) {
+    stopRendering();
+    console.error("桌宠预览", error);
+    viewport.dataset.ready = "false";
+    palmButton.hidden = true;
+    find("render-error").hidden = false;
+    for (const control of [...themeButtons, inviteButton, studyButton, finishButton, sizeButton]) {
+      control.disabled = true;
+    }
+  }
+
+  function start() {
+    const THREE = window.THREE;
+    const renderer = new THREE.WebGLRenderer({
+      alpha: true, antialias: true, powerPreference: "low-power"
+    });
+    const canvas = renderer.domElement;
+    canvas.setAttribute("aria-hidden", "true");
+    viewport.prepend(canvas);
+    canvas.addEventListener("webglcontextlost", (event) => {
+      event.preventDefault();
+      showError("图形上下文已中断");
+      find("render-error").textContent = "图形显示暂时中断。恢复后会继续显示，也可以重新载入页面。";
+    });
+    renderer.setClearColor(0x000000, 0);
+    const scene = new THREE.Scene();
+    const camera = new THREE.OrthographicCamera(-3.5, 3.5, 2.2, -2.2, 0.1, 50);
+    camera.position.set(3.4, 2.65, 8);
+    camera.lookAt(0, 1.32, 0);
+    camera.updateMatrixWorld();
+
+    const stage = window.StudyPet3D.createStage(THREE, scene);
+    const character = window.StudyPet3D.createCharacter(THREE);
+    scene.add(character.root);
+    const palmPoint = new THREE.Vector3();
+    const pointer = { x: 0, y: 0, inside: false, movedAt: -Infinity };
+    const pose = {
+      time: 0, sit: 0, reading: 0, pause: 0, highFive: 0, contact: 0,
+      lookX: 0, lookY: 0, reachX: 0, reachY: 0, page: 0, reducedMotion: motionPreference.matches
+    };
+
+    let study = "idle";
+    let greeting = "idle";
+    let theme = "day";
+    let deadline = 0;
+    let moveFocusToPalm = false;
+    let readingTime = 0;
+    let frameRequest = 0;
+    let delayRequest = 0;
+    let previousFrame = null;
+    let inView = true;
+    let stopped = false;
+    let width = 1;
+    let height = 1;
+
+    function updateControls(message) {
+      viewport.dataset.activity = study;
+      viewport.dataset.greeting = greeting;
+      studyButton.textContent = { idle: "开始陪读", reading: "暂停陪读", paused: "继续陪读" }[study];
+      finishButton.disabled = study === "idle";
+      inviteButton.disabled = greeting !== "idle";
+      if (message) status.textContent = message;
+    }
+
+    function closePalm() {
+      if (document.activeElement === palmButton) {
+        // The contact button disappears as the hand lowers.
+        studyButton.focus({ preventScroll: true });
+      }
+      palmButton.hidden = true;
+      moveFocusToPalm = false;
+    }
+
+    function endGreeting() {
+      closePalm();
+      greeting = "idle";
+    }
+
+    function chooseStudy(next) {
+      endGreeting();
+      if (study === "idle" || next === "idle") readingTime = 0;
+      study = next;
+      updateControls({
+        idle: "她合上书，起来活动一下。",
+        reading: "她正陪你读书。",
+        paused: "她夹住书页，抬头等你。"
+      }[next]);
+      requestFrame();
+    }
+    studyButton.addEventListener("click", () => chooseStudy(study === "reading" ? "paused" : "reading"));
+    finishButton.addEventListener("click", () => chooseStudy("idle"));
+
+    inviteButton.addEventListener("click", (event) => {
+      if (greeting !== "idle") return;
+      greeting = "waiting";
+      deadline = performance.now() + 8000;
+      moveFocusToPalm = event.detail === 0;
+      updateControls("她举起手了，点一下她的掌心。");
+      requestFrame();
+    });
+    palmButton.addEventListener("click", () => {
+      if (greeting !== "waiting" || palmButton.hidden) return;
+      greeting = "contact";
+      closePalm();
+      deadline = performance.now() + 540;
+      updateControls("啪！击掌成功。");
+      requestFrame();
+    });
+    function movePointer(event) {
+      const bounds = viewport.getBoundingClientRect();
+      if (!bounds.width || !bounds.height) return;
+      pointer.x = THREE.MathUtils.clamp(2 * (event.clientX - bounds.left) / bounds.width - 1, -1, 1);
+      pointer.y = THREE.MathUtils.clamp(1 - 2 * (event.clientY - bounds.top) / bounds.height, -1, 1);
+      pointer.inside = true;
+      pointer.movedAt = performance.now();
+    }
+    viewport.addEventListener("pointermove", movePointer);
+    viewport.addEventListener("pointerdown", movePointer);
+    function leavePointer() {
+      if (pointer.inside && greeting === "waiting") deadline = Math.min(deadline, performance.now() + 850);
+      pointer.inside = false;
+    }
+    viewport.addEventListener("pointerleave", leavePointer);
+    viewport.addEventListener("pointercancel", leavePointer);
+
+    function setTheme(value) {
+      theme = value;
+      stage.setTheme(theme);
+      document.documentElement.dataset.scene = theme;
+      for (const button of themeButtons) button.setAttribute("aria-pressed", String(button.dataset.theme === theme));
+      resize();
+    }
+    for (const button of themeButtons) button.addEventListener("click", () => setTheme(button.dataset.theme));
+    sizeButton.addEventListener("click", () => {
+      const compact = viewport.classList.toggle("desktop-size");
+      sizeButton.setAttribute("aria-pressed", String(compact));
+      resize();
+    });
+
+    function resize() {
+      width = viewport.clientWidth;
+      height = viewport.clientHeight;
+      if (!width || !height) return;
+      const aspect = width / height;
+      const sceneWidth = theme === "clear" ? 2.6 : 6.5;
+      const span = Math.max(theme === "clear" ? 3.25 : 4.05, sceneWidth / aspect);
+      camera.left = -span * aspect / 2;
+      camera.right = -camera.left;
+      camera.top = span / 2;
+      camera.bottom = -camera.top;
+      camera.updateProjectionMatrix();
+      renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, 1.5));
+      renderer.setSize(width, height, false);
+      requestFrame();
+    }
+
+    function updatePose(now, delta) {
+      if (greeting !== "idle" && now >= deadline) {
+        const missed = greeting === "waiting";
+        endGreeting();
+        const message = { idle: "她轻轻收回了手。", reading: "她继续低头读书。", paused: "她夹着书页等你。" }[study];
+        updateControls(missed || study !== "idle" ? message : undefined);
+      }
+      const wantsContact = greeting === "contact";
+      const wantsHand = greeting !== "idle";
+      const isReading = study === "reading" && !wantsHand;
+      if (isReading) readingTime += delta;
+      const phase = readingTime % 6.5;
+      pose.page = THREE.MathUtils.smoothstep(phase, 5.6, 6.5);
+      pose.reducedMotion = motionPreference.matches;
+      pose.time += delta;
+      const follow = (key, target, rate) => {
+        pose[key] = THREE.MathUtils.damp(pose[key], target, pose.reducedMotion ? Math.max(20, rate) : rate, delta);
+      };
+      follow("sit", study === "idle" ? 0 : 1, 4);
+      follow("reading", study === "idle" ? 0 : 1, 5);
+      follow("pause", study === "paused" || wantsHand ? 1 : 0, 7);
+      follow("highFive", wantsHand ? 1 : 0, 8);
+      follow("contact", wantsContact ? 1 : 0, wantsContact ? 18 : 7);
+      const track = pointer.inside && !isReading;
+      follow("lookX", track ? pointer.x : 0, 5);
+      follow("lookY", track ? pointer.y : 0, 5);
+      follow("reachX", track && wantsHand ? pointer.x : 0, 7);
+      follow("reachY", track && wantsHand ? pointer.y : 0, 7);
+      stage.setSeat(pose.sit);
+      stage.update(pose.time, pose.reducedMotion);
+      character.pose(pose);
+      if (greeting === "waiting" && pose.highFive > 0.65) {
+        character.palm.getWorldPosition(palmPoint).project(camera);
+        palmButton.style.left = ((1 + palmPoint.x) * width / 2).toFixed(1) + "px";
+        palmButton.style.top = ((1 - palmPoint.y) * height / 2).toFixed(1) + "px";
+        palmButton.hidden = false;
+        if (moveFocusToPalm) {
+          palmButton.focus({ preventScroll: true });
+          moveFocusToPalm = false;
+        }
+      }
+    }
+
+    function requestFrame() {
+      if (stopped || document.hidden || !inView || frameRequest) return;
+      window.clearTimeout(delayRequest);
+      frameRequest = requestAnimationFrame(renderFrame);
+    }
+    function cancelFrame() {
+      cancelAnimationFrame(frameRequest);
+      clearTimeout(delayRequest);
+      frameRequest = 0;
+      previousFrame = null;
+    }
+    function renderFrame(now) {
+      frameRequest = 0;
+      if (stopped || !inView || document.hidden || !width || !height) return;
+      const delta = previousFrame === null ? 1 / 30 : Math.min(0.3, (now - previousFrame) / 1000);
+      previousFrame = now;
+      updatePose(now, delta);
+      renderer.render(scene, camera);
+      viewport.dataset.ready = "true";
+      const moving = greeting !== "idle" || now - pointer.movedAt < 750 ||
+        (study === "reading" && pose.page > 0) || Math.abs((study === "idle" ? 0 : 1) - pose.sit) > 0.01;
+      const fps = pose.reducedMotion ? 12 : moving ? 30 : 15;
+      delayRequest = setTimeout(requestFrame, Math.max(0, 1000 / fps - (performance.now() - now) - 6));
+    }
+    stopRendering = () => { stopped = true; cancelFrame(); };
+    canvas.addEventListener("webglcontextrestored", () => {
+      stopped = false;
+      find("render-error").hidden = true;
+      for (const control of [...themeButtons, sizeButton, studyButton]) control.disabled = false;
+      endGreeting();
+      updateControls("画面已恢复。");
+      resize();
+    });
+    document.addEventListener("visibilitychange", () => document.hidden ? cancelFrame() : requestFrame());
+    new IntersectionObserver(([entry]) => {
+      inView = entry.isIntersecting;
+      if (inView) requestFrame(); else cancelFrame();
+    }).observe(viewport);
+    new ResizeObserver(resize).observe(viewport);
+    updateControls();
+    setTheme("day");
+  }
+
+  try { start(); } catch (error) { showError(error); }
+})();
