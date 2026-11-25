@@ -59,16 +59,23 @@
     const palmPoint = new THREE.Vector3();
     const pointer = { x: 0, y: 0, inside: false, movedAt: -Infinity };
     const pose = {
-      time: 0, sit: 0, reading: 0, pause: 0, highFive: 0, contact: 0,
+      time: 0, sit: 0, reading: 0, pause: 0, highFive: 0, prepare: 0, palmOpen: 0, recoil: 0, contact: 0,
       lookX: 0, lookY: 0, reachX: 0, reachY: 0, page: 0, reducedMotion: motionPreference.matches
     };
 
     let study = "idle";
     let greeting = "idle";
     let theme = "day";
+    let greetingStarted = 0;
+    let initialLift = 0;
+    let initialOpening = 0;
     let deadline = 0;
     let moveFocusToPalm = false;
     let readingTime = 0;
+    let settlePageDirection = 0;
+    const quietReading = 4.8;
+    const turnDuration = 2.55;
+    const readingCycle = quietReading + turnDuration;
     let frameRequest = 0;
     let delayRequest = 0;
     let previousFrame = null;
@@ -100,9 +107,22 @@
       greeting = "idle";
     }
 
+    function startGreeting(next, durationMs) {
+      initialLift = pose.highFive;
+      initialOpening = pose.palmOpen;
+      greetingStarted = performance.now();
+      deadline = greetingStarted + durationMs;
+      greeting = next;
+    }
+
+    function settlePage() {
+      if (pose.page > 0 && !settlePageDirection) settlePageDirection = pose.page < .5 ? -1 : 1;
+    }
+
     function chooseStudy(next) {
       endGreeting();
-      if (study === "idle" || next === "idle") readingTime = 0;
+      if (next === "idle") settlePage();
+      if ((study === "idle" || next === "idle") && !settlePageDirection) readingTime = 0;
       study = next;
       updateControls({
         idle: "她合上书，起来活动一下。",
@@ -116,17 +136,21 @@
 
     inviteButton.addEventListener("click", (event) => {
       if (greeting !== "idle") return;
-      greeting = "waiting";
-      deadline = performance.now() + 8000;
+      startGreeting("waiting", 8000);
+      // Let go of a lifted page as the turning hand leaves for the greeting.
+      settlePage();
       moveFocusToPalm = event.detail === 0;
       updateControls("她举起手了，点一下她的掌心。");
       requestFrame();
     });
     palmButton.addEventListener("click", () => {
       if (greeting !== "waiting" || palmButton.hidden) return;
-      greeting = "contact";
+      if (performance.now() >= deadline) {
+        requestFrame();
+        return;
+      }
+      startGreeting("contact", 840);
       closePalm();
-      deadline = performance.now() + 540;
       updateControls("啪！击掌成功。");
       requestFrame();
     });
@@ -193,31 +217,61 @@
         const message = { idle: "她轻轻收回了手。", reading: "她继续低头读书。", paused: "她夹着书页等你。" }[study];
         updateControls(missed || study !== "idle" ? message : undefined);
       }
-      const wantsContact = greeting === "contact";
       const wantsHand = greeting !== "idle";
       const isReading = study === "reading" && !wantsHand;
-      if (isReading) readingTime += delta;
-      const phase = readingTime % 6.5;
-      pose.page = THREE.MathUtils.smoothstep(phase, 5.6, 6.5);
       pose.reducedMotion = motionPreference.matches;
+      if (pose.reducedMotion) settlePage();
+      if (settlePageDirection) {
+        readingTime += settlePageDirection * delta * 3;
+        if (readingTime <= quietReading || readingTime >= readingCycle) {
+          readingTime = 0;
+          settlePageDirection = 0;
+        }
+      } else if (isReading && !pose.reducedMotion) {
+        readingTime = (readingTime + delta) % readingCycle;
+      }
+      pose.page = Math.max(0, (readingTime - quietReading) / turnDuration);
       pose.time += delta;
+      const {smoothstep, lerp} = THREE.MathUtils;
       const follow = (key, target, rate) => {
         pose[key] = THREE.MathUtils.damp(pose[key], target, pose.reducedMotion ? Math.max(20, rate) : rate, delta);
       };
-      follow("sit", study === "idle" ? 0 : 1, 4);
-      follow("reading", study === "idle" ? 0 : 1, 5);
+      const holdingBook = study !== "idle" || settlePageDirection !== 0;
+      follow("sit", holdingBook ? 1 : 0, 4);
+      follow("reading", holdingBook ? 1 : 0, 5);
       follow("pause", study === "paused" || wantsHand ? 1 : 0, 7);
-      follow("highFive", wantsHand ? 1 : 0, 8);
-      follow("contact", wantsContact ? 1 : 0, wantsContact ? 18 : 7);
+      const age = Math.max(0, (now - greetingStarted) / 1000);
+      const waiting = greeting === "waiting";
+      const contacted = greeting === "contact";
+      if (waiting) {
+        pose.highFive = lerp(initialLift, 1, smoothstep(age, .07, .56));
+        pose.palmOpen = lerp(initialOpening, 1, smoothstep(age, .22, .64));
+      } else if (contacted) {
+        pose.highFive = initialLift * (1 - smoothstep(age, .20, .82));
+        pose.palmOpen = initialOpening * (1 - smoothstep(age, .16, .66));
+      } else {
+        follow("highFive", 0, 7);
+        follow("palmOpen", 0, 9);
+      }
+      const tuck = waiting && !pose.reducedMotion
+        ? (1 - initialLift) * smoothstep(age, 0, .12) * (1 - smoothstep(age, .12, .36)) : 0;
+      const rebound = contacted && !pose.reducedMotion
+        ? smoothstep(age, 0, .09) * (1 - smoothstep(age, .11, .35)) : 0;
+      follow("prepare", tuck, 35);
+      follow("recoil", rebound, 42);
+      follow("contact", contacted ? smoothstep(age, 0, .10) * (1 - smoothstep(age, .32, .82)) : 0, 28);
       const track = pointer.inside && !isReading;
       follow("lookX", track ? pointer.x : 0, 5);
       follow("lookY", track ? pointer.y : 0, 5);
-      follow("reachX", track && wantsHand ? pointer.x : 0, 7);
-      follow("reachY", track && wantsHand ? pointer.y : 0, 7);
+      // Keep the contact position through the rebound even if the pointer moves away.
+      if (!contacted) {
+        follow("reachX", track && waiting ? pointer.x : 0, 7);
+        follow("reachY", track && waiting ? pointer.y : 0, 7);
+      }
       stage.setSeat(pose.sit);
       stage.update(pose.time, pose.reducedMotion);
       character.pose(pose);
-      if (greeting === "waiting" && pose.highFive > 0.65) {
+      if (waiting && pose.highFive > .92 && pose.palmOpen > .92) {
         character.palm.getWorldPosition(palmPoint).project(camera);
         palmButton.style.left = ((1 + palmPoint.x) * width / 2).toFixed(1) + "px";
         palmButton.style.top = ((1 - palmPoint.y) * height / 2).toFixed(1) + "px";
@@ -248,7 +302,7 @@
       updatePose(now, delta);
       renderer.render(scene, camera);
       viewport.dataset.ready = "true";
-      const moving = greeting !== "idle" || now - pointer.movedAt < 750 ||
+      const moving = greeting !== "idle" || pose.highFive > .01 || settlePageDirection !== 0 || now - pointer.movedAt < 750 ||
         (study === "reading" && pose.page > 0) || Math.abs((study === "idle" ? 0 : 1) - pose.sit) > 0.01;
       const fps = pose.reducedMotion ? 12 : moving ? 30 : 15;
       delayRequest = setTimeout(requestFrame, Math.max(0, 1000 / fps - (performance.now() - now) - 6));

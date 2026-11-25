@@ -1,72 +1,6 @@
 (() => {
     "use strict";
 
-    // The prop is in the avatar's metre coordinate system, so the hands and the
-    // book keep their relative size when the preview is resized.
-    function createNotebook(T) {
-        const root = new T.Group();
-        const leaves = [];
-        const cover = new T.MeshStandardMaterial({ color: 0x87564b, roughness: .9 });
-        const paper = new T.MeshStandardMaterial({ color: 0xf5e5bc, roughness: .92 });
-        const leafWidth = .157, depth = .202;
-        function paintedPage(illustrated) {
-            const canvas = document.createElement("canvas");
-            canvas.width = 256;
-            canvas.height = 320;
-            const ctx = canvas.getContext("2d");
-            ctx.fillStyle = "#f8ecd5";
-            ctx.fillRect(0, 0, canvas.width, canvas.height);
-            ctx.fillStyle = "#987b56";
-            ctx.fillRect(26, 27, 100, 5);
-            if (illustrated) {
-                ctx.strokeStyle = "#677a5d";
-                ctx.lineWidth = 3;
-                ctx.beginPath(); ctx.moveTo(80, 173); ctx.quadraticCurveTo(147, 116, 159, 59); ctx.stroke();
-                ctx.fillStyle = "#819476";
-                for (const [x, y, tilt] of [[102,147,.38],[117,128,-.65],[137,112,.55],[149,87,-.77]]) {
-                    ctx.beginPath(); ctx.ellipse(x,y,17,6,tilt,0,Math.PI*2); ctx.fill();
-                }
-            }
-            ctx.fillStyle = "#b4a07f";
-            for (let i = illustrated ? 7 : 0; i < 14; i++) {
-                ctx.fillRect(26, 57 + i * 16, 136 + (i * 17) % 58, 3);
-            }
-            const map = new T.CanvasTexture(canvas);
-            map.colorSpace = T.SRGBColorSpace;
-            return new T.MeshBasicMaterial({ map, side: T.DoubleSide });
-        }
-        const print = [paintedPage(true), paintedPage(false)];
-        function leaf(parent, side, printed, turning) {
-            const group = new T.Group();
-            parent.add(group);
-            if (!turning) {
-                const binding = new T.Mesh(new T.BoxGeometry(leafWidth + .006,.009,depth + .008),cover);
-                binding.position.set(side * leafWidth / 2,-.013,0);
-                const pages = new T.Mesh(new T.BoxGeometry(leafWidth,.014,depth),paper);
-                pages.position.set(side * leafWidth / 2,-.003,0);
-                group.add(binding,pages);
-            }
-            const surface = new T.Mesh(new T.PlaneGeometry(leafWidth,depth),printed);
-            surface.rotation.x = -Math.PI / 2;
-            surface.position.set(side * leafWidth / 2,turning ? .0055 : .0042,0);
-            group.add(surface);
-            return group;
-        }
-        for (const side of [-1, 1]) leaves.push(leaf(root,side,print[side < 0 ? 0 : 1],false));
-        const turn = leaf(root,1,print[1],true);
-        return {
-            root,
-            open(amount, progress) {
-                root.visible = amount > .012;
-                root.scale.setScalar(Math.max(.001,amount));
-                const angle = T.MathUtils.lerp(1.42,.135,amount);
-                leaves[0].rotation.z = -angle;
-                leaves[1].rotation.z = angle;
-                turn.rotation.z = angle + (Math.PI - 2 * angle) * progress;
-            }
-        };
-    }
-
     window.StudyPet3D.createCharacter = async function createCharacter(T) {
         const vrm = await window.StudyPet3D.loadAvatar(T);
         const root = new T.Group();
@@ -97,7 +31,7 @@
         const floorOffset = -bounds.min.y * scale;
         const seatHipY = .67 + (restHip.y - bone("leftUpperLeg").getWorldPosition(vec()).y + .055) * scale;
         bodySpace.scale.setScalar(scale);
-        const book = createNotebook(T);
+        const book = window.StudyPet3D.createNotebook(T);
         bodySpace.add(book.root);
         const inverseParent = new T.Quaternion();
         const rotation = new T.Quaternion();
@@ -106,6 +40,8 @@
         const wristX = vec(), wristY = vec(), wristZ = vec(), palmNormal = vec(), fingerDir = vec();
         const handBasis = new T.Matrix4(), desiredRest = new T.Quaternion();
         const desiredRead = new T.Quaternion(), desiredWave = new T.Quaternion();
+        const desiredTurn = new T.Quaternion();
+        const pageEdge = vec(), grip = vec(), padOffset = vec(), outsideCover = vec();
         const identity = new T.Quaternion();
         function bodyPoint(node, out) {
             return bodySpace.worldToLocal(node.getWorldPosition(out));
@@ -150,15 +86,48 @@
             const sign = index ? 1 : -1;
             const arm = chain(side,"UpperArm","LowerArm","Hand");
             const leg = chain(side,"UpperLeg","LowerLeg","Foot");
-            const fingers = [];
-            for (const digit of ["Index","Middle","Ring","Little"]) {
-                for (const joint of ["Proximal","Intermediate","Distal"]) {
-                    const node = bone(side + digit + joint);
-                    if (node) fingers.push(node);
+            const digits = ["Index","Middle","Ring","Little"].map(digit =>
+                ["Proximal","Intermediate","Distal"].map(joint => bone(side + digit + joint))
+            );
+            const thumb = ["Metacarpal","Proximal","Distal"].map(joint => bone(side + "Thumb" + joint));
+            // Aim the pad, not the wrist, at the moving paper. The raw fingertip marker
+            // gives the last phalanx's length; normalized bones drive the signed pose.
+            const distal = digits[0][2], rawDistal = vrm.humanoid.getRawBoneNode(side + "IndexDistal");
+            let indexPad = null;
+            if (distal && rawDistal) {
+                const tip = rawDistal.children.find(child => child.name.endsWith("_end"));
+                indexPad = new T.Object3D();
+                indexPad.position.copy(distal.position).setLength((tip?.position.length() ?? .018) * .82);
+                distal.add(indexPad);
+            }
+            return { sign,arm,leg,digits,thumb,indexPad };
+        });
+        // Keep the outer knuckles off the sheet while the index and thumb meet.
+        // Finger spread for an offered palm comes from the base joints only.
+        const spread = [.11, .025, -.055, -.15];
+        const jointCurl = [.72, 1, .64];
+        const pageCurl = [[.531,.951,.750],[0,.80,.35],[0,.80,.50],[.06,.77,.50]];
+        const pageSpread = [-.043,-.15,-.15,.15];
+        const thumbPinch = [[.112,.500,-.402],[.063,.355,-.035],[.014,.125,-.080]];
+        function poseFingers(limb, reading, pinch, opened, recoil) {
+            const {sign,digits,thumb} = limb;
+            for (let i = 0; i < digits.length; i++) {
+                const extension = T.MathUtils.smoothstep(opened, .035 * i, 1);
+                for (let j = 0; j < digits[i].length; j++) {
+                    const node = digits[i][j];
+                    if (!node) continue;
+                    const curl = mix(mix(.24, .15, reading), pageCurl[i][j], pinch);
+                    node.rotation.z = -sign * (curl * (1 - extension) + recoil * (.07 + i * .025) * jointCurl[j]);
+                    node.rotation.y = j === 0 ? sign * (pageSpread[i]*pinch - spread[i]*extension) : 0;
                 }
             }
-            return { sign,arm,leg,fingers };
-        });
+            for (let j = 0; j < thumb.length; j++) {
+                if (!thumb[j]) continue;
+                const [x,y,z] = thumbPinch[j];
+                thumb[j].rotation.set(x*pinch,sign*(y*pinch - (j === 1 ? .30*opened : 0)),
+                    sign*(z*pinch + (j === 1 ? .045*opened : 0)));
+            }
+        }
         // Attach to the rendered hand rather than the normalized driver. The
         // projected hit target follows the mesh after twist constraints run.
         const hand = vrm.humanoid.getRawBoneNode("leftHand");
@@ -172,23 +141,37 @@
 
         function pose(state) {
             const {time,sit,reading,pause,highFive,contact,lookX,lookY,reachX,reachY,page,reducedMotion} = state;
+            const {prepare = 0, palmOpen = highFive, recoil = contact} = state;
             const study = reading * (1 - pause);
             const breath = reducedMotion ? 0 : Math.sin(time * 1.65);
+            book.open(reading,page);
+            const gripWeight = book.turnContact(pageEdge) * reading;
+            // She sees the corner before reaching, then follows it across the spine.
+            const gazeAtPage = reducedMotion ? 0 : study * T.MathUtils.smoothstep(page, 0, .10)
+                * (1 - T.MathUtils.smoothstep(page, .80, 1));
+            const pageSide = pageEdge.x / .157;
+            const crossBody = gripWeight * T.MathUtils.smoothstep(-pageSide, 0, .8);
+            const glanceAtHand = reducedMotion ? 0 : prepare * (1-palmOpen);
             bodySpace.position.set(0,mix(floorOffset,seatHipY - restHip.y*scale,sit),.40*(1-sit));
             hips.position.copy(hipsBase);
             hips.rotation.set(0,0,0);
-            spine.rotation.set(.085*study + .008*breath,.055*lookX,-.027*highFive);
-            chest.rotation.set(.055*study,.035*lookX,-.046*highFive);
+            spine.rotation.set(.085*study + .008*breath-.030*recoil,.055*lookX,-.027*highFive+.032*prepare);
+            chest.rotation.set(.055*study+.04*gripWeight,.035*lookX-.075*gripWeight-.055*crossBody,
+                -.046*highFive+.045*prepare+.038*recoil);
             neck.rotation.set(.13*study-.06*lookY,.14*lookX,0);
-            head.rotation.set(.20*study-.10*lookY+.006*breath,.29*lookX,.034*lookX-.035*highFive);
+            head.rotation.set(.20*study-.10*lookY+.006*breath-.034*recoil,
+                .29*lookX+.085*pageSide*gazeAtPage+.065*glanceAtHand,.034*lookX-.035*highFive);
             bodyPoint(chest,relativeBook);
-            book.root.position.set(relativeBook.x,relativeBook.y+.023+.019*pause,relativeBook.z+.212);
+            // Bring the far corner within reach as the index crosses the spine.
+            book.root.position.set(relativeBook.x,relativeBook.y+.023+.019*pause,relativeBook.z+.212-.026*crossBody);
             book.root.rotation.set(.37-.10*pause,.045*pause,.025*pause);
-            book.open(reading,page);
             bodyPoint(head,headCenter);
 
-            for (const {sign,arm,leg,fingers} of limbs) {
+            for (const limb of limbs) {
+                const {sign,arm,leg,indexPad} = limb;
                 const s = sign, wave = s > 0 ? highFive : 0;
+                const opened = s > 0 ? palmOpen : 0;
+                const pinch = s > 0 ? gripWeight : 0;
                 // Ground both soles while drawing the hips towards the seat.
                 // The forward pole bends the knees toward the camera.
                 target.set(s*restFoot.x*scale,restFoot.y*scale+floorOffset,
@@ -200,24 +183,45 @@
                 const handY = restHip.y-.052;
                 target.set(s*mix(.19,.166,reading),mix(handY,book.root.position.y-.033,reading),
                     mix(.039,book.root.position.z+.021,reading));
-                if (s > 0) target.y += Math.sin(Math.PI*page)*.021*reading;
-                target.lerp(hint.set(s*(.328+.083*reachX),headCenter.y+.029+.091*reachY-.037*contact,
-                    .148+.029*highFive-.062*contact),wave);
-                // Hanging sleeves should follow the torso, with room to bend around the book.
-                const elbowWidth = mix(.25,.62,Math.max(reading,wave));
-                pointChain(arm,target,hint.set(s*elbowWidth,-.91,-.35));
                 handOrientation(s,fingerDir.set(-s*.08,-1,.16),palmNormal.set(-s,-.08,.13),desiredRest);
-                // Follow the tilt of the cover so the supporting fingers stay below the pages.
                 handOrientation(s,fingerDir.set(-s*.88,-.22,.49),palmNormal.set(0,.96,.25),desiredRead);
-                handOrientation(s,fingerDir.set(s*.035,1,-.03),palmNormal.set(.25,.025,1),desiredWave);
+                poseFingers(limb,reading,pinch*(1-wave),opened,s > 0 ? recoil : 0);
+                if (pinch > 0 && indexPad) {
+                    // Take the hand out from underneath before turning it palm-down.
+                    // The same three waypoints in reverse clear the cover on the return.
+                    const withdraw = T.MathUtils.smoothstep(pinch, 0, .32);
+                    const roll = T.MathUtils.smoothstep(pinch, .29, .62);
+                    const reachPage = T.MathUtils.smoothstep(pinch, .53, 1);
+                    outsideCover.set(.25 + .018*roll, -.020 + .132*roll, .135);
+                    bodySpace.worldToLocal(book.root.localToWorld(outsideCover));
+                    target.lerp(outsideCover,withdraw);
+                    handOrientation(s,fingerDir.set(-.93,-.33,-.17),palmNormal.set(.12,-.69,-.62),desiredTurn);
+                    desiredRead.slerp(desiredTurn,roll);
+                    arm.end.worldToLocal(indexPad.getWorldPosition(padOffset));
+                    padOffset.applyQuaternion(desiredRead);
+                    bodySpace.worldToLocal(book.root.localToWorld(grip.copy(pageEdge)));
+                    grip.y += .003;
+                    target.lerp(grip.sub(padOffset),reachPage);
+                }
+                if (s > 0) {
+                    target.x += .030*prepare;
+                    target.y -= .021*prepare;
+                    target.z += .045*prepare;
+                }
+                target.lerp(hint.set(s*(.328+.083*reachX+.024*recoil),headCenter.y+.029+.091*reachY+.014*recoil,
+                    .148+.029*highFive-.069*recoil),wave);
+                target.z += .066*Math.sin(Math.PI*wave);
+                const elbowWidth = mix(.25,.62,Math.max(reading,wave)) + (s > 0 ? .52*prepare+.30*recoil : 0);
+                pointChain(arm,target,hint.set(s*elbowWidth,-.91,-.35));
+                handOrientation(s,fingerDir.set(s*(.035+.22*recoil),1,-.03-.35*recoil),
+                    palmNormal.set(.25-.28*recoil,.025+.26*recoil,1),desiredWave);
                 rotation.copy(desiredRest).slerp(desiredRead,reading).slerp(desiredWave,wave);
                 setWorldRotation(arm.end,rotation);
-                for (const finger of fingers) finger.rotation.z = -s*mix(.24,.15,reading)*(1-wave);
             }
 
             if (vrm.lookAt) {
                 vrm.lookAt.autoUpdate = false;
-                vrm.lookAt.yaw = lookX*12;
+                vrm.lookAt.yaw = lookX*12 + pageSide*gazeAtPage*8 + glanceAtHand*7;
                 vrm.lookAt.pitch = lookY*8 - study*8;
             }
             const blink = reducedMotion ? 0 : Math.max(0,1-Math.abs((time % 4.61)-3.72)/.125);
