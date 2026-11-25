@@ -95,8 +95,6 @@
         capParent?.add(cap);
         const scale = 2.65 / (bounds.max.y - bounds.min.y);
         const floorOffset = -bounds.min.y * scale;
-        // Leave enough knee flex for the wider stance while both soles stay on the floor.
-        const standingY = floorOffset - (restHip.y-restFoot.y)*scale*.004;
         const seatHipY = .67 + (restHip.y - bone("leftUpperLeg").getWorldPosition(vec()).y + .055) * scale;
         bodySpace.scale.setScalar(scale);
         const book = createNotebook(T);
@@ -108,7 +106,7 @@
         const wristX = vec(), wristY = vec(), wristZ = vec(), palmNormal = vec(), fingerDir = vec();
         const handBasis = new T.Matrix4(), desiredRest = new T.Quaternion();
         const desiredRead = new T.Quaternion(), desiredWave = new T.Quaternion();
-        const worldUp = vec(0,1,0);
+        const identity = new T.Quaternion();
         function bodyPoint(node, out) {
             return bodySpace.worldToLocal(node.getWorldPosition(out));
         }
@@ -152,18 +150,14 @@
             const sign = index ? 1 : -1;
             const arm = chain(side,"UpperArm","LowerArm","Hand");
             const leg = chain(side,"UpperLeg","LowerLeg","Foot");
-            const shoulder = bodyPoint(arm.upper, vec());
-            const armLength = arm.a + arm.b;
-            const relaxedWrist = shoulder.clone().addScaledVector(vec(sign*.17,-.966,.14),armLength);
-            const footX = sign*Math.max(Math.abs(restFoot.x),Math.abs(shoulder.x)*.88);
             const fingers = [];
-            for (const [index,digit] of ["Index","Middle","Ring","Little"].entries()) {
+            for (const digit of ["Index","Middle","Ring","Little"]) {
                 for (const joint of ["Proximal","Intermediate","Distal"]) {
                     const node = bone(side + digit + joint);
-                    if (node) fingers.push({node,relaxedCurl:.22+.085*index});
+                    if (node) fingers.push(node);
                 }
             }
-            return { sign,arm,leg,shoulder,armLength,relaxedWrist,footX,fingers };
+            return { sign,arm,leg,fingers };
         });
         // Attach to the rendered hand rather than the normalized driver. The
         // projected hit target follows the mesh after twist constraints run.
@@ -180,7 +174,7 @@
             const {time,sit,reading,pause,highFive,contact,lookX,lookY,reachX,reachY,page,reducedMotion} = state;
             const study = reading * (1 - pause);
             const breath = reducedMotion ? 0 : Math.sin(time * 1.65);
-            bodySpace.position.set(0,mix(standingY,seatHipY - restHip.y*scale,sit),.40*(1-sit));
+            bodySpace.position.set(0,mix(floorOffset,seatHipY - restHip.y*scale,sit),.40*(1-sit));
             hips.position.copy(hipsBase);
             hips.rotation.set(0,0,0);
             spine.rotation.set(.085*study + .008*breath,.055*lookX,-.027*highFive);
@@ -193,31 +187,32 @@
             book.open(reading,page);
             bodyPoint(head,headCenter);
 
-            for (const {sign,arm,leg,shoulder,armLength,relaxedWrist,footX,fingers} of limbs) {
+            for (const {sign,arm,leg,fingers} of limbs) {
                 const s = sign, wave = s > 0 ? highFive : 0;
                 // Ground both soles while drawing the hips towards the seat.
                 // The forward pole bends the knees toward the camera.
-                target.set(footX*scale,restFoot.y*scale+floorOffset,
+                target.set(s*restFoot.x*scale,restFoot.y*scale+floorOffset,
                     .40+restFoot.z*scale+.20*sit);
                 bodySpace.worldToLocal(target);
                 pointChain(leg,target,hint.set(s*.05,0,1));
-                setWorldRotation(leg.end,rotation.setFromAxisAngle(worldUp,s*mix(.12,.06,sit)));
+                setWorldRotation(leg.end,identity);
 
-                target.set(mix(relaxedWrist.x,s*.166,reading),mix(relaxedWrist.y,book.root.position.y-.033,reading),
-                    mix(relaxedWrist.z,book.root.position.z+.021,reading));
+                const handY = restHip.y-.052;
+                target.set(s*mix(.19,.166,reading),mix(handY,book.root.position.y-.033,reading),
+                    mix(.039,book.root.position.z+.021,reading));
                 if (s > 0) target.y += Math.sin(Math.PI*page)*.021*reading;
-                target.lerp(hint.set(shoulder.x+s*arm.b*(1+.38*reachX),headCenter.y+arm.b*(.13+.42*reachY-.17*contact),
-                    headCenter.z+armLength*(.39+.07*highFive-.14*contact)),wave);
+                target.lerp(hint.set(s*(.328+.083*reachX),headCenter.y+.029+.091*reachY-.037*contact,
+                    .148+.029*highFive-.062*contact),wave);
                 // Hanging sleeves should follow the torso, with room to bend around the book.
                 const elbowWidth = mix(.25,.62,Math.max(reading,wave));
                 pointChain(arm,target,hint.set(s*elbowWidth,-.91,-.35));
-                handOrientation(s,fingerDir.set(-s*.04,-1,.12),palmNormal.set(-s,-.06,-.43),desiredRest);
+                handOrientation(s,fingerDir.set(-s*.08,-1,.16),palmNormal.set(-s,-.08,.13),desiredRest);
                 // Follow the tilt of the cover so the supporting fingers stay below the pages.
                 handOrientation(s,fingerDir.set(-s*.88,-.22,.49),palmNormal.set(0,.96,.25),desiredRead);
                 handOrientation(s,fingerDir.set(s*.035,1,-.03),palmNormal.set(.25,.025,1),desiredWave);
                 rotation.copy(desiredRest).slerp(desiredRead,reading).slerp(desiredWave,wave);
                 setWorldRotation(arm.end,rotation);
-                for (const {node,relaxedCurl} of fingers) node.rotation.z = -s*mix(relaxedCurl,.15,reading)*(1-wave);
+                for (const finger of fingers) finger.rotation.z = -s*mix(.24,.15,reading)*(1-wave);
             }
 
             if (vrm.lookAt) {
