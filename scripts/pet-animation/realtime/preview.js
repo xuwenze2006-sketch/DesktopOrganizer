@@ -10,22 +10,32 @@
   const finishButton = find("finish-focus");
   const sizeButton = find("desk-size");
   const themeButtons = Array.from(document.querySelectorAll("button[data-theme]"));
+  const controls = [...themeButtons, inviteButton, studyButton, finishButton, sizeButton];
   const motionPreference = matchMedia("(prefers-reduced-motion: reduce)");
   let stopRendering = () => {};
 
-  function showError(error) {
+  function showError(error, message) {
     stopRendering();
     console.error("桌宠预览", error);
     viewport.dataset.ready = "false";
+    viewport.setAttribute("aria-busy", "false");
     palmButton.hidden = true;
+    if (message) find("render-error").textContent = message;
     find("render-error").hidden = false;
-    for (const control of [...themeButtons, inviteButton, studyButton, finishButton, sizeButton]) {
-      control.disabled = true;
-    }
+    status.textContent = "预览暂时不可用。";
+    for (const control of controls) control.disabled = true;
   }
 
-  function start() {
+  async function start() {
+    for (const control of controls) control.disabled = true;
     const THREE = window.THREE;
+    let character;
+    try {
+      character = await window.StudyPet3D.createCharacter(THREE);
+    } catch (error) {
+      showError(error, "人物素材载入失败。请保留工作室的完整文件夹，再用新版 Edge 或 Chrome 打开。");
+      return;
+    }
     const renderer = new THREE.WebGLRenderer({
       alpha: true, antialias: true, powerPreference: "low-power"
     });
@@ -34,8 +44,7 @@
     viewport.prepend(canvas);
     canvas.addEventListener("webglcontextlost", (event) => {
       event.preventDefault();
-      showError("图形上下文已中断");
-      find("render-error").textContent = "图形显示暂时中断。恢复后会继续显示，也可以重新载入页面。";
+      showError("图形上下文已中断", "图形显示暂时中断。恢复后会继续显示，也可以重新载入页面。");
     });
     renderer.setClearColor(0x000000, 0);
     const scene = new THREE.Scene();
@@ -45,7 +54,6 @@
     camera.updateMatrixWorld();
 
     const stage = window.StudyPet3D.createStage(THREE, scene);
-    const character = window.StudyPet3D.createCharacter(THREE);
     scene.add(character.root);
     const palmPoint = new THREE.Vector3();
     const pointer = { x: 0, y: 0, inside: false, movedAt: -Infinity };
@@ -251,9 +259,11 @@
       if (inView) requestFrame(); else cancelFrame();
     }).observe(viewport);
     new ResizeObserver(resize).observe(viewport);
-    updateControls();
+    for (const control of controls) control.disabled = false;
+    viewport.setAttribute("aria-busy", "false");
+    updateControls("把鼠标移到她身边，看看她的反应。");
     setTheme("day");
   }
 
-  try { start(); } catch (error) { showError(error); }
+  start().catch(error => showError(error));
 })();

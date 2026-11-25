@@ -66,7 +66,7 @@
 
 树草场景与桌宠的离屏预览。角色素材按 [VPet 独立授权](ThirdParty/VPet-ANIMATION-LICENSE.txt)使用。
 
-**实时 3D 桌宠小样**可以在 Edge 或 Chrome 中离线打开。移动鼠标让她看向你，点击「击掌」后再点她的掌心，或用「开始陪读」试坐下读书、暂停和继续。可切换日间窗边、夜间台灯和仅人物三种场景，用「桌面尺寸」查看缩小后的效果。预览中的陪读操作仅作用于样片。 [打开桌宠工作室](scripts/pet-animation/realtime/index.html)
+**实时 3D 桌宠小样**可以在 Edge 或 Chrome 中离线打开。黑发伙伴采用自然头身比例。移动鼠标让她看向你，点击「击掌」后再点她的掌心，或用「开始陪读」试坐下读书、暂停和继续。可切换日间窗边、夜间台灯和仅人物三种场景，用「桌面尺寸」查看缩小后的效果。预览中的陪读操作仅作用于样片。[打开桌宠工作室](scripts/pet-animation/realtime/index.html)
 
 桌宠连续点击不会重启动作或唤醒过程。内置动画角色切换互动时会先完成当前动作的收尾，只保留最后一次请求；拖动和自定义素材的动作切换仍即时响应。双人角色在手动互动后会重新等待一段时间，再开始自动互动。
 
@@ -251,7 +251,8 @@ artifacts\DesktopOrganizer-win-x64.sha256
 项目自身代码和原创树草场景采用 [MIT License](LICENSE)。以下第三方素材不由本项目重新授权：
 
 - [PixelPaws](https://github.com/jordansbc/pixelpaws) 小猫：原作者 MIT 许可，来源、修订和修改说明见 [PixelPaws-LICENSE.txt](ThirdParty/PixelPaws-LICENSE.txt)。
-- 桌宠工作室的 3D 人物和布景由项目绘制和建模，页面随附 three.js 0.160.1。 [three.js 许可](scripts/pet-animation/realtime/vendor/LICENSE)
+- 桌宠工作室的 3D 人物改编自 pixiv 的 VRM 角色，使用原模型指定的 VRM Public License 1.0。书房和互动动作为项目制作。[人物来源、改动与使用条件](scripts/pet-animation/realtime/assets/README.md)
+- 工作室随附 three.js 0.160.1 和 three-vrm 2.0.10，可离线渲染人物。[three.js 许可](scripts/pet-animation/realtime/vendor/LICENSE) · [VRM 运行库许可](scripts/pet-animation/realtime/vendor/vrm-LICENSE.txt)
 - [VPet](https://github.com/LorisYounger/VPet) 萝莉斯动画：采用上游独立动画及图片授权，包含来源告知、免费分发及商用用途的额外条件，完整原文见 [VPet-ANIMATION-LICENSE.txt](ThirdParty/VPet-ANIMATION-LICENSE.txt)。项目的 MIT 代码许可不替代这些条件。
 
 分发构建时请保留完整 ZIP 中的许可文件；程序内也提供 VPet 素材来源入口。
