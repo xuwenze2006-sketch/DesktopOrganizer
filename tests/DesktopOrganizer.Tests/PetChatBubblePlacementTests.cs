@@ -36,4 +36,27 @@ public sealed class PetChatBubblePlacementTests
         Assert.AreEqual(new Int32Rect(80, 65, 200, 130), placement.Bounds);
         Assert.AreEqual(90d, placement.TipX);
     }
+
+    [TestMethod]
+    public void GrowingUpwardsKeepsTheTailByThePetButFlipsAwayFromTheToolbar()
+    {
+        var pet = new Rect(340, 260, 80, 90);
+        var work = new Rect(0, 0, 800, 600);
+        var shortSize = new Size(288, 116);
+        var tallSize = new Size(288, 220);
+        var farToolbar = new Rect(580, 15, 210, 60);
+        var shortBubble = PetChatBubblePlacement.Calculate(pet, work, shortSize, 1, 1, farToolbar);
+        var tallBubble = PetChatBubblePlacement.Calculate(pet, work, tallSize, 1, 1, farToolbar);
+        Assert.IsTrue(shortBubble.AbovePet && tallBubble.AbovePet);
+        Assert.IsGreaterThan(tallBubble.Bounds.Y, shortBubble.Bounds.Y);
+        Assert.AreEqual(shortBubble.Bounds.Y + shortBubble.Bounds.Height, tallBubble.Bounds.Y + tallBubble.Bounds.Height);
+        Assert.AreEqual(shortBubble.TipX, tallBubble.TipX);
+
+        var toolbar = new Rect(300, 110, 200, 80);
+        var flipped = PetChatBubblePlacement.Calculate(pet, work, shortSize, 1, 1, toolbar);
+        Assert.IsFalse(flipped.AbovePet);
+        var bounds = new Rect(flipped.Bounds.X, flipped.Bounds.Y, flipped.Bounds.Width, flipped.Bounds.Height);
+        Assert.IsFalse(toolbar.IntersectsWith(bounds));
+        Assert.AreEqual(pet.Left + pet.Width / 2, bounds.Left + flipped.TipX, .01);
+    }
 }

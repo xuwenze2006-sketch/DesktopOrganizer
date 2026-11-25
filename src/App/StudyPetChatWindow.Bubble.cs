@@ -4,9 +4,13 @@ namespace DesktopOrganizer;
 
 public partial class StudyPetChatWindow
 {
+    private const double BubbleWidth = 288;
+    private const double MinimumBubbleHeight = 108;
+    private const double MaximumBubbleHeight = 228;
     private bool _composing;
     private bool _abovePet = true;
-    private double _tipX = 160;
+    private bool _compactMeasureQueued;
+    private double _tipX = BubbleWidth / 2;
     private Size _fullSize;
     private WindowState _fullState;
     private (IntPtr Handle, int Width, int Height, DpiScale Dpi, bool AbovePet, int Center)? _nativeRegion;
@@ -24,13 +28,42 @@ public partial class StudyPetChatWindow
         MessageBoxInput.LostKeyboardFocus += (_, _) => _composing = false;
         SourceInitialized += (_, _) => ApplyBubbleRegion();
         SizeChanged += (_, _) => ApplyBubbleRegion();
-        DpiChanged += (_, _) => ApplyBubbleRegion();
+        DpiChanged += (_, _) => { ApplyBubbleRegion(); QueueCompactMeasure(); };
+        MessageBoxInput.TextChanged += (_, _) => QueueCompactMeasure();
+        CompactReply.TargetUpdated += (_, _) => QueueCompactMeasure();
+        DraftCard.IsVisibleChanged += (_, _) => QueueCompactMeasure();
+        PreferenceCard.IsVisibleChanged += (_, _) => QueueCompactMeasure();
+        DraftText.SizeChanged += (_, _) => QueueCompactMeasure();
+        PreferenceText.SizeChanged += (_, _) => QueueCompactMeasure();
     }
 
     private void BindCompactReply(TextBlock label)
     {
-        CompactReply.SetBinding(TextBlock.TextProperty, new Binding(nameof(TextBlock.Text)) { Source = label });
+        CompactReply.SetBinding(TextBlock.TextProperty, new Binding(nameof(TextBlock.Text)) { Source = label, NotifyOnTargetUpdated = true });
         CompactScroll.ScrollToTop();
+        QueueCompactMeasure();
+    }
+
+    private void QueueCompactMeasure()
+    {
+        if (!IsBubbleMode || _closed || _compactMeasureQueued) return;
+        _compactMeasureQueued = true;
+        Dispatcher.InvokeAsync(() =>
+        {
+            _compactMeasureQueued = false;
+            if (IsBubbleMode && !_closed) MeasureCompactHeight();
+        }, DispatcherPriority.Loaded);
+    }
+
+    private void MeasureCompactHeight()
+    {
+        // Measure the wrapped reply, visible confirmation cards and composer at their natural height.
+        // A capped window gives the reply a scrolling viewport while keeping its editor in reach.
+        var root = (FrameworkElement)Content;
+        root.Measure(new Size(BubbleWidth, double.PositiveInfinity));
+        double target = Math.Clamp(Math.Ceiling(root.DesiredSize.Height), MinimumBubbleHeight, MaximumBubbleHeight);
+        if (Height != target) Height = target;
+        root.InvalidateMeasure();
     }
 
     internal static bool ShouldSubmit(bool bubbleMode, Key key, ModifierKeys modifiers, bool composing) =>
@@ -58,8 +91,7 @@ public partial class StudyPetChatWindow
             MinWidth = MinHeight = 1;
             ResizeMode = ResizeMode.NoResize;
             WindowStyle = WindowStyle.None;
-            Width = 320;
-            Height = 172;
+            Width = BubbleWidth;
             ChatGrid.Children.Remove(PlanCards);
             CompactTurn.Children.Add(PlanCards);
         }
@@ -86,20 +118,21 @@ public partial class StudyPetChatWindow
         FullHeader.Visibility = NextActions.Visibility = ConversationScroll.Visibility = fullOnly;
         MakePlanButton.Visibility = RememberButton.Visibility = fullOnly;
         BubbleHeader.Visibility = BubbleTail.Visibility = CompactScroll.Visibility = compactOnly;
-        PetChatTitle.FontSize = enabled ? 14 : 18;
+        ApplyChatAppearance(enabled);
         ChatSurface.BorderThickness = new Thickness(enabled ? 1 : 0);
         ChatSurface.CornerRadius = new CornerRadius(enabled ? 12 : 0);
-        ChatGrid.Margin = enabled ? new Thickness(11, 6, 11, 9) : new Thickness(14, 10, 14, 12);
+        ChatGrid.Margin = enabled ? new Thickness(12, 8, 12, 9) : new Thickness(14, 10, 14, 12);
         MessageBoxInput.MinHeight = enabled ? 32 : 44;
-        MessageBoxInput.MaxHeight = enabled ? 56 : 90;
+        MessageBoxInput.MaxHeight = enabled ? 62 : 90;
         MessageBoxInput.ToolTip = enabled ? "Enter 发送，Shift+Enter 换行" : "输入消息或今天的可用时间，Ctrl+Enter 发送";
         Grid.SetColumnSpan(MessageBoxInput, enabled ? 1 : 2);
         Grid.SetRow(ComposerActions, enabled ? 4 : 5);
         Grid.SetColumn(ComposerActions, enabled ? 1 : 0);
         Grid.SetColumnSpan(ComposerActions, enabled ? 1 : 2);
-        ComposerActions.VerticalAlignment = enabled ? VerticalAlignment.Bottom : VerticalAlignment.Stretch;
-        ComposerActions.Margin = enabled ? new Thickness(6, 0, 0, 0) : new Thickness(0, 7, 0, 0);
+        ComposerActions.VerticalAlignment = enabled ? VerticalAlignment.Center : VerticalAlignment.Stretch;
+        ComposerActions.Margin = enabled ? new Thickness(0, 0, 3, 0) : new Thickness(0, 7, 0, 0);
         SetBubbleAnchor(_abovePet, _tipX);
+        if (enabled) MeasureCompactHeight();
         if (IsVisible) MessageBoxInput.Focus();
     }
 

@@ -6,6 +6,7 @@ using System.Windows.Input;
 using System.Windows.Interop;
 using System.Windows.Media;
 using System.Windows.Media.Imaging;
+using System.Windows.Threading;
 using ChatFixture = DesktopOrganizer.Tests.StudyPetChatTests.ChatFixture;
 
 namespace DesktopOrganizer.Tests;
@@ -67,7 +68,7 @@ public sealed class PetBubbleChatTests
         chat.SetBubbleMode(true);
         Assert.AreEqual(unsent, chat.MessageBoxInput.Text);
         Assert.AreEqual(fixture.LastBubble, chat.CompactReply.Text);
-        CheckLayout(chat);
+        CheckLayout(chat, "pet-bubble-chat.png");
     }
 
     [STATestMethod]
@@ -85,6 +86,60 @@ public sealed class PetBubbleChatTests
         string request = fixture.Handler.Requests.Last();
         StringAssert.Contains(request, reminder);
         Assert.AreEqual(request.IndexOf(reminder, StringComparison.Ordinal), request.LastIndexOf(reminder, StringComparison.Ordinal));
+    }
+
+    [STATestMethod]
+    public void BubbleFitsAShortReplyAndGrowsForLongTextWithoutLosingTheComposer()
+    {
+        using var fixture = new ChatFixture();
+        var chat = fixture.Window;
+        chat.Width = 480;
+        chat.Height = 525;
+        const string greeting = "嗯？靠一会儿也好。";
+        chat.SetBubbleMode(true, greeting);
+        var shortHeight = CheckLayout(chat, "pet-bubble-short.png");
+        Assert.IsLessThan(150d, shortHeight, "一句回复应比旧版 172 DIP 的气泡明显更紧凑。");
+        Assert.AreEqual(0d, chat.CompactScroll.ScrollableHeight, .01);
+        Assert.IsFalse(chat.SendButton.IsEnabled);
+        Assert.AreEqual(Visibility.Visible, chat.CompactPlaceholder.Visibility);
+
+        const string longReply = "先挑一句你最想弄懂的话，我们一起读。\n\n" +
+            "第一遍只听节奏，留意说话的人在哪儿停顿。第二遍试着跟读，把卡住的那个词圈出来。\n\n" +
+            "遇到生词时，可以看看前后两句，先猜猜作者想说什么，再回头对照词义。\n\n" +
+            "最后合上笔记，用自己的话讲给我听。一句话就好，我会接着问你最有意思的地方。";
+        chat.SetBubbleMode(true, longReply);
+        var longHeight = CheckLayout(chat, "pet-bubble-long.png");
+        Assert.IsGreaterThan(shortHeight + 15, longHeight);
+        Assert.IsLessThanOrEqualTo(235d, longHeight);
+        Assert.IsGreaterThan(0d, chat.CompactScroll.ScrollableHeight);
+        Assert.AreEqual(longReply, chat.CompactReply.Text);
+        var scrollBar = (System.Windows.Controls.Primitives.ScrollBar)chat.CompactScroll.Template
+            .FindName("PART_VerticalScrollBar", chat.CompactScroll);
+        var track = (System.Windows.Controls.Primitives.Track)scrollBar.Template.FindName("PART_Track", scrollBar);
+        Assert.AreEqual(Orientation.Vertical, track.Orientation);
+        Assert.IsGreaterThan(0d, track.Thumb.ActualHeight);
+        Assert.IsLessThan(track.ActualHeight, track.Thumb.ActualHeight);
+        chat.CompactScroll.ScrollToEnd();
+        chat.CompactScroll.UpdateLayout();
+        Assert.IsGreaterThan(0d, chat.CompactScroll.VerticalOffset);
+        chat.CompactScroll.ScrollToVerticalOffset(chat.CompactScroll.ScrollableHeight / 2);
+        chat.CompactScroll.UpdateLayout();
+        double readingPosition = chat.CompactScroll.VerticalOffset;
+        chat.MessageBoxInput.Text = "我读到这里了";
+        CheckLayout(chat);
+        Assert.AreEqual(readingPosition, chat.CompactScroll.VerticalOffset, 1d);
+        chat.MessageBoxInput.Clear();
+
+        chat.SetBubbleMode(true, greeting);
+        Assert.AreEqual(shortHeight, CheckLayout(chat), 1d);
+        chat.MessageBoxInput.Text = "第一句已经读完。\n第二句我有问题。\n想再问你一下。";
+        Assert.IsGreaterThan(shortHeight, CheckLayout(chat));
+        Assert.IsTrue(chat.SendButton.IsEnabled);
+        Assert.AreNotEqual(Visibility.Visible, chat.CompactPlaceholder.Visibility);
+        chat.SetBubbleMode(false);
+        Assert.AreEqual(480d, chat.Width);
+        Assert.AreEqual(525d, chat.Height);
+        StringAssert.Contains(chat.MessageBoxInput.Text, "第二句我有问题。");
     }
 
     [STATestMethod]
@@ -146,6 +201,8 @@ public sealed class PetBubbleChatTests
         fixture.Send("记住：我喜欢下午背单词");
         Assert.AreEqual(Visibility.Visible, chat.PreferenceCard.Visibility);
         Assert.IsEmpty(fixture.Settings.Preferences);
+        CheckLayout(chat, "pet-bubble-confirmation.png");
+        Assert.IsTrue(chat.CompactTurn.IsAncestorOf(chat.SavePreferenceButton));
         chat.SetBubbleMode(false);
         chat.SetBubbleMode(true);
         chat.SavePreferenceButton.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
@@ -164,23 +221,39 @@ public sealed class PetBubbleChatTests
     public void CompositionAndLineBreaksDoNotSubmit(bool compact, Key key, ModifierKeys modifiers, bool composing, bool sends)
         => Assert.AreEqual(sends, StudyPetChatWindow.ShouldSubmit(compact, key, modifiers, composing));
 
-    private static void CheckLayout(StudyPetChatWindow chat)
+    private static double CheckLayout(StudyPetChatWindow chat, string? preview = null)
     {
         var root = (FrameworkElement)chat.Content;
-        var size = new Size(chat.Width, chat.Height);
         using var source = new FocusCountdownUiTests.OffscreenSource(root);
+        // Allow WPF to measure wrapped text and settle any deferred height update.
+        chat.Dispatcher.Invoke(() => { }, DispatcherPriority.ContextIdle);
+        var size = new Size(chat.Width, chat.Height);
         root.Measure(size);
         root.Arrange(new Rect(size));
         root.UpdateLayout();
-        foreach (var control in new FrameworkElement[] { chat.CompactReply, chat.MessageBoxInput, chat.SendButton, chat.PlayButton, chat.ExpandChatButton })
+        chat.Dispatcher.Invoke(() => { }, DispatcherPriority.ContextIdle);
+        size = new Size(chat.Width, chat.Height);
+        root.Measure(size);
+        root.Arrange(new Rect(size));
+        root.UpdateLayout();
+        Rect Bounds(FrameworkElement control) => control.TransformToAncestor(root).TransformBounds(new Rect(control.RenderSize));
+        foreach (var control in new FrameworkElement[] { chat.CompactScroll, chat.MessageBoxInput, chat.SendButton,
+                     chat.PlayButton, chat.ExpandChatButton, chat.CloseBubbleButton })
         {
-            var bounds = control.TransformToAncestor(root).TransformBounds(new Rect(control.RenderSize));
+            var bounds = Bounds(control);
             Assert.IsTrue(control.IsVisible && bounds.Width > 0 && bounds.Height > 0 && new Rect(size).Contains(bounds), control.Name);
         }
-        var play = chat.PlayButton.TransformToAncestor(root).TransformBounds(new Rect(chat.PlayButton.RenderSize));
-        var expand = chat.ExpandChatButton.TransformToAncestor(root).TransformBounds(new Rect(chat.ExpandChatButton.RenderSize));
-        Assert.IsTrue(play.Right <= expand.Left);
-        if (Environment.GetEnvironmentVariable("DESKTOPORGANIZER_RENDER_PET_QA") != "1") return;
+        Assert.IsTrue(Bounds(chat.PlayButton).Right <= Bounds(chat.ExpandChatButton).Left);
+        Assert.IsTrue(Bounds(chat.CompactScroll).Bottom <= Bounds(chat.MessageBoxInput).Top + 1);
+        Assert.IsTrue(Bounds(chat.MessageBoxInput).Right <= Bounds(chat.SendButton).Left + 1);
+        Assert.IsTrue(chat.CompactReply.IsVisible && chat.CompactReply.ActualHeight > 0);
+        if (preview is not null && Environment.GetEnvironmentVariable("DESKTOPORGANIZER_RENDER_PET_QA") == "1")
+            RenderPreview(root, size, preview);
+        return size.Height;
+    }
+
+    private static void RenderPreview(FrameworkElement root, Size size, string preview)
+    {
         const double scale = 1.5;
         var bitmap = new RenderTargetBitmap((int)Math.Ceiling(size.Width * scale), (int)Math.Ceiling(size.Height * scale),
             96 * scale, 96 * scale, PixelFormats.Pbgra32);
@@ -188,7 +261,7 @@ public sealed class PetBubbleChatTests
         var encoder = new PngBitmapEncoder();
         encoder.Frames.Add(BitmapFrame.Create(bitmap));
         var directory = Directory.CreateDirectory(Path.Combine(TestProjectFiles.Root, "artifacts", "scene-integration", "render"));
-        using var file = File.Create(Path.Combine(directory.FullName, "pet-bubble-chat.png"));
+        using var file = File.Create(Path.Combine(directory.FullName, preview));
         encoder.Save(file);
     }
 }

@@ -6,6 +6,7 @@ public partial class MainWindow
     private readonly StudyAssistantSettings _studySettings;
     private readonly StudyAssistantClient _studyClient;
     private StudyPetChatWindow? _studyChat;
+    private Rect? _bubbleToolbarBounds;
     private StudyAssistantSettingsWindow? _assistantSettingsWindow;
     private StudyRecommendation? _shownStudyRecommendation;
     private PetPersonality CurrentPetPersonality => _studySettings.Personality;
@@ -126,14 +127,33 @@ public partial class MainWindow
             if (!chat.IsBubbleMode) ShowPetSpeech(text);
         };
         chat.Loaded += (_, _) => { if (chat.IsBubbleMode) PlacePetChatBubble(chat); };
-        chat.Closed += (_, _) => _studyChat = null;
+        chat.SizeChanged += (_, _) => { if (chat.IsBubbleMode && chat.IsVisible) PlacePetChatBubble(chat); };
+        void ToolbarLayoutChanged(object? sender, EventArgs e)
+        {
+            if (chat.IsBubbleMode && GetBubbleToolbarBounds() != _bubbleToolbarBounds) PlacePetChatBubble(chat);
+        }
+        chat.IsVisibleChanged += (_, _) =>
+        {
+            if (chat.IsVisible) RootGrid.LayoutUpdated += ToolbarLayoutChanged;
+            else RootGrid.LayoutUpdated -= ToolbarLayoutChanged;
+        };
+        chat.Closed += (_, _) => { RootGrid.LayoutUpdated -= ToolbarLayoutChanged; _studyChat = null; };
         return chat;
+    }
+
+    private Rect? GetBubbleToolbarBounds()
+    {
+        FrameworkElement toolbar = ControlPanel.IsVisible ? ControlPanel : ControlPanelRestoreButton;
+        if (!toolbar.IsVisible || toolbar.ActualWidth <= 0 || toolbar.ActualHeight <= 0) return null;
+        var origin = VisualTreeHelper.GetOffset(toolbar);
+        return new Rect(origin.X, origin.Y, toolbar.ActualWidth, toolbar.ActualHeight);
     }
 
     private void PlacePetChatBubble(StudyPetChatWindow chat)
     {
         var character = GetPetCharacterOnDesktop();
-        PetChatBubblePlacement.Place(chat, this, character, _desktopGeometry.FindMonitorForRect(character));
+        _bubbleToolbarBounds = GetBubbleToolbarBounds();
+        PetChatBubblePlacement.Place(chat, this, character, _desktopGeometry.FindMonitorForRect(character), _bubbleToolbarBounds);
     }
 
     private void PlaceFullPetChat(StudyPetChatWindow chat)

@@ -34,6 +34,8 @@ public partial class StudyPetChatWindow : Window
         _personality = personality ?? (() => settings.Personality);
         InitializeComponent();
         InitializeBubbleInput();
+        MessageBoxInput.TextChanged += (_, _) => UpdateSendAvailability();
+        Activated += (_, _) => { if (IsBubbleMode) CompactPersonaName.Text = _personality().Name; };
         _study.Changed += Study_Changed;
         Loaded += (_, _) => MessageBoxInput.Focus();
         Closed += (_, _) =>
@@ -146,7 +148,28 @@ public partial class StudyPetChatWindow : Window
             TryPlay(command, _personality());
     }
 
-    private void PersonalitySettings_Click(object sender, RoutedEventArgs e) => PersonalitySettingsRequested?.Invoke();
+    private void PersonalitySettings_Click(object sender, RoutedEventArgs e)
+    {
+        PersonalitySettingsRequested?.Invoke();
+        if (IsBubbleMode) CompactPersonaName.Text = _personality().Name;
+    }
+
+    private void ApplyChatAppearance(bool compact)
+    {
+        ChatSurface.SetResourceReference(Border.BackgroundProperty, compact ? "PetChatPaper" : "WarmDialogSurfaceBrush");
+        PetChatTitle.Visibility = compact ? Visibility.Collapsed : Visibility.Visible;
+        if (compact) CompactPersonaName.Text = _personality().Name;
+        PlayButton.SetResourceReference(StyleProperty, compact ? "PetChatPlayTool" : "WarmDialogQuietButtonStyle");
+        MessageBoxInput.SetResourceReference(StyleProperty, compact ? "PetChatComposerInput" : "WarmDialogTextBoxStyle");
+        SendButton.SetResourceReference(StyleProperty, compact ? "PetChatSendTool" : "WarmDialogPrimaryButtonStyle");
+        StopButton.SetResourceReference(StyleProperty, compact ? "PetChatSendTool" : "WarmDialogSecondaryButtonStyle");
+        SendButton.ContentTemplate = compact ? (DataTemplate)FindResource("PetChatSendGlyph") : null;
+        StopButton.ContentTemplate = compact ? (DataTemplate)FindResource("PetChatStopGlyph") : null;
+        UpdateSendAvailability();
+    }
+
+    private void UpdateSendAvailability() =>
+        SendButton.IsEnabled = !IsBubbleMode || !string.IsNullOrWhiteSpace(MessageBoxInput.Text);
 
     private bool TryPlay(string command, PetPersonality personality)
     {
