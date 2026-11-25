@@ -4,6 +4,35 @@ internal sealed record StudyPlanClarification(string Request, string Question);
 
 internal sealed class StudyPlanQuestionException(string question) : InvalidOperationException(question);
 
+internal sealed record StudyRecommendation(DateOnly Date, StudyBlock? Block, int Minutes, bool IsCurrent, int MissedStudyCount)
+{
+    public static StudyRecommendation At(DailyStudyPlan plan, IReadOnlyList<FocusTaskItem> tasks, DateTimeOffset now)
+    {
+        var today = DateOnly.FromDateTime(now.DateTime);
+        if (plan.Date != today || plan.Revision == 0)
+            return new(today, null, 0, false, 0);
+
+        int minute = now.Hour * 60 + now.Minute;
+        int missed = 0;
+        StudyBlock? next = null;
+        foreach (var block in plan.Blocks)
+        {
+            if (!block.CanStart(tasks)) continue;
+            if (block.StartMinute + block.Minutes <= minute)
+            {
+                if (!block.IsBreak) missed++;
+            }
+            else if (next is null || block.StartMinute < next.StartMinute)
+                next = block;
+        }
+        if (next is null) return new(today, null, 0, false, missed);
+        bool current = next.StartMinute <= minute;
+        // Timers accept whole minutes. Rounding down keeps a late start inside its scheduled slot.
+        int minutes = current ? (int)(TimeSpan.FromMinutes(next.StartMinute + next.Minutes) - now.TimeOfDay).TotalMinutes : next.Minutes;
+        return new(today, next, minutes, current, missed);
+    }
+}
+
 /// <summary>Both windows edit the same day and draft on the UI thread. The model only proposes changes.</summary>
 internal sealed partial class StudyDayCoordinator
 {
@@ -37,12 +66,24 @@ internal sealed partial class StudyDayCoordinator
     public string? PendingQuestion => _clarification?.Question;
     public event Action? Changed;
     public IReadOnlyList<FocusTaskItem> Tasks => _focus.State.Tasks.Where(t => !t.IsCompleted).ToArray();
-    public StudyBlock? Next => Current.Blocks.Where(b => !b.HasStarted && (b.TaskId is null ||
-        _focus.State.Tasks.Any(t => t.Id == b.TaskId && !t.IsCompleted))).MinBy(b => b.StartMinute);
+    public StudyRecommendation Recommendation => StudyRecommendation.At(Current, _focus.State.Tasks, _clock.GetLocalNow());
+    public StudyBlock? Next => Recommendation.Block;
+    public (bool IsBreak, bool IsPaused, string? Title, TimeSpan Remaining)? CurrentTimer
+    {
+        get
+        {
+            var countdown = _focus.Countdown;
+            if (countdown.State is not (FocusCountdownState.Running or FocusCountdownState.Paused)) return null;
+            return (countdown.IsBreak, countdown.State == FocusCountdownState.Paused,
+                _focus.Active?.PlanBlockTitle ?? _focus.Active?.TaskTitle, countdown.RemainingNow);
+        }
+    }
     public bool CanStartPlannedBlock => Draft is null && !_unreadable && _focus.IsInitialized &&
         !_focus.IsBusy && !_focus.IsWriteProtected && _focus.Countdown.State is FocusCountdownState.Idle or FocusCountdownState.Completed;
 
     private DateOnly Today => DateOnly.FromDateTime(_clock.GetLocalNow().DateTime);
+    private FocusActiveSession? ActivePlanRound => _focus.Active is { PlanBlockId: not null } active &&
+        active.StartedLocalDate == Current.Date ? active : null;
     private StudyBlock[] Locked => Current.Blocks.Where(b => b.HasStarted).ToArray();
     public bool IsLocked(string blockId) => Current.Blocks.Any(b => b.Id == blockId && b.HasStarted);
     public DailyStudyPlan ReadSavedPlan(DateOnly date) => date == Current.Date ? Current : _store.Load(date);
@@ -109,10 +150,11 @@ internal sealed partial class StudyDayCoordinator
         if (_settings.IsConfigured)
         {
             var previous = _clarification;
+            var active = ActivePlanRound;
             try
             {
-                proposal = await _client.ProposeAsync(request, basis, tasks, locked, token, history, _focus.Active?.PlanBlockId,
-                    _focus.State.FocusMinutes, _focus.State.RestMinutes, previous);
+                proposal = await _client.ProposeAsync(request, basis, tasks, locked, token, history, active?.PlanBlockId,
+                    _focus.State.FocusMinutes, _focus.State.RestMinutes, previous, active?.PlannedMinutes);
             }
             catch (StudyPlanQuestionException question)
             {
@@ -154,9 +196,11 @@ internal sealed partial class StudyDayCoordinator
         StudyBlock[] locked, FocusSessionRecord[] history, string? request = null)
     {
         var now = _clock.GetLocalNow();
+        var active = ActivePlanRound;
         return DailyStudyPlanner.Build(Current.Date, Current.Revision, windows, tasks, _focus.State.FocusMinutes,
-            _focus.State.RestMinutes, locked, now.Hour * 60 + now.Minute, history, _focus.Active?.PlanBlockId,
-            request is null ? null : tasks.Where(t => StudyAvailability.IsPrioritized(request, t.Title)).Select(t => t.Id).ToHashSet());
+            _focus.State.RestMinutes, locked, now.Hour * 60 + now.Minute, history, active?.PlanBlockId,
+            request is null ? null : tasks.Where(t => StudyAvailability.IsPrioritized(request, t.Title)).Select(t => t.Id).ToHashSet(),
+            active?.PlannedMinutes);
     }
 
     public async Task BuildOfflineAsync(IReadOnlyList<StudyWindow> windows)
@@ -215,22 +259,35 @@ internal sealed partial class StudyDayCoordinator
     {
         CheckDay();
         var block = Current.Blocks.FirstOrDefault(b => b.Id == id);
-        if (!CanStartPlannedBlock || block is null || block.HasStarted ||
-            (block.TaskId is not null && !Tasks.Any(t => t.Id == block.TaskId))) return false;
+        return block is not null && ReserveAndStart(block, block.Minutes);
+    }
 
+    public bool StartRecommended(StudyRecommendation shown, bool allowEarlyStart = false)
+    {
+        CheckDay();
+        var current = Recommendation;
+        if (current.IsCurrent != shown.IsCurrent || (!current.IsCurrent && !allowEarlyStart) ||
+            current.Date != shown.Date || current.Block is not { } block ||
+            block != shown.Block || current.Minutes <= 0 || current.Minutes > shown.Minutes) return false;
+        return ReserveAndStart(block, current.Minutes);
+    }
+
+    private bool ReserveAndStart(StudyBlock block, int minutes)
+    {
+        if (!CanStartPlannedBlock || !block.CanStart(_focus.State.Tasks)) return false;
         // A focus checkpoint will distinguish an interrupted round from an unused reservation after a crash.
         var original = Current;
         var reserved = block with { HasStarted = true, StartPending = !block.IsBreak };
-        Current = _store.Save(original with { Blocks = original.Blocks.Select(b => b.Id == id ? reserved : b).ToArray() }, original.Revision);
+        Current = _store.Save(original with { Blocks = original.Blocks.Select(b => b.Id == block.Id ? reserved : b).ToArray() }, original.Revision);
         InvalidatePendingProposal();
-        if (!_focus.StartPlannedBlock(block))
+        if (!_focus.StartPlannedBlock(block, minutes))
         {
             Current = _store.Save(original with { Revision = Current.Revision }, Current.Revision);
             Changed?.Invoke();
             return false;
         }
         if (reserved.StartPending)
-            _startConfirmation = ConfirmAfterCheckpointAsync(_startConfirmation, _focus.FlushAsync(), original.Date, id);
+            _startConfirmation = ConfirmAfterCheckpointAsync(_startConfirmation, _focus.FlushAsync(), original.Date, block.Id);
         Changed?.Invoke();
         return true;
     }

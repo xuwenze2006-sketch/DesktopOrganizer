@@ -7,30 +7,37 @@ public partial class MainWindow
     private readonly StudyAssistantClient _studyClient;
     private StudyPetChatWindow? _studyChat;
     private StudyAssistantSettingsWindow? _assistantSettingsWindow;
+    private StudyRecommendation? _shownStudyRecommendation;
 
     private void RenderStudyNext()
     {
         if (_isClosing || _focusTimerDisposed) return;
         RefreshDesktopAgenda();
         if (_studyReminderWindow is not null) RefreshStudyReminder();
-        var next = _studyDay.Next;
+        var recommendation = _studyDay.Recommendation;
+        _shownStudyRecommendation = recommendation;
+        var next = recommendation.Block;
         StudyNextRow.Visibility = next is null ? Visibility.Collapsed : Visibility.Visible;
         if (next is null) return;
-        StudyNextText.Text = $"下一项  {StudyDayCoordinator.Time(next.StartMinute)}  {next.Title} · {next.Minutes} 分钟";
+        string label = recommendation.IsCurrent ? "当前时段" : "下一项";
+        StudyNextText.Text = $"{label}  {StudyDayCoordinator.Time(next.StartMinute)}  {next.Title} · {StudyRecommendationText.StartDuration(recommendation)}";
         StudyNextText.ToolTip = StudyNextText.Text;
         StudyNextButton.ToolTip = _studyDay.Draft is null ? null : "请先采用或放弃正在编辑的草稿。";
-        StudyNextButton.IsEnabled = _studyDay.CanStartPlannedBlock;
+        StudyNextButton.IsEnabled = recommendation.Minutes > 0 && _studyDay.CanStartPlannedBlock;
     }
 
     private void StudyNext_Click(object sender, RoutedEventArgs e)
     {
-        var shown = _studyDay.Next;
-        _studyDay.RefreshDay();
-        if (shown is null || _studyDay.Next != shown) return;
+        var shown = _shownStudyRecommendation;
+        if (shown?.Block is null) return;
         try
         {
-            if (!_studyDay.StartBlock(shown.Id)) StatusText.Text = _studyDay.Draft is null
-                ? "请先结束当前轮次，或检查待办是否已完成。" : "请先采用或放弃正在编辑的草稿。";
+            if (!_studyDay.StartRecommended(shown, allowEarlyStart: true))
+            {
+                StatusText.Text = _studyDay.Error ?? (_studyDay.Draft is null
+                    ? "当前无法开始，请核对更新后的时段。" : "请先采用或放弃正在编辑的草稿。");
+                RenderStudyNext();
+            }
         }
         catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or InvalidDataException or InvalidOperationException)
         { StatusText.Text = ex.Message; }

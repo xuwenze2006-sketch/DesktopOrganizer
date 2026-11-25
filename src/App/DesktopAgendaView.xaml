@@ -15,6 +15,7 @@
         <Grid>
             <Grid.RowDefinitions>
                 <RowDefinition Height="Auto"/>
+                <RowDefinition Height="Auto"/>
                 <RowDefinition Height="*"/>
                 <RowDefinition Height="Auto"/>
             </Grid.RowDefinitions>
@@ -31,7 +32,20 @@
                 <Button x:Name="OpenPlanButton" Grid.Column="2" MinHeight="26" MinWidth="0" Padding="7,2"
                         Style="{StaticResource WarmDialogSecondaryButtonStyle}" Click="OpenPlan_Click"/>
             </Grid>
-            <ScrollViewer x:Name="AgendaScroll" Grid.Row="1" MaxHeight="210" Focusable="False"
+            <Grid x:Name="GuidancePanel" Grid.Row="1" Margin="2,8,0,2" Visibility="Collapsed">
+                <Grid.ColumnDefinitions>
+                    <ColumnDefinition Width="*"/>
+                    <ColumnDefinition Width="Auto"/>
+                </Grid.ColumnDefinitions>
+                <TextBlock x:Name="GuidanceText" VerticalAlignment="Center" Foreground="{StaticResource WarmDialogTextBrush}"
+                           TextWrapping="Wrap" TextTrimming="CharacterEllipsis" LineHeight="18" MaxHeight="54"
+                           ToolTip="{Binding Text, RelativeSource={RelativeSource Self}}"/>
+                <Button x:Name="StartSuggestedButton" Grid.Column="1" Margin="8,0,0,0" MinHeight="28" MinWidth="0"
+                        VerticalAlignment="Center" Padding="8,3" Visibility="Collapsed"
+                        AutomationProperties.HelpText="{Binding Text, ElementName=GuidanceText}"
+                        Style="{StaticResource WarmDialogPrimaryButtonStyle}" Click="StartSuggested_Click"/>
+            </Grid>
+            <ScrollViewer x:Name="AgendaScroll" Grid.Row="2" MaxHeight="210" Focusable="False"
                           VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Disabled">
                 <ItemsControl x:Name="AgendaRows" Margin="0,5,0,0" Grid.IsSharedSizeScope="True"
                               HorizontalContentAlignment="Stretch" ClipToBounds="True">
@@ -64,7 +78,7 @@
                     </ItemsControl.ItemTemplate>
                 </ItemsControl>
             </ScrollViewer>
-            <DockPanel Grid.Row="2" LastChildFill="True">
+            <DockPanel Grid.Row="3" LastChildFill="True">
                 <Button x:Name="ExpandDayButton" DockPanel.Dock="Right" Visibility="Collapsed"
                         Margin="4,4,0,0" Padding="6,2" MinHeight="25" MinWidth="0"
                         Style="{StaticResource WarmDialogQuietButtonStyle}" Click="ExpandDay_Click"/>

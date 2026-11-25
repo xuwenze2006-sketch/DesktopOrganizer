@@ -39,7 +39,7 @@ internal sealed class StudyReminderSchedule
         if (_snoozed is { } pending)
         {
             var block = pending.Reminder.Block;
-            if (applied.Blocks.Contains(block) && IsEligible(block, tasks))
+            if (applied.Blocks.Contains(block) && block.CanStart(tasks))
             {
                 var sinceDue = localNow - pending.Due;
                 if (sinceDue >= -SnoozeDelay && sinceDue < TimeSpan.Zero) return null;
@@ -50,7 +50,7 @@ internal sealed class StudyReminderSchedule
 
         int minute = localNow.Hour * 60 + localNow.Minute;
         var current = applied.Blocks.FirstOrDefault(b =>
-            b.StartMinute <= minute && minute < b.StartMinute + b.Minutes && IsEligible(b, tasks));
+            b.StartMinute <= minute && minute < b.StartMinute + b.Minutes && b.CanStart(tasks));
         return current is null || _dismissed.Contains(current) ? null : new StudyReminder(today, current);
     }
 
@@ -66,7 +66,4 @@ internal sealed class StudyReminderSchedule
         _dismissed.Add(shown.Block);
         if (_snoozed?.Reminder == shown) _snoozed = null;
     }
-
-    private static bool IsEligible(StudyBlock block, IReadOnlyList<FocusTaskItem> tasks) =>
-        !block.HasStarted && (block.TaskId is null || tasks.Any(t => t.Id == block.TaskId && !t.IsCompleted));
 }

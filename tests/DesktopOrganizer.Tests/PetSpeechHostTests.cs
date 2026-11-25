@@ -44,7 +44,7 @@ public sealed class PetSpeechHostTests
     [STATestMethod]
     public void StartingTheAdoptedTaskSpeaksItsTitleAndRealDuration()
     {
-        using var f = new DesktopPetTests.Fixture();
+        using var f = new DesktopPetTests.Fixture(new ManualFocusTimeProvider());
         f.Enable(DesktopPetCatalog.SunsetDuoId);
         f.Invoke("SetDesktopPetPosition", 360d, 300d, true);
         try

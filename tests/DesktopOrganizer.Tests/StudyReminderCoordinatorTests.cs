@@ -20,7 +20,8 @@ public sealed class StudyReminderCoordinatorTests
         study.ReplaceDraft(study.Current with { Windows = [new(450, 505)], Blocks = [missed, current] });
         Assert.IsNull(study.GetDueReminder(), "待确认的草稿不能触发提醒。");
         study.Adopt();
-        Assert.AreEqual(missed, study.Next, "手动开始下一项仍可选择较早的项目。");
+        Assert.AreEqual(current, study.Next, "桌宠和工作台应优先推荐当前的时段。");
+        Assert.AreEqual(1, study.Recommendation.MissedStudyCount);
         var beforeEdit = study.GetDueReminder();
         Assert.IsNotNull(beforeEdit);
         Assert.AreEqual(current, beforeEdit.Block);

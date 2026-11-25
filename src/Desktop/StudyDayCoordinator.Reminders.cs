@@ -32,12 +32,14 @@ internal sealed partial class StudyDayCoordinator
             RemindersEnabled && CanStartPlannedBlock);
     }
 
-    public bool RespondToReminder(StudyReminder shown, StudyReminderChoice choice)
+    public bool RespondToReminder(StudyReminder shown, StudyReminderChoice choice, StudyRecommendation? displayed = null)
     {
         if (GetDueReminder() != shown) return false;
         switch (choice)
         {
-            case StudyReminderChoice.Start: return StartBlock(shown.Block.Id);
+            case StudyReminderChoice.Start:
+                var next = displayed ?? Recommendation;
+                return next.IsCurrent && next.Block == shown.Block && StartRecommended(next);
             case StudyReminderChoice.Snooze: _reminderSchedule.Snooze(shown, _clock.GetLocalNow()); break;
             case StudyReminderChoice.Dismiss: _reminderSchedule.Dismiss(shown); break;
             default: throw new ArgumentOutOfRangeException(nameof(choice));

@@ -4,12 +4,13 @@ public partial class MainWindow
 {
     private bool _desktopAgendaReady;
     private (DailyStudyPlan Plan, DateOnly Date, int Minute, string? ActiveId, FocusCountdownState State,
-        bool HasDraft, string? Error)? _lastAgendaInput;
+        bool HasDraft, string? Error, StudyRecommendation? Suggestion)? _lastAgendaInput;
 
     private void InitializeDesktopAgenda()
     {
         if (_desktopAgendaReady) return;
         AgendaCard.OpenPlanRequested += () => OpenFocusWorkbench(todayPlan: true);
+        AgendaCard.StartSuggestedRequested += StartDesktopAgendaSuggestion;
         _desktopAgendaReady = true;
         RefreshDesktopAgenda();
     }
@@ -33,8 +34,9 @@ public partial class MainWindow
         var active = _focusWorkspace.Active;
         var state = _focusCountdown.State;
         bool hasDraft = _studyDay.Draft is not null;
+        var suggestion = _studyDay.CanStartPlannedBlock ? _studyDay.Recommendation : null;
         var input = (plan, DateOnly.FromDateTime(now.DateTime), now.Hour * 60 + now.Minute,
-            active?.Id, state, hasDraft, _studyDay.Error);
+            active?.Id, state, hasDraft, _studyDay.Error, suggestion);
         if (_lastAgendaInput == input) return;
         _lastAgendaInput = input;
 
@@ -44,5 +46,23 @@ public partial class MainWindow
         else if (hasDraft)
             snapshot = snapshot with { Note = "有一份草稿等待应用。" };
         AgendaCard.Render(snapshot);
+        AgendaCard.RenderGuidance(suggestion is null ? null : StudyRecommendationText.Guidance(suggestion),
+            suggestion is null ? null : StudyRecommendationText.StartLabel(suggestion));
+    }
+
+    private void StartDesktopAgendaSuggestion()
+    {
+        if (_isClosing || _organizerPaused || _lastAgendaInput?.Suggestion is not { IsCurrent: true, Minutes: > 0 } shown) return;
+        try
+        {
+            _studyDay.StartRecommended(shown);
+            RefreshDesktopAgenda();
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or InvalidDataException or InvalidOperationException)
+        {
+            RefreshDesktopAgenda();
+            AgendaCard.RenderGuidance($"这段没能开始。{ex.Message}",
+                _lastAgendaInput?.Suggestion is { } current ? StudyRecommendationText.StartLabel(current) : null);
+        }
     }
 }

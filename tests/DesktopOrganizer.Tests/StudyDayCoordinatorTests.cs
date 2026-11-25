@@ -10,6 +10,112 @@ namespace DesktopOrganizer.Tests;
 public sealed class StudyDayCoordinatorTests
 {
     [TestMethod]
+    public async Task AShortenedRoundUsesTheMinutesLeftAtClickTimeAndKeepsTheOriginalPlan()
+    {
+        var clock = new ManualFocusTimeProvider();
+        var records = new MemoryFocusWorkspaceStore();
+        var focus = await OpenFocus(records, clock);
+        await focus.AddTaskAsync("听力");
+        var task = focus.State.Tasks.Single();
+        await focus.UpdateTaskPlanningAsync(task.Id, 1, null, 25);
+        var study = Day(focus, new DailyStudyPlanStore(null), clock);
+        var current = new StudyBlock("listen", "听写", 480, 25, TaskId: task.Id);
+        study.ReplaceDraft(study.Current with { Windows = [new(480, 505)], Blocks = [current] });
+        study.Adopt();
+        clock.Advance(TimeSpan.FromMinutes(5));
+        var shown = study.Recommendation;
+        Assert.AreEqual(20, shown.Minutes);
+        clock.Advance(TimeSpan.FromSeconds(61));
+        Assert.IsTrue(study.StartRecommended(shown));
+        Assert.IsFalse(study.StartRecommended(shown));
+        Assert.AreEqual(TimeSpan.FromMinutes(18), focus.Countdown.Duration);
+        Assert.AreEqual(18, focus.Active?.PlannedMinutes);
+        Assert.AreEqual(current.Minutes, study.Current.Blocks.Single().Minutes);
+        await study.RecoverPendingStartsAsync();
+        await study.BuildOfflineAsync([new(600, 630)]);
+        Assert.AreEqual(7, study.Draft!.Blocks.Single(b => !b.HasStarted).Minutes);
+        study.Discard();
+        clock.Advance(TimeSpan.FromMinutes(18));
+        focus.Refresh();
+        await focus.FlushAsync();
+        var row = records.ReadHistory().Rows.Single();
+        Assert.AreEqual(current.Id, row.PlanBlockId);
+        Assert.AreEqual(18, row.PlannedMinutes);
+        Assert.AreEqual(TimeSpan.FromMinutes(18).Ticks, row.FocusedTicks);
+    }
+
+    [TestMethod]
+    public async Task EarlyStartRequiresAnExplicitChoiceAndAStillUpcomingRecommendation()
+    {
+        var clock = new ManualFocusTimeProvider();
+        var focus = await OpenFocus(new MemoryFocusWorkspaceStore(), clock);
+        var study = Day(focus, new DailyStudyPlanStore(null), clock);
+        var first = new StudyBlock("reading", "阅读", 485, 5);
+        var second = new StudyBlock("review", "复习", 495, 15);
+        study.ReplaceDraft(study.Current with { Windows = [new(485, 510)], Blocks = [first, second] });
+        study.Adopt();
+        var shown = study.Recommendation;
+        Assert.IsFalse(shown.IsCurrent);
+        Assert.IsFalse(study.StartRecommended(shown));
+        clock.Advance(TimeSpan.FromMinutes(5));
+        Assert.IsTrue(study.Recommendation.IsCurrent);
+        Assert.IsFalse(study.StartRecommended(shown, allowEarlyStart: true));
+        clock.Advance(TimeSpan.FromMinutes(5));
+        Assert.IsFalse(study.StartRecommended(shown, allowEarlyStart: true));
+        Assert.IsNull(focus.Active);
+        Assert.IsTrue(study.StartRecommended(study.Recommendation, allowEarlyStart: true));
+        Assert.AreEqual(second.Id, focus.Active?.PlanBlockId);
+        Assert.AreEqual(TimeSpan.FromMinutes(second.Minutes), focus.Countdown.Duration);
+        await study.RecoverPendingStartsAsync();
+    }
+
+    [TestMethod]
+    public async Task RecommendationsExcludeIneligibleWorkAndStaleStartsCannotLaunchAnotherSlot()
+    {
+        var clock = new ManualFocusTimeProvider();
+        var focus = await OpenFocus(new MemoryFocusWorkspaceStore(), clock);
+        await focus.AddTaskAsync("已完成待办");
+        var completedTask = focus.State.Tasks.Single();
+        await focus.SetTaskCompletedAsync(completedTask.Id, true);
+        var plans = new DailyStudyPlanStore(null);
+        var today = DateOnly.FromDateTime(clock.GetLocalNow().DateTime);
+        var missed = new StudyBlock("read", "阅读", 450, 10);
+        var current = new StudyBlock("current", "听力", 480, 10);
+        var next = new StudyBlock("future", "休息", 495, 5, IsBreak: true);
+        plans.Save(new(today, 0, [new(400, 510)], [
+            next, current, missed, new("deleted", "已删除待办", 430, 5, TaskId: "deleted"),
+            new("done", completedTask.Title, 435, 5, TaskId: completedTask.Id),
+            new("short-rest", "旧休息", 440, 5, IsBreak: true),
+            new StudyBlock("started", "已开始过", 465, 5) { HasStarted = true }
+        ], []), 0);
+        var study = Day(focus, plans, clock);
+        var shown = study.Recommendation;
+        Assert.AreEqual(current, shown.Block);
+        Assert.AreEqual(1, shown.MissedStudyCount);
+        var changed = current with { Title = "新内容" };
+        study.ReplaceDraft(study.Current with { Blocks = [changed, next, missed, study.Current.Blocks.Single(b => b.HasStarted)] });
+        Assert.IsFalse(study.StartRecommended(shown));
+        study.Adopt();
+        Assert.IsFalse(study.StartRecommended(shown));
+        shown = study.Recommendation;
+        clock.Advance(TimeSpan.FromMinutes(9) + TimeSpan.FromSeconds(1));
+        Assert.AreEqual(0, study.Recommendation.Minutes);
+        Assert.IsFalse(study.StartRecommended(shown));
+        clock.Advance(TimeSpan.FromMinutes(1));
+        Assert.AreEqual(next, study.Next);
+        Assert.IsFalse(study.Recommendation.IsCurrent);
+        Assert.AreEqual(2, study.Recommendation.MissedStudyCount);
+        Assert.IsFalse(study.StartRecommended(shown));
+        Assert.IsTrue(study.StartBlock(missed.Id), "仍可在时间轴手动选择过去的项目补学。");
+        Assert.AreEqual(TimeSpan.FromMinutes(missed.Minutes), focus.Countdown.Duration);
+        await study.RecoverPendingStartsAsync();
+        focus.Reset();
+        clock.Advance(TimeSpan.FromDays(1));
+        Assert.IsFalse(study.StartRecommended(shown));
+        Assert.IsNull(study.Next);
+    }
+
+    [TestMethod]
     public async Task StartingPlanBindsTheExplicitTaskOnceAndOnlyBooksActualFocusedTime()
     {
         var clock = new ManualFocusTimeProvider();

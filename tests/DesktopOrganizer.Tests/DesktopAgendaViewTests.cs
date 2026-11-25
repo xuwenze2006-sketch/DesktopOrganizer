@@ -114,6 +114,53 @@ public sealed class DesktopAgendaViewTests
         }
     }
 
+    [STATestMethod]
+    public void LateStartGuidanceKeepsTheTimelineVisibleAndClearsAnExpiredAction()
+    {
+        var view = new DesktopAgendaView();
+        view.Render(new DesktopAgendaSnapshot(Day, [
+            new DesktopAgendaRow("14:00–14:25", "英语听力跟读", "当前时段", true),
+            new DesktopAgendaRow("14:25–14:30", "喝水，歇一会儿", "休息", false),
+            new DesktopAgendaRow("14:30–14:55", "复习课堂笔记", "待开始", false)], null));
+        using var source = new FocusCountdownUiTests.OffscreenSource(view);
+        var timeline = view.AgendaRows.ItemsSource;
+        int starts = 0;
+        view.StartSuggestedRequested += () => starts++;
+        Assert.AreEqual(Visibility.Collapsed, view.GuidancePanel.Visibility);
+
+        var block = new StudyBlock("listening", "英语听力跟读", 840, 25);
+        var suggestion = new StudyRecommendation(Day, block, 12, true, 1);
+        var advice = StudyRecommendationText.Guidance(suggestion);
+        view.RenderGuidance(advice, StudyRecommendationText.StartLabel(suggestion));
+        Layout(view);
+        Assert.AreEqual(advice, view.GuidanceText.Text);
+        Assert.AreEqual("开始专注 · 12 分钟", view.StartSuggestedButton.Content);
+        Assert.AreEqual("查看计划", view.OpenPlanButton.Content);
+        Assert.IsTrue(view.StartSuggestedButton.IsVisible);
+        if (Environment.GetEnvironmentVariable("DESKTOPORGANIZER_RENDER_AGENDA_QA") == "1")
+            SavePreview(view, "desktop-agenda-guidance.png");
+
+        view.MaxWidth = 240;
+        Layout(view);
+        foreach (var part in new FrameworkElement[] { view.GuidanceText, view.StartSuggestedButton, view.AgendaRows })
+        {
+            var bounds = part.TransformToAncestor(view).TransformBounds(new Rect(part.RenderSize));
+            Assert.IsTrue(bounds.Width > 0 && bounds.Height > 0 && new Rect(view.RenderSize).Contains(bounds), part.Name);
+        }
+        view.StartSuggestedButton.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+        Assert.AreEqual(1, starts);
+
+        view.RenderGuidance("休息一下，14:30 继续。", null);
+        Layout(view);
+        Assert.IsTrue(view.GuidanceText.IsVisible);
+        Assert.AreEqual(Visibility.Collapsed, view.StartSuggestedButton.Visibility);
+        view.StartSuggestedButton.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+        Assert.AreEqual(1, starts);
+        view.RenderGuidance(null, null);
+        Assert.AreEqual(Visibility.Collapsed, view.GuidancePanel.Visibility);
+        Assert.AreSame(timeline, view.AgendaRows.ItemsSource);
+    }
+
     private static void Layout(FrameworkElement view)
     {
         view.Measure(new Size(400, 400));
@@ -121,7 +168,7 @@ public sealed class DesktopAgendaViewTests
         view.UpdateLayout();
     }
 
-    private static void SavePreview(DesktopAgendaView view)
+    private static void SavePreview(DesktopAgendaView view, string name = "desktop-agenda.png")
     {
         const double scale = 1.5;
         var bitmap = new RenderTargetBitmap((int)Math.Ceiling(view.ActualWidth * scale), (int)Math.Ceiling(view.ActualHeight * scale),
@@ -130,7 +177,7 @@ public sealed class DesktopAgendaViewTests
         var encoder = new PngBitmapEncoder();
         encoder.Frames.Add(BitmapFrame.Create(bitmap));
         var directory = Directory.CreateDirectory(Path.Combine(TestProjectFiles.Root, "artifacts", "desktop-agenda", "render"));
-        using var stream = File.Create(Path.Combine(directory.FullName, "desktop-agenda.png"));
+        using var stream = File.Create(Path.Combine(directory.FullName, name));
         encoder.Save(stream);
     }
 }

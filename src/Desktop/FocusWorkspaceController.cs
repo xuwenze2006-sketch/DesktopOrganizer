@@ -117,7 +117,7 @@ internal sealed class FocusWorkspaceController
 
     public bool Start(int minutes, bool isBreak) => StartRound(minutes, isBreak, null);
 
-    internal bool StartPlannedBlock(StudyBlock block) => StartRound(block.Minutes, block.IsBreak, block);
+    internal bool StartPlannedBlock(StudyBlock block, int minutes) => StartRound(minutes, block.IsBreak, block);
 
     private bool StartRound(int minutes, bool isBreak, StudyBlock? block)
     {

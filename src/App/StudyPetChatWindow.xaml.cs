@@ -13,7 +13,7 @@ public partial class StudyPetChatWindow : Window
     private readonly List<(string Role, string Content)> _history = [];
     private CancellationTokenSource? _request;
     private DailyStudyPlan? _displayedDraft;
-    private StudyBlock? _displayedNext;
+    private StudyRecommendation? _displayedNext;
     private string? _pendingPreference;
     private string? _awaitedQuestion;
     private bool _closed;
@@ -58,12 +58,7 @@ public partial class StudyPetChatWindow : Window
 
     private void RenderStudy()
     {
-        _displayedNext = _study.Next;
-        NextText.Text = _displayedNext is { } next ? "下一项 · " + FormatBlock(next) : string.Empty;
-        NextText.ToolTip = NextText.Text;
-        StartNextButton.Visibility = _displayedNext is null ? Visibility.Collapsed : Visibility.Visible;
-        StartNextButton.IsEnabled = _study.Draft is null;
-        StartNextButton.ToolTip = _study.Draft is null ? null : "请先采用或放弃正在编辑的草稿。";
+        RefreshRecommendation();
         if (ReferenceEquals(_study.Draft, _displayedDraft)) return;
         _displayedDraft = _study.Draft;
         DraftCard.Visibility = _displayedDraft is null ? Visibility.Collapsed : Visibility.Visible;
@@ -74,6 +69,27 @@ public partial class StudyPetChatWindow : Window
                 $"可用时段共 {draft.Windows.Length} 段，已安排的任务保持原样。";
         }
     }
+
+    internal void RefreshRecommendation()
+    {
+        var next = _study.Recommendation;
+        if (next != _displayedNext)
+        {
+            _displayedNext = next;
+            NextText.Text = next.Block is null ? string.Empty : DescribeRecommendation(next);
+            NextText.ToolTip = NextText.Text;
+            StartNextButton.Content = next is { Block: not null, IsCurrent: false } ? "提前开始" : StudyRecommendationText.StartLabel(next);
+            StartNextButton.Visibility = next is { Block: not null, Minutes: > 0 }
+                ? Visibility.Visible : Visibility.Collapsed;
+        }
+        StartNextButton.IsEnabled = _study.CanStartPlannedBlock && StartNextButton.Visibility == Visibility.Visible;
+        StartNextButton.ToolTip = _study.Draft is null ? null : "请先采用或放弃正在编辑的草稿。";
+    }
+
+    private string DescribeRecommendation(StudyRecommendation next) =>
+        StudyRecommendationText.Guidance(next) ?? (_study.Current.Blocks.Length == 0
+            ? "今天还没有待开始的计划段。你可以打开今日计划安排。"
+            : "今天没有可开始的时段了。可以在今日计划查看或调整安排。");
 
     private static string FormatBlock(StudyBlock block) =>
         $"{block.StartMinute / 60:00}:{block.StartMinute % 60:00}  {block.Title} · {block.Minutes} 分钟";
@@ -165,8 +181,20 @@ public partial class StudyPetChatWindow : Window
                     throw new ArgumentException($"请写一行要记住的偏好，最多 {StudyAssistantSettings.MaxPreferenceLength} 字。");
                 SetPreference(preference);
             }
-            else if (kind == PetMessageKind.Next)
-                ShowReply(_study.Next is { } next ? "下一项是 " + FormatBlock(next) : "今天还没有待开始的计划段。你可以打开今日计划手动安排。");
+            else if (kind == PetMessageKind.Remaining && _study.CurrentTimer is { } timer)
+            {
+                string activity = timer.IsBreak ? "本次休息" : timer.Title is { } title ? $"专注「{title}」" : "本轮专注";
+                int seconds = (int)Math.Ceiling(timer.Remaining.TotalSeconds);
+                string time = seconds < 60 ? $"{seconds} 秒" : seconds % 60 == 0
+                    ? $"{seconds / 60} 分钟" : $"{seconds / 60} 分 {seconds % 60} 秒";
+                ShowReply(seconds == 0 ? $"{activity}的时间到了。" :
+                    $"{activity}{(timer.IsPaused ? "已暂停" : "进行中")}，还剩 {time}。");
+            }
+            else if (kind is PetMessageKind.Next or PetMessageKind.Remaining)
+            {
+                RenderStudy();
+                ShowReply(DescribeRecommendation(_study.Recommendation));
+            }
             else if (kind == PetMessageKind.Plan)
             {
                 reply = AddBubble("正在拟定学习计划…");
@@ -194,7 +222,7 @@ public partial class StudyPetChatWindow : Window
                 reply = AddBubble("…");
                 var turns = _history.Append(("user", input)).ToArray();
                 string context = StudyPetIntent.NeedsStudyContext(input)
-                    ? "今天已采用的计划：" + string.Join("；", _study.Current.Blocks.Select(block =>
+                    ? DescribeRecommendation(_study.Recommendation) + "\n今天已采用的计划：" + string.Join("；", _study.Current.Blocks.Select(block =>
                         FormatBlock(block) + (block.HasStarted ? "（已开始过）" : ""))) : string.Empty;
                 bool hasText = false;
                 string answer = await _client.ChatAsync(turns, context, delta =>
@@ -293,9 +321,9 @@ public partial class StudyPetChatWindow : Window
         {
             var shown = _displayedNext;
             _study.RefreshDay();
-            if (shown is null || shown != _study.Next || !_study.StartBlock(shown.Id))
+            if (shown?.Block is not { } block || !_study.StartRecommended(shown, allowEarlyStart: true))
                 AddBubble(_study.Error ?? "这一项暂时不能开始，请查看当前计时和今日计划。");
-            else AddBubble("已开始 · " + shown.Title);
+            else AddBubble("已开始 · " + block.Title);
             RenderStudy();
         }
         catch (Exception ex) when (IsExpected(ex)) { AddBubble(ex.Message); }
@@ -311,17 +339,23 @@ public partial class StudyPetChatWindow : Window
     private void OpenPlan_Click(object sender, RoutedEventArgs e) => _openPlan();
 }
 
-internal enum PetMessageKind { Chat, Plan, Next, Remember }
+internal enum PetMessageKind { Chat, Plan, Next, Remaining, Remember }
 
 internal static class StudyPetIntent
 {
     private static readonly string[] RememberPrefixes = ["请帮我记住", "帮我记住", "请记住", "记住", "记一下我的偏好"];
+    private static readonly string[] LatePrefixes = ["我迟到了", "迟到了", "我来晚了", "来晚了"];
 
     internal static PetMessageKind Classify(string input)
     {
         var text = input.Trim().TrimEnd('?', '？', '。', '！', '!');
         if (RememberPrefixes.Any(word => text.StartsWith(word, StringComparison.Ordinal))) return PetMessageKind.Remember;
-        if (text is "下一项" or "下一项是什么" or "下一项是什么任务" or "接下来学什么" or "接下来做什么" or "下一个任务是什么")
+        var late = LatePrefixes.FirstOrDefault(word => text.StartsWith(word, StringComparison.Ordinal));
+        var question = late is null ? text : text[late.Length..].TrimStart('，', ',', '。', '；', ';', ' ', '：', ':');
+        if (question is "还剩几分钟" or "还剩多久" or "还有几分钟" or "还有多久" or "这一项还剩多久" or "这轮还剩多久")
+            return PetMessageKind.Remaining;
+        if ((late is not null && question is ("" or "怎么办")) || question is "下一项" or "下一项是什么" or
+            "下一项是什么任务" or "接下来学什么" or "接下来做什么" or "下一个任务是什么" or "现在学什么" or "现在该学什么")
             return PetMessageKind.Next;
         if (new[] { "帮我排", "排个", "重排", "排学习", "排一下", "安排学习", "调整计划", "改一下计划",
                 "帮我安排", "只能学到", "改排" }.Any(text.Contains))

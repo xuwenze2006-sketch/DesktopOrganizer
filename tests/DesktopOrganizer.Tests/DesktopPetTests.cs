@@ -1907,14 +1907,15 @@ public sealed class DesktopPetTests
     internal sealed class Fixture : IDisposable
     {
         private const BindingFlags Private = BindingFlags.NonPublic | BindingFlags.Instance;
-        public MainWindow Window { get; } = new(false, _ => { });
+        public MainWindow Window { get; }
         public DesktopPetWidget Pet => Window.DesktopPet;
         public AppLayoutData Layout => Field<AppLayoutData>("_appLayout");
         public DesktopGeometry Geometry { get; } = new([Monitor("PRIMARY", new Rect(0, 0, 1000, 700), true)]);
         private readonly OffscreenSource _source;
 
-        public Fixture()
+        public Fixture(TimeProvider? clock = null)
         {
+            Window = new(false, _ => { }, focusTimeProvider: clock);
             Window.Content = null;
             Window.ControlPanel.Visibility = Visibility.Collapsed;
             Window.ControlPanelRestoreButton.Visibility = Visibility.Collapsed;

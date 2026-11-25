@@ -12,7 +12,7 @@ internal partial class DailyStudyPlanView : UserControl, IDisposable
     private CancellationTokenSource? _request;
     private bool _buildingOffline;
     private bool _adjustingRequest;
-    private StudyBlock? _shownNext;
+    private StudyRecommendation? _shownNext;
     private DailyStudyPlan? _windowsBase;
     private DailyStudyPlan? _editorBase;
     private string? _editingId;
@@ -74,7 +74,7 @@ internal partial class DailyStudyPlanView : UserControl, IDisposable
             WindowsSummary.Text = windows.Replace('-', '–');
             TimelineHeading.Text = plan.Windows.Length > 0 && plan.Windows.All(w => w.StartMinute >= 18 * 60) ? "晚间安排" : "今日安排";
             ReloadWindowsButton.IsEnabled = _windowsBase is not null;
-            RefreshTimeline(plan, draft ? null : _study.Next);
+            RefreshTimeline(plan, draft ? null : _study.Recommendation.Block);
             if (draft)
             {
                 int restCount = plan.Blocks.Count(b => b.IsBreak);
@@ -127,7 +127,8 @@ internal partial class DailyStudyPlanView : UserControl, IDisposable
     internal void RefreshStartActions()
     {
         if (_disposed) return;
-        var next = _study.Next;
+        var recommendation = _study.Recommendation;
+        var next = recommendation.Block;
         bool idle = _request is null && !_buildingOffline;
         bool hasPlan = _study.Draft is not null || _study.Current.Revision > 0;
         bool compose = !hasPlan || _adjustingRequest || _study.PendingQuestion is not null || _request is not null;
@@ -144,18 +145,15 @@ internal partial class DailyStudyPlanView : UserControl, IDisposable
         GenerateButton.Visibility = _request is null && compose ? Visibility.Visible : Visibility.Collapsed;
         GenerateButton.IsEnabled = RegenerateButton.IsEnabled = idle && fieldsSaved;
         AdoptButton.IsEnabled = apply && idle && fieldsSaved;
-        StartNextButton.IsEnabled = showStart && next is not null && canStart;
+        StartNextButton.IsEnabled = showStart && next is not null && recommendation.Minutes > 0 && canStart;
         StartButton.IsEnabled = canStart && Selected is { } selected && !selected.HasStarted;
-        if (_shownNext != next)
-        {
-            _shownNext = next;
-            // A task can also be completed from the Tasks tab while this day remains open.
-            if (!_rendering && _study.Draft is null) RefreshTimeline(_study.Current, next);
-        }
-        if (showStart) ShowCurrentOrNext(next);
+        var previousBlock = _shownNext?.Block;
+        _shownNext = recommendation;
+        if (previousBlock != next && !_rendering && _study.Draft is null) RefreshTimeline(_study.Current, next);
+        if (showStart) ShowCurrentOrNext(recommendation);
     }
 
-    private void ShowCurrentOrNext(StudyBlock? next)
+    private void ShowCurrentOrNext(StudyRecommendation recommendation)
     {
         var clock = _focus.Countdown;
         if (clock.State is FocusCountdownState.Running or FocusCountdownState.Paused)
@@ -166,12 +164,21 @@ internal partial class DailyStudyPlanView : UserControl, IDisposable
             HeroDetail.Text = $"剩余 {clock.DisplayTime}";
             StartNextButton.Content = paused ? "已暂停" : "计时中";
         }
+        else if (recommendation.Block is { } next)
+        {
+            HeroLabel.Text = recommendation.IsCurrent ? "当前时段" : "下一项";
+            NextBlockText.Text = next.Title;
+            HeroDetail.Text = $"计划 {Clock(next.StartMinute)}–{Clock(next.StartMinute + next.Minutes)} · {StudyRecommendationText.StartDuration(recommendation)}";
+            StartNextButton.Content = "开始下一项";
+        }
         else
         {
-            HeroLabel.Text = next is null ? "今日计划" : "下一项";
-            NextBlockText.Text = next?.Title ?? "暂无待开始的时段";
-            HeroDetail.Text = next is null ? "可调整计划或添加时段。" : $"计划 {Clock(next.StartMinute)}–{Clock(next.StartMinute + next.Minutes)} · {next.Minutes} 分钟";
-            StartNextButton.Content = next is null ? "暂无下一项" : "开始下一项";
+            HeroLabel.Text = "今日计划";
+            NextBlockText.Text = "暂无待开始的时段";
+            HeroDetail.Text = recommendation.MissedStudyCount > 0
+                ? $"有 {recommendation.MissedStudyCount} 段学习已错过，可在时间轴选中补学。"
+                : "可调整计划或添加时段。";
+            StartNextButton.Content = "暂无下一项";
         }
     }
 
@@ -516,7 +523,7 @@ internal partial class DailyStudyPlanView : UserControl, IDisposable
         CheckPendingFields();
         CheckBase(null);
         if (_study.Draft is not null || Selected is not { } block) return;
-        Start(block);
+        if (!_study.StartBlock(block.Id)) throw new InvalidOperationException(_study.Error ?? "当前无法开始，请先结束正在进行的计时。");
     });
 
     private void StartNext_Click(object sender, RoutedEventArgs e) => Run(() =>
@@ -524,14 +531,9 @@ internal partial class DailyStudyPlanView : UserControl, IDisposable
         CheckPendingFields();
         var shown = _shownNext;
         CheckBase(null);
-        if (shown is null || shown != _study.Next || _study.Draft is not null) return;
-        Start(shown);
+        if (shown?.Block is null || _study.Draft is not null) return;
+        if (!_study.StartRecommended(shown, allowEarlyStart: true)) _message = _study.Error ?? "当前无法开始，请核对更新后的时段。";
     });
-
-    private void Start(StudyBlock block)
-    {
-        if (!_study.StartBlock(block.Id)) throw new InvalidOperationException(_study.Error ?? "当前无法开始，请先结束正在进行的计时。");
-    }
 
     private void Adopt_Click(object sender, RoutedEventArgs e) => Run(() =>
     {

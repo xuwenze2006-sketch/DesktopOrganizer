@@ -180,8 +180,10 @@ namespace DesktopOrganizer
         private void HealthMonitorTimer_Tick(object? sender, EventArgs e)
         {
             _studyDay.RefreshDay();
-            RefreshStudyReminder();
-            RefreshDesktopAgenda();
+            if (_studyReminderWindow is null) RefreshStudyReminder();
+            RenderStudyNext();
+            if (_focusWorkbench?.TodayPlanTab is { IsSelected: true, Content: DailyStudyPlanView plan }) plan.RefreshStartActions();
+            _studyChat?.RefreshRecommendation();
             DateTime now = DateTime.UtcNow;
             TimeSpan expected = _healthMonitorTimer.Interval;
             TimeSpan elapsed = now - _lastHealthTickUtc;

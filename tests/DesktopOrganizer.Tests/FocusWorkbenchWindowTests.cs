@@ -72,6 +72,58 @@ public sealed class FocusWorkbenchWindowTests
     }
 
     [STATestMethod]
+    public void TodayPlan_StaleUpcomingButtonShowsCurrentDurationBeforeStarting()
+    {
+        using var test = new WorkbenchTest(withPlan: true);
+        test.Window.OpenTodayPlan();
+        var view = (DailyStudyPlanView)test.Window.TodayPlanTab.Content;
+        var study = test.Study!;
+        study.ReplaceDraft(study.Current with
+        {
+            Windows = [new(510, 535)],
+            Blocks = [new("read", "读文献", 510, 25)]
+        });
+        test.Click(view.AdoptButton);
+        Assert.AreEqual("下一项", view.HeroLabel.Text);
+
+        test.Clock.Advance(TimeSpan.FromMinutes(35) + TimeSpan.FromSeconds(15));
+        test.Click(view.StartNextButton);
+        Assert.AreEqual(FocusCountdownState.Idle, test.Controller.Countdown.State);
+        Assert.AreEqual("当前时段", view.HeroLabel.Text);
+        StringAssert.Contains(view.HeroDetail.Text, "剩余 19 分钟");
+        test.Click(view.StartNextButton);
+        Assert.AreEqual("read", test.Controller.Active!.PlanBlockId);
+        Assert.AreEqual(TimeSpan.FromMinutes(19), test.Controller.Countdown.Duration);
+    }
+
+    [STATestMethod]
+    public void TodayPlan_LastPartialMinuteCannotStartButMissedBlockCanBeSelectedForFullReview()
+    {
+        using var test = new WorkbenchTest(withPlan: true);
+        test.Window.OpenTodayPlan();
+        var view = (DailyStudyPlanView)test.Window.TodayPlanTab.Content;
+        var study = test.Study!;
+        study.ReplaceDraft(study.Current with
+        {
+            Windows = [new(480, 505)],
+            Blocks = [new("practice", "做练习", 480, 25)]
+        });
+        test.Click(view.AdoptButton);
+        test.Clock.Advance(TimeSpan.FromMinutes(24) + TimeSpan.FromSeconds(1));
+        view.RefreshStartActions();
+        StringAssert.Contains(view.HeroDetail.Text, "不足 1 分钟");
+        Assert.IsFalse(view.StartNextButton.IsEnabled);
+
+        test.Clock.Advance(TimeSpan.FromMinutes(1));
+        view.RefreshStartActions();
+        StringAssert.Contains(view.HeroDetail.Text, "1 段学习已错过");
+        view.BlockList.SelectedIndex = 0;
+        test.Click(view.StartButton);
+        Assert.AreEqual("practice", test.Controller.Active!.PlanBlockId);
+        Assert.AreEqual(TimeSpan.FromMinutes(25), test.Controller.Countdown.Duration);
+    }
+
+    [STATestMethod]
     public void TodayPlan_LongTimelineScrollsAsOneListAndKeepsTheNextActionInPlace()
     {
         using var test = new WorkbenchTest(withPlan: true);
@@ -580,15 +632,15 @@ public sealed class FocusWorkbenchWindowTests
         public FocusWorkspaceController Controller { get; }
         public FocusWorkbenchWindow Window { get; }
         public StudyDayCoordinator? Study { get; }
+        public ManualFocusTimeProvider Clock { get; } = new();
         public WorkbenchTest(IFocusWorkspaceStore? store = null, bool withPlan = false, DailyStudyPlanStore? plans = null)
         {
             SynchronizationContext.SetSynchronizationContext(new DispatcherSynchronizationContext(Dispatcher.CurrentDispatcher));
-            var clock = new ManualFocusTimeProvider();
-            Controller = new(new FocusCountdown(clock), store ?? new MemoryFocusWorkspaceStore(), clock);
+            Controller = new(new FocusCountdown(Clock), store ?? new MemoryFocusWorkspaceStore(), Clock);
             if (withPlan)
             {
                 var settings = new StudyAssistantSettings(null);
-                Study = new(Controller, plans ?? new DailyStudyPlanStore(null), new StudyAssistantClient(settings), settings, clock);
+                Study = new(Controller, plans ?? new DailyStudyPlanStore(null), new StudyAssistantClient(settings), settings, Clock);
             }
             Window = new(Controller, _ => Confirm, study: Study);
             Wait(Window.PendingAction);

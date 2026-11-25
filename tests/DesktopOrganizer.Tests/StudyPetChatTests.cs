@@ -12,6 +12,13 @@ public sealed class StudyPetChatTests
 {
     [TestMethod]
     [DataRow("下一项是什么？", "Next")]
+    [DataRow("我迟到了怎么办？", "Next")]
+    [DataRow("我迟到了，现在学什么？", "Next")]
+    [DataRow("来晚了，接下来做什么？", "Next")]
+    [DataRow("我迟到了，帮我重排学习计划", "Plan")]
+    [DataRow("我迟到了，你觉得怎么跟老师解释？", "Chat")]
+    [DataRow("还剩几分钟？", "Remaining")]
+    [DataRow("上课迟到了怎么跟老师说？", "Chat")]
     [DataRow("记住我喜欢45分钟一轮", "Remember")]
     [DataRow("今晚只有90分钟，先做物理", "Plan")]
     [DataRow("下午三点到四点，晚上八点到九点半", "Plan")]
@@ -115,6 +122,78 @@ public sealed class StudyPetChatTests
     }
 
     [STATestMethod]
+    public void LateQuestionInTheBubbleUsesTheCurrentSlotAndOnlyItsRemainingTime()
+    {
+        using var fixture = new ChatFixture();
+        var missed = new StudyBlock("old", "听写", 450, 15);
+        var current = new StudyBlock("current", "英语跟读", 470, 25);
+        fixture.Study.ReplaceDraft(fixture.Study.Current with
+        {
+            Windows = [new(450, 495)],
+            Blocks = [missed, current]
+        });
+        fixture.Study.Adopt();
+        fixture.Window.SetBubbleMode(true);
+        fixture.Send("我迟到了，现在学什么？");
+        StringAssert.Contains(fixture.LastBubble, "英语跟读");
+        StringAssert.Contains(fixture.LastBubble, "15 分钟");
+        Assert.AreEqual(fixture.LastBubble, fixture.Window.CompactReply.Text);
+        Assert.IsNull(fixture.Focus.Active);
+        fixture.Window.SetBubbleMode(false);
+        Click(fixture.Window.StartNextButton);
+        Assert.AreEqual(current.Id, fixture.Focus.Active?.PlanBlockId);
+        Assert.AreEqual(15, fixture.Focus.Active?.PlannedMinutes);
+        Assert.IsFalse(fixture.Study.Current.Blocks.Single(b => b.Id == missed.Id).HasStarted);
+        Assert.IsEmpty(fixture.Handler.Requests);
+    }
+
+    [STATestMethod]
+    public void NoRemainingSlotIsReportedWithoutOfferingAnExpiredStart()
+    {
+        using var fixture = new ChatFixture();
+        fixture.Study.ReplaceDraft(fixture.Study.Current with
+        {
+            Windows = [new(450, 475)],
+            Blocks = [new("old", "听写", 450, 25)]
+        });
+        fixture.Study.Adopt();
+        fixture.Send("下一项是什么？");
+        StringAssert.Contains(fixture.LastBubble, "今日计划");
+        Assert.AreEqual(Visibility.Collapsed, fixture.Window.StartNextButton.Visibility);
+        Assert.IsNull(fixture.Focus.Active);
+    }
+
+    [STATestMethod]
+    [DataRow(false)]
+    [DataRow(true)]
+    public void RemainingTimeUsesTheLiveTimerAndKeepsPausedTimeFixed(bool isBreak)
+    {
+        using var fixture = new ChatFixture();
+        fixture.Settings.SaveConnection("deepseek-flash", "offline-test-key");
+        var first = new StudyBlock("active", "听力练习", 480, 10, isBreak);
+        var future = new StudyBlock("future", "下一段阅读", 490, 15);
+        fixture.Study.ReplaceDraft(fixture.Study.Current with
+        {
+            Windows = [new(480, 505)], Blocks = [first, future]
+        });
+        fixture.Study.Adopt();
+        Assert.IsTrue(fixture.Study.StartRecommended(fixture.Study.Recommendation));
+        fixture.Clock.Advance(TimeSpan.FromSeconds(74));
+        fixture.Send("还剩几分钟？");
+        StringAssert.Contains(fixture.LastBubble, isBreak ? "休息" : first.Title);
+        StringAssert.Contains(fixture.LastBubble, "8 分 46 秒");
+        Assert.IsFalse(fixture.LastBubble.Contains(future.Title, StringComparison.Ordinal));
+        Assert.AreEqual(FocusCountdownState.Running, fixture.Focus.Countdown.State);
+        fixture.Focus.PauseOrResume();
+        fixture.Clock.Advance(TimeSpan.FromMinutes(5));
+        fixture.Send("还剩多久？");
+        StringAssert.Contains(fixture.LastBubble, "已暂停");
+        StringAssert.Contains(fixture.LastBubble, "8 分 46 秒");
+        Assert.AreEqual(FocusCountdownState.Paused, fixture.Focus.Countdown.State);
+        Assert.IsEmpty(fixture.Handler.Requests);
+    }
+
+    [STATestMethod]
     public void ChatStreamsOneReplyAndLetsAnExplicitGestureOverrideTheSpeakingMotion()
     {
         using var fixture = new ChatFixture();
@@ -195,6 +274,7 @@ public sealed class StudyPetChatTests
         private readonly HttpClient _http;
         private readonly StudyAssistantClient _client;
         public readonly StudyAssistantSettings Settings = new(null);
+        public readonly ManualFocusTimeProvider Clock = new();
         public readonly FakeHandler Handler = new();
         public readonly List<string> Reactions = [];
         public FocusWorkspaceController Focus { get; }
@@ -205,12 +285,11 @@ public sealed class StudyPetChatTests
         public ChatFixture()
         {
             SynchronizationContext.SetSynchronizationContext(new DispatcherSynchronizationContext());
-            var clock = new ManualFocusTimeProvider();
             _http = new HttpClient(Handler);
-            _client = new(Settings, _http, clock);
-            Focus = new(new FocusCountdown(clock), new MemoryFocusWorkspaceStore(), clock);
+            _client = new(Settings, _http, Clock);
+            Focus = new(new FocusCountdown(Clock), new MemoryFocusWorkspaceStore(), Clock);
             Wait(Focus.InitializeAsync());
-            Study = new(Focus, new DailyStudyPlanStore(null), _client, Settings, clock);
+            Study = new(Focus, new DailyStudyPlanStore(null), _client, Settings, Clock);
             Window = MakeWindow();
         }
 

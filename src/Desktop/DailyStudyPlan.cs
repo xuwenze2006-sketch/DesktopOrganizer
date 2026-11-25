@@ -7,6 +7,9 @@ internal sealed record StudyBlock(string Id, string Title, int StartMinute, int 
 {
     public bool HasStarted { get; init; }
     public bool StartPending { get; init; }
+
+    public bool CanStart(IReadOnlyList<FocusTaskItem> tasks) =>
+        !HasStarted && (TaskId is null || tasks.Any(task => task.Id == TaskId && !task.IsCompleted));
 }
 
 internal sealed record DailyStudyPlan(DateOnly Date, long Revision, StudyWindow[] Windows,
@@ -40,7 +43,7 @@ internal static class DailyStudyPlanner
     public static DailyStudyPlan Build(DateOnly date, long revision, IReadOnlyList<StudyWindow> windows,
         IReadOnlyList<FocusTaskItem> tasks, int focusMinutes, int restMinutes, IReadOnlyList<StudyBlock> locked,
         int earliestMinute = 0, IReadOnlyList<FocusSessionRecord>? history = null, string? activeBlockId = null,
-        IReadOnlySet<string>? prioritizedTaskIds = null)
+        IReadOnlySet<string>? prioritizedTaskIds = null, int? activeMinutes = null)
     {
         if (focusMinutes is < 1 or > 180 || restMinutes is < 1 or > 180)
             throw new InvalidDataException("专注和休息时长须为 1 到 180 分钟。");
@@ -52,7 +55,7 @@ internal static class DailyStudyPlanner
         // Changing this evening's availability must not invalidate an earlier, recorded block.
         var coverage = MergeCoverage(windows.Concat(blocks.Select(block =>
             new StudyWindow(block.StartMinute, block.StartMinute + block.Minutes))));
-        var reserved = UsedTaskMinutes(date, locked, history, activeBlockId);
+        var reserved = UsedTaskMinutes(date, locked, history, activeBlockId, activeMinutes);
         var queue = tasks.Where(task => !task.IsCompleted)
             .OrderByDescending(task => prioritizedTaskIds?.Contains(task.Id) == true)
             .ThenByDescending(task => task.Priority)
@@ -95,13 +98,13 @@ internal static class DailyStudyPlanner
     }
 
     private static Dictionary<string, int> UsedTaskMinutes(DateOnly date, IReadOnlyList<StudyBlock> locked,
-        IReadOnlyList<FocusSessionRecord>? history, string? activeBlockId)
+        IReadOnlyList<FocusSessionRecord>? history, string? activeBlockId, int? activeMinutes)
     {
         var byId = locked.Where(block => !block.IsBreak && block.TaskId is not null)
             .ToDictionary(block => block.Id, StringComparer.Ordinal);
         var ticks = new Dictionary<string, long>(StringComparer.Ordinal);
         if (activeBlockId is not null && byId.TryGetValue(activeBlockId, out var active))
-            ticks[active.TaskId!] = active.Minutes * TimeSpan.TicksPerMinute;
+            ticks[active.TaskId!] = (activeMinutes ?? active.Minutes) * TimeSpan.TicksPerMinute;
 
         var seen = new HashSet<string>(StringComparer.Ordinal);
         foreach (var row in history ?? [])

@@ -10,6 +10,18 @@ internal partial class DesktopAgendaView : UserControl
     public DesktopAgendaView() => InitializeComponent();
 
     internal event Action? OpenPlanRequested;
+    internal event Action? StartSuggestedRequested;
+
+    internal void RenderGuidance(string? message, string? startLabel)
+    {
+        bool hasMessage = !string.IsNullOrWhiteSpace(message);
+        bool canStart = !string.IsNullOrWhiteSpace(startLabel);
+        GuidanceText.Text = message ?? string.Empty;
+        GuidanceText.Visibility = hasMessage ? Visibility.Visible : Visibility.Collapsed;
+        StartSuggestedButton.Content = startLabel;
+        StartSuggestedButton.Visibility = canStart ? Visibility.Visible : Visibility.Collapsed;
+        GuidancePanel.Visibility = hasMessage || canStart ? Visibility.Visible : Visibility.Collapsed;
+    }
 
     internal void Render(DesktopAgendaSnapshot snapshot)
     {
@@ -42,4 +54,10 @@ internal partial class DesktopAgendaView : UserControl
     }
 
     private void OpenPlan_Click(object sender, RoutedEventArgs e) => OpenPlanRequested?.Invoke();
+
+    private void StartSuggested_Click(object sender, RoutedEventArgs e)
+    {
+        if (StartSuggestedButton.Visibility == Visibility.Visible && StartSuggestedButton.IsEnabled)
+            StartSuggestedRequested?.Invoke();
+    }
 }

@@ -19,7 +19,7 @@ internal sealed partial class StudyAssistantClient
         重排只调整剩余安排。仅在缺少目标和可选待办，或关键约束确实不足以拟定草稿时，
         返回 {"question":"只问仍然缺少的具体信息"}，不要重复询问用户已给出的起点、目标或时长。
         绝不重新排进过去的时间或占用 locked 时段。按 settled 的实际投入扣除已用时间；
-        activeBlockId 对应的活动轮次已预留。结合 focusMinutes 和 restMinutes 建议节奏。
+        activeBlockId 对应的活动轮次已预留 activeMinutes 分钟，晚开始时可能短于原时段。结合 focusMinutes 和 restMinutes 建议节奏。
         返回格式示例：{"windows":[{"startMinute":1140,"endMinute":1200}],"blocks":[{"title":"复习物理","startMinute":1140,"minutes":45,"isBreak":false,"taskId":"已有任务ID"}],"unscheduled":["未排完的任务"]}。
         完整草稿必须有 windows、blocks、unscheduled 三个数组，每段都要给布尔字段 isBreak。
         全天用本地 0 至1440分钟表示。blocks 只列未开始的学习与休息项，每项1到180分钟。
@@ -41,7 +41,7 @@ internal sealed partial class StudyAssistantClient
     internal async Task<DailyStudyPlan> ProposeAsync(string request, DailyStudyPlan current,
         IReadOnlyList<FocusTaskItem> tasks, IReadOnlyList<StudyBlock> locked, CancellationToken token,
         IReadOnlyList<FocusSessionRecord>? history = null, string? activeBlockId = null,
-        int focusMinutes = 25, int restMinutes = 5, StudyPlanClarification? clarification = null)
+        int focusMinutes = 25, int restMinutes = 5, StudyPlanClarification? clarification = null, int? activeMinutes = null)
     {
         token.ThrowIfCancellationRequested();
         if (string.IsNullOrWhiteSpace(request) || request.Length > 4000)
@@ -61,7 +61,7 @@ internal sealed partial class StudyAssistantClient
         var data = new
         {
             request, date = current.Date, localTime = now.ToString("HH:mm"), parsedWindows = parsed ? windows : null,
-            current, locked, settled, activeBlockId, focusMinutes, restMinutes, clarification,
+            current, locked, settled, activeBlockId, activeMinutes, focusMinutes, restMinutes, clarification,
             tasks = candidates.Select(t => new { t.Id, t.Title, t.Priority, t.DueDate, t.EstimatedMinutes }),
             preferences = _settings.Preferences
         };

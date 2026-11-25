@@ -15,13 +15,18 @@ public partial class MainWindow
             if (failure.Reminder == due && _focusClock.GetUtcNow() < failure.RetryAt) return;
             _reminderRetry = null;
         }
-        if (due == _shownStudyReminder) return;
+        if (due == _shownStudyReminder)
+        {
+            _studyReminderWindow?.UpdateRecommendation(_studyDay.Recommendation);
+            return;
+        }
         CloseStudyReminder();
         if (due is null) return;
 
         try
         {
             var window = new StudyReminderWindow(due.Block, _appLayout.DesktopPet.CharacterId);
+            window.UpdateRecommendation(_studyDay.Recommendation);
             StudyReminderScreen.Place(window, this, _desktopGeometry, GetDesktopPetPosition(),
                 _desktopWindowHandle, _desktopHostHandle);
             _shownStudyReminder = due;
@@ -57,7 +62,7 @@ public partial class MainWindow
         if (_isClosing || _isSafeModeActive || _focusTimerDisposed) return;
         try
         {
-            if (!_studyDay.RespondToReminder(shown, window.Choice))
+            if (!_studyDay.RespondToReminder(shown, window.Choice, window.DisplayedRecommendation))
                 StatusText.Text = "学习时段已更新，请查看当前安排。";
             RefreshStudyReminder();
         }
