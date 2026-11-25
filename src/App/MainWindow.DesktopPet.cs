@@ -5,6 +5,7 @@ namespace DesktopOrganizer
         private bool _isDesktopPetDragging;
         private bool _desktopPetDragMoved;
         private bool _desktopPetDragCharacter;
+        private bool _desktopPetPressDuringHighFive;
         private Point _desktopPetDragStartMouse;
         private Point _desktopPetDragStartPosition;
         private bool _alternateTouchReply;
@@ -279,6 +280,7 @@ namespace DesktopOrganizer
             }
             DesktopPet.SetActive(visible);
             DesktopPet.Visibility = visible ? Visibility.Visible : Visibility.Collapsed;
+            if (visible) DesktopPet.SetStudyPose(_focusCountdown.State, _focusCountdown.IsBreak);
         }
 
         private Point GetDesktopPetPosition() => new(DesktopPet.Margin.Left, DesktopPet.Margin.Top);
@@ -325,6 +327,7 @@ namespace DesktopOrganizer
             _desktopPetDragStartPosition = GetDesktopPetPosition();
             _desktopPetDragMoved = false;
             _desktopPetDragCharacter = DesktopPet.ContainsCharacterPoint(e.GetPosition(DesktopPet));
+            _desktopPetPressDuringHighFive = _studyChat?.HasHighFiveInvitation == true || DesktopPet.IsAwaitingHighFive;
             _isDesktopPetDragging = Mouse.Capture(DesktopPet, CaptureMode.Element);
             if (_isDesktopPetDragging)
             {
@@ -350,9 +353,23 @@ namespace DesktopOrganizer
         {
             if (!_isDesktopPetDragging) return;
             bool tapped = !_desktopPetDragMoved && _desktopPetDragCharacter;
+            bool invitationWasReleased = _desktopPetPressDuringHighFive && !DesktopPet.IsAwaitingHighFive;
+            Point point = e.GetPosition(DesktopPet);
             CompleteDesktopPetDrag(commit: true);
-            if (tapped) TouchDesktopPet(openInput: true);
+            if (tapped && !invitationWasReleased) TapDesktopPet(point);
             e.Handled = true;
+        }
+
+        private void TapDesktopPet(Point point)
+        {
+            if (DesktopPet.TryHighFive(point))
+            {
+                bool delivered = _studyChat?.FinishHighFive(true) == true;
+                if (!delivered || _studyChat is { IsVisible: false, IsBubbleMode: true })
+                    ShowPetSpeech(CurrentPetPersonality.HighFiveResult(true));
+                return;
+            }
+            if (_studyChat?.HasHighFiveInvitation != true) TouchDesktopPet(openInput: true);
         }
 
         private void DesktopPet_LostMouseCapture(object sender, MouseEventArgs e) =>
@@ -365,6 +382,7 @@ namespace DesktopOrganizer
             _isDesktopPetDragging = false;
             _desktopPetDragMoved = false;
             _desktopPetDragCharacter = false;
+            _desktopPetPressDuringHighFive = false;
             if (!commit)
                 SetDesktopPetPosition(_desktopPetDragStartPosition.X, _desktopPetDragStartPosition.Y, updateLayout: false);
             if (ReferenceEquals(Mouse.Captured, DesktopPet)) Mouse.Capture(null);

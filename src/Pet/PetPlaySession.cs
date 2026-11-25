@@ -1,6 +1,6 @@
 namespace DesktopOrganizer;
 
-internal readonly record struct PetPlayReply(string Text, string Motion);
+internal readonly record struct PetPlayReply(string Text, string Motion, bool OffersHighFive = false);
 
 internal sealed class PetPlaySession(Random? random = null)
 {
@@ -29,7 +29,7 @@ internal sealed class PetPlaySession(Random? random = null)
         switch (command)
         {
             case "击掌" or "击个掌" or "和我击掌":
-                reply = new(Voice(temperament, "把手伸过来。啪，我们是一队的。", "啪！这一掌有回声。", "击掌。搭档就位。"), "wave");
+                reply = new(Voice(temperament, "把手伸过来。啪，我们是一队的。", "啪！这一掌有回声。", "击掌。搭档就位。"), "wave", OffersHighFive: true);
                 return true;
             case "抽休息签" or "抽一张休息签" or "抽个休息签" or "休息签":
                 int card = _random.Next(_lastBreakCard < 0 ? BreakCards.Length : BreakCards.Length - 1);

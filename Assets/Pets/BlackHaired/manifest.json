@@ -2,6 +2,93 @@
   "cellSize": 256,
   "columns": 4,
   "clips": {
+    "readOpen": {
+      "sheet": "study-play.png",
+      "frames": [
+        { "index": 0, "milliseconds": 70 },
+        { "index": 9, "milliseconds": 115 },
+        { "index": 1, "milliseconds": 130 },
+        { "index": 10, "milliseconds": 135 },
+        { "index": 2, "milliseconds": 160 }
+      ]
+    },
+    "readLoop": {
+      "sheet": "study-play.png",
+      "frames": [
+        { "index": 2, "milliseconds": 8000 },
+        { "index": 11, "milliseconds": 145 },
+        { "index": 2, "milliseconds": 5900 }
+      ]
+    },
+    "readTurn": {
+      "sheet": "study-play.png",
+      "frames": [
+        { "index": 2, "milliseconds": 120 },
+        { "index": 3, "milliseconds": 380 },
+        { "index": 2, "milliseconds": 200 }
+      ]
+    },
+    "readPaused": {
+      "sheet": "study-play.png",
+      "frames": [
+        { "index": 4, "milliseconds": 1200 }
+      ]
+    },
+    "readClose": {
+      "sheet": "study-play.png",
+      "frames": [
+        { "index": 4, "milliseconds": 110 },
+        { "index": 10, "milliseconds": 115 },
+        { "index": 1, "milliseconds": 120 },
+        { "index": 12, "milliseconds": 135 },
+        { "index": 0, "milliseconds": 110 }
+      ]
+    },
+    "stretch": {
+      "sheet": "study-play.png",
+      "frames": [
+        { "index": 13, "milliseconds": 170 },
+        { "index": 5, "milliseconds": 640 },
+        { "index": 13, "milliseconds": 180 },
+        { "index": 0, "milliseconds": 180 }
+      ]
+    },
+    "highFiveRaise": {
+      "sheet": "study-play.png",
+      "frames": [
+        { "index": 6, "milliseconds": 160 },
+        { "index": 15, "milliseconds": 155 }
+      ]
+    },
+    "highFivePlayfulRaise": {
+      "sheet": "study-play.png",
+      "frames": [
+        { "index": 14, "milliseconds": 330 },
+        { "index": 6, "milliseconds": 105 },
+        { "index": 15, "milliseconds": 110 }
+      ]
+    },
+    "highFiveHold": {
+      "sheet": "study-play.png",
+      "frames": [
+        { "index": 7, "milliseconds": 4500 }
+      ]
+    },
+    "highFiveHit": {
+      "sheet": "study-play.png",
+      "frames": [
+        { "index": 8, "milliseconds": 225 },
+        { "index": 7, "milliseconds": 85 }
+      ]
+    },
+    "highFiveLower": {
+      "sheet": "study-play.png",
+      "frames": [
+        { "index": 16, "milliseconds": 125 },
+        { "index": 6, "milliseconds": 135 },
+        { "index": 0, "milliseconds": 145 }
+      ]
+    },
     "idle": {
       "sheet": "actions.png",
       "frames": [

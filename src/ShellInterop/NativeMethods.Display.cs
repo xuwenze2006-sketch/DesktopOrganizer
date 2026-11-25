@@ -138,6 +138,10 @@ namespace DesktopOrganizer
             return monitors;
         }
 
+        internal static Rect? GetWindowScreenBounds(IntPtr handle) =>
+            GetWindowRect(handle, out var bounds) && bounds.Right > bounds.Left && bounds.Bottom > bounds.Top
+                ? new Rect(bounds.Left, bounds.Top, bounds.Right - bounds.Left, bounds.Bottom - bounds.Top) : null;
+
         public static bool SetDesktopWindowBounds(
             IntPtr windowHandle,
             int left,

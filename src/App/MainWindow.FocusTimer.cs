@@ -28,7 +28,7 @@ public partial class MainWindow
 
     private void FocusCountdown_Completed()
     {
-        ReactToStudyEvent(_focusCountdown.IsBreak ? "wave" : "touch");
+        ReactToFocusEvent(_focusCountdown.IsBreak ? "wave" : "touch");
         ShowPetSpeech(CurrentPetPersonality.RoundCompleted(_focusCountdown.IsBreak));
         if (FocusSoundToggle.IsChecked == true) PlayFocusSound(SelectedSound(_focusCountdown.IsBreak));
     }
@@ -227,6 +227,7 @@ public partial class MainWindow
         bool completed = state == FocusCountdownState.Completed;
         bool idle = state == FocusCountdownState.Idle;
         bool isBreak = _focusCountdown.IsBreak;
+        DesktopPet.SetStudyPose(state, isBreak);
         if (!active) _focusEndConfirmation = false;
         bool confirmEnd = _focusEndConfirmation;
         string kind = isBreak ? "休息" : "专注";

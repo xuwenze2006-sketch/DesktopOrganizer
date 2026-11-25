@@ -3,6 +3,8 @@ using System.Text.RegularExpressions;
 
 namespace DesktopOrganizer;
 
+internal enum PetHighFiveOffer { Wave, WaitForPalm, Unavailable }
+
 public partial class StudyPetChatWindow : Window
 {
     private readonly StudyDayCoordinator _study;
@@ -19,9 +21,12 @@ public partial class StudyPetChatWindow : Window
     private string? _pendingPreference;
     private string? _awaitedQuestion;
     private bool _closed;
+    private (TextBlock Bubble, PetPersonality Personality)? _highFive;
 
     internal event Action<string>? Replied;
     internal event Action? PersonalitySettingsRequested;
+    internal event Func<PetTemperament, PetHighFiveOffer>? HighFiveRequested;
+    internal bool HasHighFiveInvitation => _highFive.HasValue;
 
     internal StudyPetChatWindow(StudyDayCoordinator study, StudyAssistantClient client,
         StudyAssistantSettings settings, Action openPlan, Action<string> react, Func<PetPersonality>? personality = null)
@@ -41,6 +46,7 @@ public partial class StudyPetChatWindow : Window
         Closed += (_, _) =>
         {
             _closed = true;
+            _highFive = null;
             _study.Changed -= Study_Changed;
             _request?.Cancel();
             _history.Clear();
@@ -174,6 +180,28 @@ public partial class StudyPetChatWindow : Window
     private bool TryPlay(string command, PetPersonality personality)
     {
         if (!_play.TryPlay(command, personality.Temperament, out var reply)) return false;
+        var highFive = reply.OffersHighFive ? HighFiveRequested?.Invoke(personality.Temperament) : null;
+        if (highFive == PetHighFiveOffer.Unavailable)
+        {
+            const string unavailable = "等我在桌面上站稳再碰掌吧。可以先检查桌宠是否显示。";
+            AddBubble(command, mine: true);
+            AddBubble(unavailable);
+            RememberTurn(command, unavailable);
+            return true;
+        }
+        if (highFive == PetHighFiveOffer.WaitForPalm)
+        {
+            if (_highFive is { } pending)
+                BindCompactReply(pending.Bubble);
+            else
+            {
+                string invitation = personality.HighFiveInvitation();
+                AddBubble(command, mine: true);
+                _highFive = (AddBubble(invitation), personality);
+                RememberTurn(command, invitation);
+            }
+            return true;
+        }
         StartRoundItem.Header = _play.CanReplay ? "再来一局" : "猜拳";
         StartRoundItem.Visibility = _play.IsAwaitingMove ? Visibility.Collapsed : Visibility.Visible;
         RockItem.Visibility = ScissorsItem.Visibility = PaperItem.Visibility =
@@ -182,6 +210,19 @@ public partial class StudyPetChatWindow : Window
         AddBubble(command, mine: true);
         RememberTurn(command, reply.Text);
         ShowReply(reply.Text, reaction: reply.Motion);
+        return true;
+    }
+
+    internal bool FinishHighFive(bool hit)
+    {
+        if (_closed || _highFive is not { } pending) return false;
+        _highFive = null;
+        string invitation = pending.Bubble.Text;
+        string result = pending.Personality.HighFiveResult(hit);
+        pending.Bubble.Text = result;
+        int turn = _history.FindLastIndex(message => message.Role == "assistant" && message.Content == invitation);
+        if (turn >= 0) _history[turn] = ("assistant", result);
+        if (hit) Replied?.Invoke(result);
         return true;
     }
 

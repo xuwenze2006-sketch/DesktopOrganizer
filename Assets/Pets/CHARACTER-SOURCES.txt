@@ -51,6 +51,12 @@ v5 的侧身胸肩和动作臂按实际领口、衣摆与腰宽校准，正面�
 原稿、完整提示词、裁切/合成脚本、逐帧 PNG 及离屏控件预览另存
 artifacts/black-wave-drawn-v1，均需单独保留。
 
+黑发伙伴的 study-play.png 以原待机形象为参考，用内置官方图像工具绘制两张
+各八个姿势的透明画稿。图集中保留原待机帧，其余 16 帧经统一比例缩放、
+脚底对齐和裁切后，用于开书、翻页、夹页暂停、合书伸腰和互动击掌。
+同一帧可供多个动作复用。原图、提示词及打包脚本保存在
+artifacts/verification/20261125-study-pet-motions。
+
 粉发伙伴的新版挥手使用内置官方生图重画连续手臂关键姿势，保留原有其他动作。
 运动参考为 Ludo Wave 预览和 Nick Kinteris 的 Hand Waving 动作分析：
 https://ludo.ai/tools/animation-presets/social

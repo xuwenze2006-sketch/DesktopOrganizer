@@ -3,7 +3,7 @@ namespace DesktopOrganizer
     /// <summary>
     /// 共用一个计时器的桌面角色；素材与授权见 ThirdParty。
     /// </summary>
-    public sealed class DesktopPetWidget : FrameworkElement
+    public sealed partial class DesktopPetWidget : FrameworkElement
     {
         internal const double WidgetSize = 112;
         internal const string CatCharacterId = "pixelpaws";
@@ -126,7 +126,12 @@ namespace DesktopOrganizer
             Focusable = false;
             _timer = new DispatcherTimer(DispatcherPriority.Background, Dispatcher);
             _timer.Tick += (_, _) => AdvanceAnimation();
-            IsVisibleChanged += (_, _) => UpdateTimer();
+            IsVisibleChanged += (_, _) =>
+            {
+                if (!IsVisible && (_highFiveInvited || IsCompanionClip(_clipName))) ResetIdle();
+                else if (IsVisible && _active && _clipName == "idle" && StudyRestPose != "idle") StartClip(StudyRestPose);
+                else UpdateTimer();
+            };
         }
 
         internal void SetActive(bool active)
@@ -139,6 +144,8 @@ namespace DesktopOrganizer
 
         private void ResetIdle()
         {
+            DismissHighFive();
+            _stretchAfterClose = false;
             _fallFrame = null;
             _nodStep = -1;
             _idleMilliseconds = 0;
@@ -148,7 +155,7 @@ namespace DesktopOrganizer
             _duoRestCycles = 0;
             _afterWake = "idle";
             _pendingClip = null;
-            _clipName = "idle";
+            _clipName = _active ? StudyRestPose : "idle";
             _sequence = Idle;
             _step = 0;
             InvalidateVisual();
@@ -159,6 +166,8 @@ namespace DesktopOrganizer
         {
             if (_dragging == dragging) return;
             _dragging = dragging;
+            DismissHighFive();
+            _stretchAfterClose = false;
             ResetInteractionPacing();
             _pendingClip = null;
             _afterWake = "idle";
@@ -224,6 +233,13 @@ namespace DesktopOrganizer
                     }
                     return;
                 }
+                if (HoldStudyFrame) return;
+                if (_clipName == "highFiveHold")
+                {
+                    StartClip(CompanionMotionEnabled ? "highFiveLower" : AfterCompanionGesture());
+                    DismissHighFive();
+                    return;
+                }
                 VPetAnimation.Clip clip = VPetAnimation.GetClip(_characterId, _clipName);
                 if (_clipName == "idle") _idleMilliseconds += clip.Milliseconds[_step];
                 if (++_step >= clip.Frames.Length)
@@ -238,6 +254,11 @@ namespace DesktopOrganizer
                         "sleepStart" => "sleepLoop",
                         "sleepLoop" when IsSunsetDuo && _duoAutomaticRest && ++_duoRestCycles >= 2 => "sleepEnd",
                         "sleepEnd" => TakeAfterWake(),
+                        "readOpen" or "readTurn" or "stretch" or "highFiveLower" => AfterCompanionGesture(),
+                        "readLoop" => "readTurn",
+                        "readClose" => FinishClosingBook(),
+                        "highFiveRaise" or "highFivePlayfulRaise" => "highFiveHold",
+                        "highFiveHit" => "highFiveLower",
                         _ => _clipName
                     };
                     if (next == _clipName)
@@ -317,7 +338,7 @@ namespace DesktopOrganizer
         internal void WakeUp()
         {
             if (!_active || _dragging) return;
-            if (UsesClips) RequestClip("idle");
+            if (UsesClips) RequestClip(StudyRestPose);
             else if (ReferenceEquals(_sequence, Sleep)) ResetIdle();
         }
 
@@ -330,6 +351,7 @@ namespace DesktopOrganizer
 
         private void RequestClip(string name)
         {
+            if (!IsHighFiveClip(name)) DismissHighFive();
             ResetInteractionPacing();
             bool custom = _characterId.StartsWith("user-", StringComparison.Ordinal);
             if (_clipName != "idle" && UsesIdleArtwork())
@@ -370,7 +392,7 @@ namespace DesktopOrganizer
 
         private string TakePendingClip()
         {
-            string next = _pendingClip ?? "idle";
+            string next = _pendingClip is null or "idle" ? AfterCompanionGesture() : _pendingClip;
             _pendingClip = null;
             return next;
         }
@@ -379,7 +401,7 @@ namespace DesktopOrganizer
         {
             string next = _afterWake;
             _afterWake = "idle";
-            return next;
+            return next == "idle" ? AfterCompanionGesture() : next;
         }
 
         private void StartClip(string name)
@@ -398,9 +420,10 @@ namespace DesktopOrganizer
             _timer.Stop();
             if (_active && IsVisible && (!_dragging || UsesClips))
             {
+                if (HoldStudyFrame) return;
                 _timer.Interval = _nodStep >= 0 ? TimeSpan.FromMilliseconds(48) : UsesClips
                     ? TimeSpan.FromMilliseconds(_fallFrame is not null ? FallMilliseconds[_step]
-                        : VPetAnimation.GetClip(_characterId, _clipName).Milliseconds[_step])
+                        : CurrentClipDelay())
                     : TimeSpan.FromSeconds(_sequence[_step].Seconds);
                 _timer.Start();
             }

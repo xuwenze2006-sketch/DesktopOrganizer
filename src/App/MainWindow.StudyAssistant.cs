@@ -48,10 +48,17 @@ public partial class MainWindow
     private void StudyRoundStarted(bool isBreak)
     {
         if (!isBreak) _lastFocusMinutes = (int)_focusCountdown.Duration.TotalMinutes;
-        ReactToStudyEvent(isBreak ? "rest" : "wave");
+        ReactToFocusEvent(isBreak ? "rest" : "wave");
         var title = _focusWorkspace.Active?.PlanBlockTitle ?? _focusWorkspace.Active?.TaskTitle;
         int minutes = (int)_focusCountdown.Duration.TotalMinutes;
         ShowPetSpeech(CurrentPetPersonality.RoundStarted(isBreak, minutes, title));
+    }
+
+    private void ReactToFocusEvent(string fallback)
+    {
+        if (DesktopPet.SupportsStudyCompanion && (!_focusCountdown.IsBreak || DesktopPet.IsHighFiveInProgress))
+            DesktopPet.SetStudyPose(_focusCountdown.State, _focusCountdown.IsBreak);
+        else ReactToStudyEvent(fallback);
     }
 
     private void ReactToStudyEvent(string action)
@@ -122,6 +129,20 @@ public partial class MainWindow
         if (!_isAttachedToDesktop) chat.Owner = this;
         chat.ExpandRequested += () => OpenPetChat(bubble: false);
         chat.PersonalitySettingsRequested += () => OpenStudySettings(true);
+        chat.HighFiveRequested += temperament =>
+        {
+            if (!DesktopPet.SupportsStudyCompanion) return PetHighFiveOffer.Wave;
+            if (_isClosing || _isDesktopPetDragging || !DesktopPet.IsVisible || !DesktopPet.BeginHighFive(temperament))
+                return PetHighFiveOffer.Unavailable;
+            if (!chat.IsBubbleMode && ChatCoversHighFivePalm(chat))
+            {
+                chat.SetBubbleMode(true);
+                PlacePetChatBubble(chat);
+            }
+            return PetHighFiveOffer.WaitForPalm;
+        };
+        void DismissHighFive() => chat.FinishHighFive(false);
+        DesktopPet.HighFiveDismissed += DismissHighFive;
         chat.Replied += text =>
         {
             if (!chat.IsBubbleMode) ShowPetSpeech(text);
@@ -137,7 +158,12 @@ public partial class MainWindow
             if (chat.IsVisible) RootGrid.LayoutUpdated += ToolbarLayoutChanged;
             else RootGrid.LayoutUpdated -= ToolbarLayoutChanged;
         };
-        chat.Closed += (_, _) => { RootGrid.LayoutUpdated -= ToolbarLayoutChanged; _studyChat = null; };
+        chat.Closed += (_, _) =>
+        {
+            DesktopPet.HighFiveDismissed -= DismissHighFive;
+            RootGrid.LayoutUpdated -= ToolbarLayoutChanged;
+            _studyChat = null;
+        };
         return chat;
     }
 
@@ -147,6 +173,24 @@ public partial class MainWindow
         if (!toolbar.IsVisible || toolbar.ActualWidth <= 0 || toolbar.ActualHeight <= 0) return null;
         var origin = VisualTreeHelper.GetOffset(toolbar);
         return new Rect(origin.X, origin.Y, toolbar.ActualWidth, toolbar.ActualHeight);
+    }
+
+    private bool ChatCoversHighFivePalm(StudyPetChatWindow chat)
+    {
+        var palm = DesktopPet.HighFivePalmBounds;
+        if (PresentationSource.FromVisual(DesktopPet) is HwndSource &&
+            PresentationSource.FromVisual(chat) is HwndSource source &&
+            NativeMethods.GetWindowScreenBounds(source.Handle) is { } windowPixels)
+        {
+            // A maximized window on another monitor can leave the pet entirely visible.
+            var palmPixels = new Rect(DesktopPet.PointToScreen(palm.TopLeft), DesktopPet.PointToScreen(palm.BottomRight));
+            return windowPixels.IntersectsWith(palmPixels);
+        }
+        if (chat.WindowState == WindowState.Maximized) return true;
+        if (!double.IsFinite(chat.Left) || !double.IsFinite(chat.Top)) return false;
+        var palmBounds = DesktopPet.TransformToAncestor(RootGrid).TransformBounds(palm);
+        palmBounds.Offset(double.IsFinite(Left) ? Left : 0, double.IsFinite(Top) ? Top : 0);
+        return new Rect(chat.Left, chat.Top, chat.Width, chat.Height).IntersectsWith(palmBounds);
     }
 
     private void PlacePetChatBubble(StudyPetChatWindow chat)

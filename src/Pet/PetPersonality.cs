@@ -24,6 +24,13 @@ internal sealed record PetPersonality(PetTemperament Temperament, string Descrip
     internal string LookAtPartner() => Say("看到了，我们都在。", "对上眼了！谁先笑谁输。", "默契不错。");
     internal string Sway() => Say("轻轻晃两下，肩膀也放松一点。", "左一下，右一下，这回拍子对了！", "一起松松肩，慢慢来。");
 
+    internal string HighFiveInvitation() => Say("手给你。点一下我的掌心，我们碰个掌。",
+        "猜猜哪只手？举起来啦，点我的掌心！", "准备好。点一下我的掌心。");
+
+    internal string HighFiveResult(bool hit) => hit
+        ? Say("啪，碰到了。我们是一队的。", "啪！这一掌有回声。", "啪。击掌完成，搭档。")
+        : Say("我先把手收回来，下次再碰掌。", "收手啦，下次记得接招！", "先收手，准备好再来。");
+
     internal string Touch(FocusCountdownState state, bool isBreak, string remaining, string? nextTitle, bool alternate)
     {
         if (state == FocusCountdownState.Paused)
