@@ -87,7 +87,12 @@
         const neck = bone("neck"), head = bone("head");
         const restHip = hips.getWorldPosition(vec());
         const restFoot = bone("leftFoot").getWorldPosition(vec());
+        // Fit the body to the chair and floor independently of the removable headwear.
+        const cap = vrm.scene.getObjectByName("ArchiveFieldCap1981");
+        const capParent = cap?.parent;
+        cap?.removeFromParent();
         const bounds = new T.Box3().setFromObject(vrm.scene);
+        capParent?.add(cap);
         const scale = 2.65 / (bounds.max.y - bounds.min.y);
         const floorOffset = -bounds.min.y * scale;
         const seatHipY = .67 + (restHip.y - bone("leftUpperLeg").getWorldPosition(vec()).y + .055) * scale;
@@ -232,6 +237,6 @@
             vrm.update(previousTime === null ? 0 : Math.min(.045, Math.max(0,time - previousTime)));
             previousTime = time;
         }
-        return { root,palm,pose };
+        return { root,palm,pose,cap };
     };
 })();

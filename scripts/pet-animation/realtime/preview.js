@@ -9,8 +9,9 @@
   const studyButton = find("focus-toggle");
   const finishButton = find("finish-focus");
   const sizeButton = find("desk-size");
+  const wearCap = find("wear-cap");
   const themeButtons = Array.from(document.querySelectorAll("button[data-theme]"));
-  const controls = [...themeButtons, inviteButton, studyButton, finishButton, sizeButton];
+  const controls = [...themeButtons, inviteButton, studyButton, finishButton, sizeButton, wearCap];
   const motionPreference = matchMedia("(prefers-reduced-motion: reduce)");
   let stopRendering = () => {};
 
@@ -154,6 +155,14 @@
       resize();
     }
     for (const button of themeButtons) button.addEventListener("click", () => setTheme(button.dataset.theme));
+    if (character.cap) {
+      wearCap.checked = character.cap.visible;
+      wearCap.closest("label").hidden = false;
+      wearCap.addEventListener("change", () => {
+        character.cap.visible = wearCap.checked;
+        requestFrame();
+      });
+    }
     sizeButton.addEventListener("click", () => {
       const compact = viewport.classList.toggle("desktop-size");
       sizeButton.setAttribute("aria-pressed", String(compact));
@@ -248,7 +257,7 @@
     canvas.addEventListener("webglcontextrestored", () => {
       stopped = false;
       find("render-error").hidden = true;
-      for (const control of [...themeButtons, sizeButton, studyButton]) control.disabled = false;
+      for (const control of [...themeButtons, sizeButton, studyButton, wearCap]) control.disabled = false;
       endGreeting();
       updateControls("画面已恢复。");
       resize();

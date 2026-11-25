@@ -130,6 +130,8 @@ html[data-scene="clear"] .scene-frame {
 }
 .scene-caption { gap: 10px; align-items: baseline; padding: 15px 3px; color: var(--muted); line-height: 1.65; font-size: 14px; }
 .status-dot { width: 7px; height: 7px; flex: none; border-radius: 50%; background: var(--accent); }
+.cap-option { display: inline-flex; align-items: center; gap: 5px; min-height: 32px; margin-inline-start: auto; flex: none; cursor: pointer; }
+.cap-option input { margin: 0; accent-color: var(--accent); }
 
 .control-rail { border-top: 2px solid var(--ink); }
 .control-section { padding: 21px 0 25px; }
