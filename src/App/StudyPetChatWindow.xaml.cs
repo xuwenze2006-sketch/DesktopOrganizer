@@ -10,6 +10,8 @@ public partial class StudyPetChatWindow : Window
     private readonly StudyAssistantSettings _settings;
     private readonly Action _openPlan;
     private readonly Action<string> _react;
+    private readonly Func<PetPersonality> _personality;
+    private readonly PetPlaySession _play = new();
     private readonly List<(string Role, string Content)> _history = [];
     private CancellationTokenSource? _request;
     private DailyStudyPlan? _displayedDraft;
@@ -19,15 +21,17 @@ public partial class StudyPetChatWindow : Window
     private bool _closed;
 
     internal event Action<string>? Replied;
+    internal event Action? PersonalitySettingsRequested;
 
     internal StudyPetChatWindow(StudyDayCoordinator study, StudyAssistantClient client,
-        StudyAssistantSettings settings, Action openPlan, Action<string> react)
+        StudyAssistantSettings settings, Action openPlan, Action<string> react, Func<PetPersonality>? personality = null)
     {
         _study = study;
         _client = client;
         _settings = settings;
         _openPlan = openPlan;
         _react = react;
+        _personality = personality ?? (() => settings.Personality);
         InitializeComponent();
         InitializeBubbleInput();
         _study.Changed += Study_Changed;
@@ -39,7 +43,7 @@ public partial class StudyPetChatWindow : Window
             _request?.Cancel();
             _history.Clear();
         };
-        AddBubble("今天想聊什么？也可以告诉我你几点有空。");
+        AddBubble(_personality().Greeting());
         RefreshDay();
     }
 
@@ -130,6 +134,41 @@ public partial class StudyPetChatWindow : Window
     private async void Remember_Click(object sender, RoutedEventArgs e) =>
         await SubmitAsync(PetMessageKind.Remember);
 
+    private void OpenPlayMenu_Click(object sender, RoutedEventArgs e)
+    {
+        PlayButton.ContextMenu.PlacementTarget = PlayButton;
+        PlayButton.ContextMenu.IsOpen = true;
+    }
+
+    private void Play_Click(object sender, RoutedEventArgs e)
+    {
+        if (!_closed && _request is null && sender is MenuItem { Header: string command })
+            TryPlay(command, _personality());
+    }
+
+    private void PersonalitySettings_Click(object sender, RoutedEventArgs e) => PersonalitySettingsRequested?.Invoke();
+
+    private bool TryPlay(string command, PetPersonality personality)
+    {
+        if (!_play.TryPlay(command, personality.Temperament, out var reply)) return false;
+        StartRoundItem.Header = _play.CanReplay ? "再来一局" : "猜拳";
+        StartRoundItem.Visibility = _play.IsAwaitingMove ? Visibility.Collapsed : Visibility.Visible;
+        RockItem.Visibility = ScissorsItem.Visibility = PaperItem.Visibility =
+            _play.IsAwaitingMove ? Visibility.Visible : Visibility.Collapsed;
+        EndRoundItem.Visibility = _play.IsAwaitingMove || _play.CanReplay ? Visibility.Visible : Visibility.Collapsed;
+        AddBubble(command, mine: true);
+        RememberTurn(command, reply.Text);
+        ShowReply(reply.Text, reaction: reply.Motion);
+        return true;
+    }
+
+    private void RememberTurn(string input, string answer)
+    {
+        _history.Add(("user", input));
+        _history.Add(("assistant", answer));
+        if (_history.Count > 12) _history.RemoveRange(0, _history.Count - 12);
+    }
+
     private async void MessageBoxInput_PreviewKeyDown(object sender, KeyEventArgs e)
     {
         if (!ShouldSubmit(IsBubbleMode, e.Key, Keyboard.Modifiers, _composing)) return;
@@ -150,6 +189,12 @@ public partial class StudyPetChatWindow : Window
                 _ => "写下想聊的话，再点发送。"
             });
             MessageBoxInput.Focus();
+            return;
+        }
+        var personality = _personality();
+        if (chosen is null && TryPlay(input, personality))
+        {
+            if (MessageBoxInput.Text.Trim() == input) MessageBoxInput.Clear();
             return;
         }
         AddBubble(input, mine: true);
@@ -210,10 +255,10 @@ public partial class StudyPetChatWindow : Window
                 var reaction = StudyPetIntent.Reaction(input);
                 var answer = reaction switch
                 {
-                    "wave" => "嗨，我在这儿！",
-                    "rest" => "好，歇一会儿。等你回来，我们再一起学。",
-                    "touch" => "我陪着你。先做一件小事，慢慢来。",
-                    _ => throw new InvalidOperationException("在系统设置里连接 DeepSeek 后就能自由聊天。查询下一项和查看今日计划可离线使用。")
+                    "wave" => personality.Greeting(),
+                    "rest" => personality.Goodnight(),
+                    "touch" => personality.Encourage(),
+                    _ => throw new InvalidOperationException(personality.OfflineHelp())
                 };
                 ShowReply(answer, reaction: reaction);
             }
@@ -236,13 +281,11 @@ public partial class StudyPetChatWindow : Window
                     }
                     if (Dispatcher.CheckAccess()) ShowDelta();
                     else _ = Dispatcher.InvokeAsync(ShowDelta);
-                }, request.Token);
+                }, request.Token, personality);
                 request.Token.ThrowIfCancellationRequested();
                 if (_closed) return;
                 if (string.IsNullOrWhiteSpace(answer)) throw new InvalidDataException("没有收到回复，请重试。");
-                _history.Add(("user", input));
-                _history.Add(("assistant", answer));
-                if (_history.Count > 12) _history.RemoveRange(0, _history.Count - 12);
+                RememberTurn(input, answer);
                 ShowReply(answer, reply, StudyPetIntent.Reaction(input));
             }
             if (MessageBoxInput.Text.Trim() == input) MessageBoxInput.Clear();
@@ -278,7 +321,7 @@ public partial class StudyPetChatWindow : Window
         bool idle = _request is null;
         SendButton.Visibility = idle ? Visibility.Visible : Visibility.Collapsed;
         StopButton.Visibility = idle ? Visibility.Collapsed : Visibility.Visible;
-        MakePlanButton.IsEnabled = RememberButton.IsEnabled = AdoptButton.IsEnabled = DiscardButton.IsEnabled = idle;
+        PlayButton.IsEnabled = MakePlanButton.IsEnabled = RememberButton.IsEnabled = AdoptButton.IsEnabled = DiscardButton.IsEnabled = idle;
     }
 
     private void SetPreference(string? value)

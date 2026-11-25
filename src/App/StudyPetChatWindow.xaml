@@ -24,19 +24,36 @@
             <RowDefinition Height="Auto"/>
             <RowDefinition Height="Auto"/>
         </Grid.RowDefinitions>
-        <DockPanel x:Name="FullHeader" Grid.ColumnSpan="2" Margin="0,0,0,7" LastChildFill="True">
-            <Button Content="今日计划" DockPanel.Dock="Right" Click="OpenPlan_Click" Style="{StaticResource WarmDialogQuietButtonStyle}"/>
-            <TextBlock Text="桌面伙伴" VerticalAlignment="Center" FontWeight="SemiBold" FontSize="18"/>
-        </DockPanel>
-
-        <DockPanel x:Name="BubbleHeader" Grid.ColumnSpan="2" Margin="0,0,0,4" Visibility="Collapsed">
-            <Button x:Name="CloseBubbleButton" DockPanel.Dock="Right" Content="×" Padding="4,0" MinHeight="22" MinWidth="24"
-                    ToolTip="收起气泡 (Esc)" AutomationProperties.Name="收起气泡" Click="CloseBubble_Click"
+        <DockPanel Grid.ColumnSpan="2" Margin="0,0,0,5">
+            <Button x:Name="FullHeader" Content="今日计划" DockPanel.Dock="Right" Click="OpenPlan_Click"
                     Style="{StaticResource WarmDialogQuietButtonStyle}"/>
-            <Button x:Name="ExpandChatButton" DockPanel.Dock="Right" Content="展开" Padding="5,0" MinHeight="22"
-                    AutomationProperties.Name="展开完整聊天" Click="ExpandChat_Click" Style="{StaticResource WarmDialogQuietButtonStyle}"/>
-            <TextBlock Text="桌面伙伴" Foreground="{StaticResource WarmDialogStrongAccentBrush}" FontWeight="SemiBold"
-                       VerticalAlignment="Center"/>
+            <StackPanel x:Name="BubbleHeader" DockPanel.Dock="Right" Orientation="Horizontal" Visibility="Collapsed">
+                <Button x:Name="ExpandChatButton" Content="展开" Padding="5,0" MinHeight="22"
+                        AutomationProperties.Name="展开完整聊天" Click="ExpandChat_Click" Style="{StaticResource WarmDialogQuietButtonStyle}"/>
+                <Button x:Name="CloseBubbleButton" Content="×" Padding="4,0" MinHeight="22" MinWidth="24"
+                        ToolTip="收起气泡 (Esc)" AutomationProperties.Name="收起气泡" Click="CloseBubble_Click"
+                        Style="{StaticResource WarmDialogQuietButtonStyle}"/>
+            </StackPanel>
+            <Button x:Name="PlayButton" Content="玩一下 ▾" DockPanel.Dock="Right" MinHeight="22" Padding="6,0"
+                    Margin="0,0,3,0" AutomationProperties.Name="玩一下" Click="OpenPlayMenu_Click"
+                    Style="{StaticResource WarmDialogQuietButtonStyle}">
+                <Button.ContextMenu>
+                    <ContextMenu Placement="Bottom" AutomationProperties.Name="桌宠互动">
+                        <MenuItem x:Name="StartRoundItem" Header="猜拳" Click="Play_Click"/>
+                        <MenuItem x:Name="RockItem" Header="石头" Click="Play_Click" Visibility="Collapsed"/>
+                        <MenuItem x:Name="ScissorsItem" Header="剪刀" Click="Play_Click" Visibility="Collapsed"/>
+                        <MenuItem x:Name="PaperItem" Header="布" Click="Play_Click" Visibility="Collapsed"/>
+                        <MenuItem x:Name="EndRoundItem" Header="结束猜拳" Click="Play_Click" Visibility="Collapsed"/>
+                        <Separator/>
+                        <MenuItem Header="击掌" Click="Play_Click"/>
+                        <MenuItem Header="抽休息签" Click="Play_Click"/>
+                        <Separator/>
+                        <MenuItem Header="性格设定…" Click="PersonalitySettings_Click"/>
+                    </ContextMenu>
+                </Button.ContextMenu>
+            </Button>
+            <TextBlock x:Name="PetChatTitle" Text="桌面伙伴" VerticalAlignment="Center" FontSize="18"
+                       FontWeight="SemiBold" TextTrimming="CharacterEllipsis"/>
         </DockPanel>
         <ScrollViewer x:Name="ConversationScroll" Grid.Row="1" Grid.ColumnSpan="2" VerticalScrollBarVisibility="Auto"
                       HorizontalScrollBarVisibility="Disabled" AutomationProperties.Name="本次对话">

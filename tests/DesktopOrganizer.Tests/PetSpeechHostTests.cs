@@ -9,6 +9,29 @@ namespace DesktopOrganizer.Tests;
 [TestClass]
 public sealed class PetSpeechHostTests
 {
+    [TestMethod]
+    public void EachPersonalityHasItsOwnVoiceAndKeepsTheSameStudyFacts()
+    {
+        var profiles = Enum.GetValues<PetTemperament>()
+            .Select(t => new PetPersonality(t, "专属人设示例")).ToArray();
+        var openings = new HashSet<string>();
+        var greetings = new HashSet<string>();
+        foreach (var profile in profiles)
+        {
+            var opening = profile.RoundStarted(false, 13, "错题复习");
+            openings.Add(opening);
+            greetings.Add(profile.Greeting());
+            StringAssert.Contains(opening, "13 分钟");
+            StringAssert.Contains(opening, "错题复习");
+            StringAssert.Contains(profile.RoundStarted(true, 5, null), "5 分钟");
+            StringAssert.Contains(profile.Touch(FocusCountdownState.Running, false, "07:21", null, false), "07:21");
+            Assert.AreNotEqual(profile.RoundCompleted(true), profile.RoundCompleted(false));
+            Assert.IsFalse(profile.ChatStyle.Contains(profile.Description, StringComparison.Ordinal));
+        }
+        Assert.HasCount(3, openings);
+        Assert.HasCount(3, greetings);
+    }
+
     [STATestMethod]
     public void TouchReplyFollowsThePetAndPauseOrHideClearsIt()
     {

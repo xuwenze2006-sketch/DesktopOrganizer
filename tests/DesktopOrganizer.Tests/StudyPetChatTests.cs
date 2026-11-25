@@ -179,6 +179,7 @@ public sealed class StudyPetChatTests
         fixture.Study.Adopt();
         Assert.IsTrue(fixture.Study.StartRecommended(fixture.Study.Recommendation));
         fixture.Clock.Advance(TimeSpan.FromSeconds(74));
+        fixture.Send("抽休息签");
         fixture.Send("还剩几分钟？");
         StringAssert.Contains(fixture.LastBubble, isBreak ? "休息" : first.Title);
         StringAssert.Contains(fixture.LastBubble, "8 分 46 秒");
@@ -248,6 +249,96 @@ public sealed class StudyPetChatTests
     }
 
     [STATestMethod]
+    public void PlayMenuAndTypedMovesShareARoundAcrossChatSizesAndLeaveTheComposerAlone()
+    {
+        using var fixture = new ChatFixture();
+        fixture.Settings.SaveConnection("deepseek-flash", "offline-test-key");
+        var chat = fixture.Window;
+        var spoken = new List<string>();
+        chat.Replied += spoken.Add;
+        fixture.Send("请记住：早晨先学英语");
+        chat.SetBubbleMode(true);
+        chat.MessageBoxInput.Text = "还在写的消息";
+        ChoosePlay(chat, "猜拳");
+        StringAssert.Contains(chat.CompactReply.Text, "石头");
+        Assert.AreEqual("还在写的消息", chat.MessageBoxInput.Text);
+        Assert.AreEqual(Visibility.Visible, chat.PreferenceCard.Visibility);
+        Assert.IsFalse(chat.PlayButton.ContextMenu.Items.OfType<MenuItem>()
+            .Any(item => Equals(item.Header, "再来一局") && item.Visibility == Visibility.Visible));
+        Click(chat.CloseBubbleButton);
+        chat.SetBubbleMode(true);
+        chat.SetBubbleMode(false);
+        fixture.Send("剪刀");
+        StringAssert.Contains(fixture.LastBubble, "你出剪刀");
+        ChoosePlay(chat, "再来一局");
+        ChoosePlay(chat, "布");
+        StringAssert.Contains(fixture.LastBubble, "第 2 局");
+        ChoosePlay(chat, "击掌");
+        ChoosePlay(chat, "抽休息签");
+        StringAssert.Contains(fixture.LastBubble, "签");
+        Assert.HasCount(6, spoken);
+        Assert.AreEqual(Visibility.Visible, chat.PreferenceCard.Visibility);
+        Assert.IsEmpty(fixture.Settings.Preferences);
+        Assert.IsEmpty(fixture.Handler.Requests);
+        Assert.IsNull(fixture.Focus.Active);
+
+        int settingsOpened = 0;
+        chat.PersonalitySettingsRequested += () => settingsOpened++;
+        ChoosePlay(chat, "性格设定…");
+        Assert.AreEqual(1, settingsOpened);
+        fixture.Send("刚才我们各出了什么？");
+        StringAssert.Contains(fixture.Handler.Requests.Single(), "你出剪刀");
+        fixture.Reopen();
+        fixture.Send("布");
+        Assert.HasCount(2, fixture.Handler.Requests);
+        Assert.IsFalse(fixture.Handler.Requests[1].Contains("你出剪刀", StringComparison.Ordinal));
+    }
+
+    [STATestMethod]
+    public void PlayDoesNotConsumeAPlannerQuestionAndExplicitStudyActionsStillHavePriority()
+    {
+        using var fixture = new ChatFixture();
+        fixture.Settings.SaveConnection("deepseek-flash", "offline-test-key");
+        fixture.Handler.PlanReplies.Enqueue("""{"question":"几点吃完晚饭？"}""");
+        fixture.Send("帮我安排晚饭后的英语");
+        var question = fixture.Study.PendingQuestion;
+        Assert.IsNotNull(question);
+        fixture.Send("猜拳");
+        fixture.Send("石头");
+        Assert.AreEqual(question, fixture.Study.PendingQuestion);
+        fixture.Send("七点半左右");
+        Assert.IsNotNull(fixture.Study.Draft);
+        Assert.AreEqual(2, fixture.Handler.PlanRequests);
+        fixture.Window.MessageBoxInput.Text = "击掌";
+        ChatFixture.Wait(fixture.Window.SubmitAsync(PetMessageKind.Remember));
+        StringAssert.Contains(fixture.Window.PreferenceText.Text, "击掌");
+        Assert.HasCount(2, fixture.Handler.Requests);
+    }
+
+    [STATestMethod]
+    public void OpenChatUsesTheLatestPersonalityForOfflineGesturesAndOnlineConversation()
+    {
+        var current = PetPersonality.Default;
+        using var fixture = new ChatFixture(() => current);
+        Assert.AreEqual(current.Greeting(), fixture.LastBubble);
+        fixture.Send("鼓励我");
+        Assert.AreEqual(current.Encourage(), fixture.LastBubble);
+        current = new(PetTemperament.Playful, "Use stars as a metaphor");
+        fixture.Send("鼓励我");
+        Assert.AreEqual(current.Encourage(), fixture.LastBubble);
+        fixture.Settings.SaveConnection("deepseek-flash", "offline-test-key");
+        fixture.Send("你好");
+        StringAssert.Contains(fixture.Handler.Requests.Single(), current.Description);
+    }
+
+    private static void ChoosePlay(StudyPetChatWindow window, string title)
+    {
+        var item = window.PlayButton.ContextMenu.Items.OfType<MenuItem>().Single(item => Equals(item.Header, title));
+        Assert.AreEqual(Visibility.Visible, item.Visibility, title);
+        item.RaiseEvent(new RoutedEventArgs(MenuItem.ClickEvent));
+    }
+
+    [STATestMethod]
     public void ClosingChatBeforeTheServiceFinishesPreventsLatePetSpeech()
     {
         using var fixture = new ChatFixture();
@@ -282,8 +373,11 @@ public sealed class StudyPetChatTests
         public StudyPetChatWindow Window { get; private set; }
         public string LastBubble => ((TextBlock)((Border)Window.Conversation.Children[Window.Conversation.Children.Count - 1]).Child).Text;
 
-        public ChatFixture()
+        private readonly Func<PetPersonality>? _personality;
+
+        public ChatFixture(Func<PetPersonality>? personality = null)
         {
+            _personality = personality;
             SynchronizationContext.SetSynchronizationContext(new DispatcherSynchronizationContext());
             _http = new HttpClient(Handler);
             _client = new(Settings, _http, Clock);
@@ -293,7 +387,7 @@ public sealed class StudyPetChatTests
             Window = MakeWindow();
         }
 
-        private StudyPetChatWindow MakeWindow() => new(Study, _client, Settings, () => { }, Reactions.Add);
+        private StudyPetChatWindow MakeWindow() => new(Study, _client, Settings, () => { }, Reactions.Add, _personality);
         public void Reopen() { Window.Close(); Window = MakeWindow(); }
         public void Send(string input)
         {

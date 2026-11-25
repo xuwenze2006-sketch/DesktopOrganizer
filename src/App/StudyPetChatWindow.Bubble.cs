@@ -86,6 +86,7 @@ public partial class StudyPetChatWindow
         FullHeader.Visibility = NextActions.Visibility = ConversationScroll.Visibility = fullOnly;
         MakePlanButton.Visibility = RememberButton.Visibility = fullOnly;
         BubbleHeader.Visibility = BubbleTail.Visibility = CompactScroll.Visibility = compactOnly;
+        PetChatTitle.FontSize = enabled ? 14 : 18;
         ChatSurface.BorderThickness = new Thickness(enabled ? 1 : 0);
         ChatSurface.CornerRadius = new CornerRadius(enabled ? 12 : 0);
         ChatGrid.Margin = enabled ? new Thickness(11, 6, 11, 9) : new Thickness(14, 10, 14, 12);

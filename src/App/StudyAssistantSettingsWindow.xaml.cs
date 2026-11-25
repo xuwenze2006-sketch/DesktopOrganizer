@@ -13,9 +13,52 @@ public partial class StudyAssistantSettingsWindow : Window
         _client = client;
         InitializeComponent();
         ModelBox.Text = settings.Model;
+        foreach (var temperament in Enum.GetValues<PetTemperament>())
+        {
+            var personality = new PetPersonality(temperament, "");
+            PersonalityBox.Items.Add(new ComboBoxItem { Content = personality.Name, Tag = temperament });
+        }
+        var current = settings.Personality;
+        PersonalityBox.SelectedValue = current.Temperament;
+        CharacterDescription.MaxLength = StudyAssistantSettings.MaxPersonalityDescriptionLength;
+        CharacterDescription.Text = current.Description;
         Refresh();
         Status.Text = settings.Warning ?? "";
         Closed += (_, _) => { _closed = true; _testing?.Cancel(); KeyBox.Clear(); };
+    }
+
+    internal void FocusPersonality()
+    {
+        if (IsLoaded)
+        {
+            PersonalityBox.Focus();
+            PersonalitySection.BringIntoView();
+        }
+        else Loaded += FocusPersonalityOnLoad;
+    }
+
+    private void FocusPersonalityOnLoad(object sender, RoutedEventArgs e)
+    {
+        Loaded -= FocusPersonalityOnLoad;
+        FocusPersonality();
+    }
+
+    private void Personality_Changed(object sender, SelectionChangedEventArgs e)
+    {
+        if (PersonalityBox.SelectedValue is PetTemperament temperament)
+            PersonalityPreview.Text = "“" + new PetPersonality(temperament, "").Greeting() + "”";
+    }
+
+    private void SavePersonality_Click(object sender, RoutedEventArgs e)
+    {
+        if (PersonalityBox.SelectedValue is not PetTemperament temperament) return;
+        try
+        {
+            _settings.SavePersonality(new(temperament, CharacterDescription.Text));
+            CharacterDescription.Text = _settings.Personality.Description;
+            Status.Text = "桌宠人格已保存。";
+        }
+        catch (Exception error) { ShowError(error); }
     }
 
     private void Refresh()
@@ -26,6 +69,7 @@ public partial class StudyAssistantSettingsWindow : Window
         KeyHint.Text = configured ? "已保存密钥。留空沿用，输入新密钥可替换。" : "密钥保存在此 Windows 用户的凭据管理器中。";
         ForgetButton.IsEnabled = configured && editing;
         SaveButton.IsEnabled = writable && editing;
+        SavePersonalityButton.IsEnabled = writable;
         KeyBox.IsEnabled = ModelBox.IsEnabled = editing;
         TestButton.Content = editing ? "测试连接" : "取消测试";
         var preferences = _settings.Preferences;
@@ -62,7 +106,7 @@ public partial class StudyAssistantSettingsWindow : Window
             KeyBox.Clear();
             ModelBox.Text = _settings.Model;
             Refresh();
-            Status.Text = "设置已保存。";
+            Status.Text = "连接设置已保存。";
         }
         catch (Exception error) { ShowError(error); }
     }

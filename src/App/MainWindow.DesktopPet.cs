@@ -162,15 +162,8 @@ namespace DesktopOrganizer
 
         private void TouchDesktopPet(bool openInput = false)
         {
-            var next = _studyDay.Next;
-            string reply = _focusCountdown.State switch
-            {
-                FocusCountdownState.Running when _focusCountdown.IsBreak => "歇一会儿吧，我陪你。",
-                FocusCountdownState.Running => $"我在。还有 {_focusCountdown.DisplayTime}，慢慢来。",
-                FocusCountdownState.Paused => "计时暂停了。准备好再继续吧。",
-                _ when next is not null => $"接下来是「{next.Title}」。准备好了吗？",
-                _ => _alternateTouchReply ? "要看看今天学什么吗？右键点我就能打开计划。" : "我在呢。今天想一起做点什么？"
-            };
+            string reply = CurrentPetPersonality.Touch(_focusCountdown.State, _focusCountdown.IsBreak,
+                _focusCountdown.DisplayTime, _studyDay.Next?.Title, _alternateTouchReply);
             _alternateTouchReply = !_alternateTouchReply;
             DesktopPet.ReactToTouch();
             if (openInput) OpenPetChat(bubble: true, _studyChat is null ? reply : null);
@@ -181,31 +174,31 @@ namespace DesktopOrganizer
         private void DesktopPetWave_Click(object sender, RoutedEventArgs e)
         {
             DesktopPet.Wave();
-            ShowPetSpeech("嗨，我在这儿！");
+            ShowPetSpeech(CurrentPetPersonality.Greeting());
         }
 
         private void DesktopPetLook_Click(object sender, RoutedEventArgs e)
         {
             DesktopPet.LookAtPartner();
-            ShowPetSpeech("看见啦，你也在呀。");
+            ShowPetSpeech(CurrentPetPersonality.LookAtPartner());
         }
 
         private void DesktopPetSway_Click(object sender, RoutedEventArgs e)
         {
             DesktopPet.SwayHands();
-            ShowPetSpeech("来，一起晃一晃。");
+            ShowPetSpeech(CurrentPetPersonality.Sway());
         }
 
         private void DesktopPetRest_Click(object sender, RoutedEventArgs e)
         {
             DesktopPet.Rest();
-            ShowPetSpeech("我眯一会儿，回头见。");
+            ShowPetSpeech(CurrentPetPersonality.Goodnight());
         }
 
         private void DesktopPetWake_Click(object sender, RoutedEventArgs e)
         {
             DesktopPet.WakeUp();
-            ShowPetSpeech("我来啦！");
+            ShowPetSpeech(CurrentPetPersonality.Wake());
         }
 
         private Rect GetPetCharacterOnDesktop()

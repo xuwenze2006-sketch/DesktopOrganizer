@@ -8,6 +8,7 @@ public partial class MainWindow
     private StudyPetChatWindow? _studyChat;
     private StudyAssistantSettingsWindow? _assistantSettingsWindow;
     private StudyRecommendation? _shownStudyRecommendation;
+    private PetPersonality CurrentPetPersonality => _studySettings.Personality;
 
     private void RenderStudyNext()
     {
@@ -49,8 +50,7 @@ public partial class MainWindow
         ReactToStudyEvent(isBreak ? "rest" : "wave");
         var title = _focusWorkspace.Active?.PlanBlockTitle ?? _focusWorkspace.Active?.TaskTitle;
         int minutes = (int)_focusCountdown.Duration.TotalMinutes;
-        ShowPetSpeech(isBreak ? $"休息 {minutes} 分钟，起来伸个懒腰吧。"
-            : title is null ? $"开始啦，这 {minutes} 分钟我陪你专注。" : $"这 {minutes} 分钟，一起做「{title}」。");
+        ShowPetSpeech(CurrentPetPersonality.RoundStarted(isBreak, minutes, title));
     }
 
     private void ReactToStudyEvent(string action)
@@ -65,12 +65,22 @@ public partial class MainWindow
         }
     }
 
-    private void StudySettings_Click(object sender, RoutedEventArgs e)
+    private void StudySettings_Click(object sender, RoutedEventArgs e) => OpenStudySettings(false);
+
+    private void PetPersonalitySettings_Click(object sender, RoutedEventArgs e) => OpenStudySettings(true);
+
+    private void OpenStudySettings(bool editPersonality)
     {
-        if (_assistantSettingsWindow is { } existing) { existing.Activate(); return; }
+        if (_assistantSettingsWindow is { } existing)
+        {
+            existing.Activate();
+            if (editPersonality) existing.FocusPersonality();
+            return;
+        }
         var dialog = new StudyAssistantSettingsWindow(_studySettings, _studyClient);
         _assistantSettingsWindow = dialog;
         ConfigureModalDialogOwner(dialog);
+        if (editPersonality) dialog.FocusPersonality();
         dialog.Closed += (_, _) => _assistantSettingsWindow = null;
         dialog.ShowDialog();
     }
@@ -110,6 +120,7 @@ public partial class MainWindow
         _studyChat = chat;
         if (!_isAttachedToDesktop) chat.Owner = this;
         chat.ExpandRequested += () => OpenPetChat(bubble: false);
+        chat.PersonalitySettingsRequested += () => OpenStudySettings(true);
         chat.Replied += text =>
         {
             if (!chat.IsBubbleMode) ShowPetSpeech(text);

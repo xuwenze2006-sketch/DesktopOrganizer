@@ -25,6 +25,7 @@
         <ContextMenu x:Key="DesktopPetMenu" x:Shared="False" Opened="DesktopPetMenu_Opened">
             <MenuItem Header="打开今日学习计划" Click="OpenTodayPlanFromPet_Click"/>
             <MenuItem Header="和我聊聊…" Click="StudyPetChat_Click"/>
+            <MenuItem Header="性格设定…" Click="PetPersonalitySettings_Click"/>
             <MenuItem Header="选择桌宠…" Click="DesktopPetPicker_Click"/>
             <Separator/>
             <MenuItem Header="小黑猫 · PixelPaws" Tag="pixelpaws" IsCheckable="True" Click="DesktopPetCharacter_Click"/>

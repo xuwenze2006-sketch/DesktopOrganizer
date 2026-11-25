@@ -53,7 +53,7 @@ public sealed class PetBubbleChatTests
         chat.MessageBoxInput.Text = "鼓励我";
         chat.SendButton.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
         Assert.AreEqual(fixture.LastBubble, chat.CompactReply.Text);
-        StringAssert.Contains(chat.CompactReply.Text, "我陪着你");
+        Assert.AreEqual(PetPersonality.Default.Encourage(), chat.CompactReply.Text);
         Assert.IsEmpty(fixture.Handler.Requests);
 
         const string unsent = "那我先读哪一段？";
@@ -172,11 +172,14 @@ public sealed class PetBubbleChatTests
         root.Measure(size);
         root.Arrange(new Rect(size));
         root.UpdateLayout();
-        foreach (var control in new FrameworkElement[] { chat.CompactReply, chat.MessageBoxInput, chat.SendButton, chat.ExpandChatButton })
+        foreach (var control in new FrameworkElement[] { chat.CompactReply, chat.MessageBoxInput, chat.SendButton, chat.PlayButton, chat.ExpandChatButton })
         {
             var bounds = control.TransformToAncestor(root).TransformBounds(new Rect(control.RenderSize));
             Assert.IsTrue(control.IsVisible && bounds.Width > 0 && bounds.Height > 0 && new Rect(size).Contains(bounds), control.Name);
         }
+        var play = chat.PlayButton.TransformToAncestor(root).TransformBounds(new Rect(chat.PlayButton.RenderSize));
+        var expand = chat.ExpandChatButton.TransformToAncestor(root).TransformBounds(new Rect(chat.ExpandChatButton.RenderSize));
+        Assert.IsTrue(play.Right <= expand.Left);
         if (Environment.GetEnvironmentVariable("DESKTOPORGANIZER_RENDER_PET_QA") != "1") return;
         const double scale = 1.5;
         var bitmap = new RenderTargetBitmap((int)Math.Ceiling(size.Width * scale), (int)Math.Ceiling(size.Height * scale),

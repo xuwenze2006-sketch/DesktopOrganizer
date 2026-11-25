@@ -29,7 +29,7 @@ public partial class MainWindow
     private void FocusCountdown_Completed()
     {
         ReactToStudyEvent(_focusCountdown.IsBreak ? "wave" : "touch");
-        ShowPetSpeech(_focusCountdown.IsBreak ? "休息结束啦，准备好就继续吧。" : "这一轮完成了！抬头看看远处吧。");
+        ShowPetSpeech(CurrentPetPersonality.RoundCompleted(_focusCountdown.IsBreak));
         if (FocusSoundToggle.IsChecked == true) PlayFocusSound(SelectedSound(_focusCountdown.IsBreak));
     }
 

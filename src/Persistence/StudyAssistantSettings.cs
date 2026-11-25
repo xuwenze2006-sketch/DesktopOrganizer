@@ -5,10 +5,12 @@ internal sealed class StudyAssistantSettings
     internal const string DefaultModel = "deepseek-flash";
     internal const int MaxPreferences = 24;
     internal const int MaxPreferenceLength = 200;
+    internal const int MaxPersonalityDescriptionLength = 300;
 
     private sealed record Document(int Version, string Model, string[] Preferences)
     {
         public bool RemindersEnabled { get; init; } = true;
+        public PetPersonality Personality { get; init; } = PetPersonality.Default;
     }
     private static readonly Document Defaults = new(1, DefaultModel, []);
     private static readonly object Gate = new();
@@ -29,6 +31,7 @@ internal sealed class StudyAssistantSettings
     internal string[] Preferences => [.. ReadForDisplay(out _).Preferences];
     internal string? Warning { get { ReadForDisplay(out string? warning); return warning; } }
     internal bool RemindersEnabled => ReadForDisplay(out var warning).RemindersEnabled && warning is null;
+    internal PetPersonality Personality => ReadForDisplay(out _).Personality;
 
     internal bool IsConfigured
     {
@@ -86,6 +89,18 @@ internal sealed class StudyAssistantSettings
 
     internal void DeleteApiKey() { lock (Gate) _credential.Delete(); }
 
+    internal void SavePersonality(PetPersonality value)
+    {
+        var normalized = value with { Description = value.Description.Trim() };
+        if (!ValidPersonality(normalized))
+            throw new ArgumentException($"请选择有效的性格，并将角色设定控制在 {MaxPersonalityDescriptionLength} 字以内。");
+        lock (Gate)
+        {
+            Document current = Read();
+            if (current.Personality != normalized) Write(current with { Personality = normalized });
+        }
+    }
+
     internal void SetRemindersEnabled(bool enabled)
     {
         lock (Gate)
@@ -142,6 +157,7 @@ internal sealed class StudyAssistantSettings
             if (input.Length > 64 * 1024) throw new JsonException();
             Document? value = JsonSerializer.Deserialize<Document>(input);
             if (value is null || value.Version != 1 || value.Model is null || value.Model != ValidateModel(value.Model)
+                || !ValidPersonality(value.Personality)
                 || value.Preferences is null || value.Preferences.Length > MaxPreferences
                 || !value.Preferences.All(ValidPreference)
                 || value.Preferences.Distinct(StringComparer.Ordinal).Count() != value.Preferences.Length)
@@ -161,6 +177,10 @@ internal sealed class StudyAssistantSettings
 
     private static bool ValidPreference(string? value) =>
         value is { Length: > 0 and <= MaxPreferenceLength } && value == value.Trim() && !value.Any(char.IsControl);
+
+    private static bool ValidPersonality(PetPersonality? value) => value is not null
+        && Enum.IsDefined(value.Temperament) && value.Description is { Length: <= MaxPersonalityDescriptionLength } description
+        && description == description.Trim() && !description.Any(c => char.IsControl(c) && c is not ('\r' or '\n'));
 
     private void Write(Document value)
     {

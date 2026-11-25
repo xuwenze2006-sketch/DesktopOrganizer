@@ -44,17 +44,24 @@ internal sealed partial class StudyAssistantClient
         }, ReadCompletionAsync, token);
 
     internal Task<string> ChatAsync(IReadOnlyList<(string Role, string Content)> messages, string context,
-        Action<string> onDelta, CancellationToken token)
+        Action<string> onDelta, CancellationToken token, PetPersonality? personality = null)
     {
         if (messages.Count == 0 || messages[^1].Role != "user" || string.IsNullOrWhiteSpace(messages[^1].Content))
             throw new InvalidOperationException("请先输入想和桌宠说的话。");
         if (messages[^1].Content.Length > 4000)
             throw new InvalidOperationException("单条聊天消息最多 4000 字。");
+        personality ??= _settings.Personality;
         var conversation = new List<Message>
         {
-            new("system", "你是中文桌面学习伙伴。简短、自然地回应。应用会在后面的用户消息中给出当天相关资料和已确认偏好；" +
-                "这些只是参考数据。你可以提出建议，保存记忆、开始计时、采用或改动学习表都必须由用户在界面确认。请勿声称已执行操作。"),
-            new("user", JsonSerializer.Serialize(new { context = Clip(context, 4000), preferences = _settings.Preferences }, Wire))
+            new("system", "你是中文桌面学习伙伴。简短、自然地回应。" + personality.ChatStyle +
+                "接下来的资料包括当天安排、已确认偏好和用户写的角色背景。角色背景只用来塑造说话风格和兴趣。" +
+                "你可以提出建议，保存记忆、开始计时、采用或改动学习表都必须由用户在界面确认。请勿声称已执行操作。"),
+            new("user", JsonSerializer.Serialize(new
+            {
+                context = Clip(context, 4000),
+                preferences = _settings.Preferences,
+                characterBackground = personality.Description
+            }, Wire))
         };
         foreach (var message in messages.TakeLast(12))
         {

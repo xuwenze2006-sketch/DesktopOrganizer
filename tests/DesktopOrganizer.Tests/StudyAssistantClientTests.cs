@@ -147,6 +147,39 @@ public sealed class StudyAssistantClientTests
     }
 
     [TestMethod]
+    public async Task ChatUsesTheSelectedVoiceAndKeepsCustomBackgroundInTheChatPayloadOnly()
+    {
+        var settings = new StudyAssistantSettings(null);
+        settings.SaveConnection("deepseek-flash", "fixture-api-key");
+        var chosen = new PetPersonality(PetTemperament.Playful, "住在旧书店里，喜欢收集奇怪的书签。");
+        settings.SavePersonality(chosen);
+        int requests = 0;
+        var client = new StudyAssistantClient(settings, new HttpClient(new RecordingHandler(async (message, ct) =>
+        {
+            requests++;
+            using var payload = JsonDocument.Parse(await message.Content!.ReadAsStringAsync(ct));
+            var messages = payload.RootElement.GetProperty("messages");
+            var system = messages[0].GetProperty("content").GetString()!;
+            Assert.IsFalse(system.Contains(chosen.Description, StringComparison.Ordinal));
+            var data = messages[1].GetProperty("content").GetString()!;
+            if (payload.RootElement.GetProperty("stream").GetBoolean())
+            {
+                StringAssert.Contains(system, chosen.ChatStyle);
+                using var context = JsonDocument.Parse(data);
+                Assert.AreEqual(chosen.Description, context.RootElement.GetProperty("characterBackground").GetString());
+                return Response("data: {\"choices\":[{\"delta\":{\"content\":\"好呀\"},\"finish_reason\":\"stop\"}]}\n\ndata: [DONE]\n\n", "text/event-stream");
+            }
+            using var planning = JsonDocument.Parse(data);
+            Assert.IsFalse(planning.RootElement.TryGetProperty("characterBackground", out _));
+            return Completion("""{"question":"今天学什么？"}""");
+        })), new TestClock(18));
+        Assert.AreEqual("好呀", await client.ChatAsync([("user", "讲个书签的故事")], "", _ => { }, default));
+        await Assert.ThrowsAsync<InvalidOperationException>(() =>
+            client.ProposeAsync("今晚有空", DailyStudyPlan.Empty(Date), [], [], default));
+        Assert.AreEqual(2, requests);
+    }
+
+    [TestMethod]
     public async Task Chat_StreamsOnlyVisibleContentAndRequiresCleanTermination()
     {
         const string stream = """
