@@ -73,6 +73,10 @@
         const bodySpace = new T.Group();
         root.add(bodySpace);
         bodySpace.add(vrm.scene);
+        // A rest-pose bounding sphere can leave seated shoes outside the draw list.
+        vrm.scene.traverse(part => {
+            if (part.isSkinnedMesh) part.frustumCulled = false;
+        });
         const bone = name => vrm.humanoid.getNormalizedBoneNode(name);
         const vec = (x=0,y=0,z=0) => new T.Vector3(x,y,z);
         const mix = T.MathUtils.lerp;
@@ -188,15 +192,18 @@
                 pointChain(leg,target,hint.set(s*.05,0,1));
                 setWorldRotation(leg.end,identity);
 
-                const handY = restHip.y-.027;
-                target.set(s*mix(.19,.158,reading),mix(handY,book.root.position.y-.030,reading),
+                const handY = restHip.y-.052;
+                target.set(s*mix(.19,.166,reading),mix(handY,book.root.position.y-.033,reading),
                     mix(.039,book.root.position.z+.021,reading));
                 if (s > 0) target.y += Math.sin(Math.PI*page)*.021*reading;
                 target.lerp(hint.set(s*(.328+.083*reachX),headCenter.y+.029+.091*reachY-.037*contact,
                     .148+.029*highFive-.062*contact),wave);
-                pointChain(arm,target,hint.set(s*.62,-.91,-.35));
+                // Hanging sleeves should follow the torso, with room to bend around the book.
+                const elbowWidth = mix(.25,.62,Math.max(reading,wave));
+                pointChain(arm,target,hint.set(s*elbowWidth,-.91,-.35));
                 handOrientation(s,fingerDir.set(-s*.08,-1,.16),palmNormal.set(-s,-.08,.13),desiredRest);
-                handOrientation(s,fingerDir.set(-s*.88,.11,.49),palmNormal.set(0,.96,-.25),desiredRead);
+                // Follow the tilt of the cover so the supporting fingers stay below the pages.
+                handOrientation(s,fingerDir.set(-s*.88,-.22,.49),palmNormal.set(0,.96,.25),desiredRead);
                 handOrientation(s,fingerDir.set(s*.035,1,-.03),palmNormal.set(.25,.025,1),desiredWave);
                 rotation.copy(desiredRest).slerp(desiredRead,reading).slerp(desiredWave,wave);
                 setWorldRotation(arm.end,rotation);
