@@ -18,6 +18,8 @@ public partial class StudyPetChatWindow : Window
     private string? _awaitedQuestion;
     private bool _closed;
 
+    internal event Action<string>? Replied;
+
     internal StudyPetChatWindow(StudyDayCoordinator study, StudyAssistantClient client,
         StudyAssistantSettings settings, Action openPlan, Action<string> react)
     {
@@ -92,6 +94,15 @@ public partial class StudyPetChatWindow : Window
         return label;
     }
 
+    private void ShowReply(string message, TextBlock? placeholder = null, string? reaction = null)
+    {
+        if (_closed) return;
+        if (placeholder is null) AddBubble(message);
+        else placeholder.Text = message;
+        _react(reaction ?? "reply");
+        Replied?.Invoke(message);
+    }
+
     private async void Send_Click(object sender, RoutedEventArgs e) =>
         await SubmitAsync(null);
 
@@ -139,7 +150,7 @@ public partial class StudyPetChatWindow : Window
             if (answering && input == "取消追问")
             {
                 _study.CancelQuestion();
-                AddBubble("好，继续聊天。");
+                ShowReply("好，继续聊天。");
                 MessageBoxInput.Clear();
                 return;
             }
@@ -153,7 +164,7 @@ public partial class StudyPetChatWindow : Window
                 SetPreference(preference);
             }
             else if (kind == PetMessageKind.Next)
-                AddBubble(_study.Next is { } next ? "下一项是 " + FormatBlock(next) : "今天还没有待开始的计划段。你可以打开今日计划手动安排。");
+                ShowReply(_study.Next is { } next ? "下一项是 " + FormatBlock(next) : "今天还没有待开始的计划段。你可以打开今日计划手动安排。");
             else if (kind == PetMessageKind.Plan)
             {
                 reply = AddBubble("正在拟定学习计划…");
@@ -162,12 +173,22 @@ public partial class StudyPetChatWindow : Window
                 if (_closed) return;
                 RenderStudy();
                 if (_study.Draft is null) throw new InvalidOperationException(_study.Error ?? "没有收到可采用的草稿，请补充可用时段。");
-                reply.Text = "草稿已就绪。看看时间安排，合适再点「采用」。";
+                ShowReply("草稿已就绪。看看时间安排，合适再点「采用」。", reply);
+            }
+            else if (!_settings.IsConfigured)
+            {
+                var reaction = StudyPetIntent.Reaction(input);
+                var answer = reaction switch
+                {
+                    "wave" => "嗨，我在这儿！",
+                    "rest" => "好，歇一会儿。等你回来，我们再一起学。",
+                    "touch" => "我陪着你。先做一件小事，慢慢来。",
+                    _ => throw new InvalidOperationException("在系统设置里连接 DeepSeek 后就能自由聊天。查询下一项和查看今日计划可离线使用。")
+                };
+                ShowReply(answer, reaction: reaction);
             }
             else
             {
-                if (!_settings.IsConfigured)
-                    throw new InvalidOperationException("在系统设置里连接 DeepSeek 后就能聊天。查询下一项和查看今日计划可离线使用。");
                 reply = AddBubble("…");
                 var turns = _history.Append(("user", input)).ToArray();
                 string context = StudyPetIntent.NeedsStudyContext(input)
@@ -189,11 +210,10 @@ public partial class StudyPetChatWindow : Window
                 request.Token.ThrowIfCancellationRequested();
                 if (_closed) return;
                 if (string.IsNullOrWhiteSpace(answer)) throw new InvalidDataException("没有收到回复，请重试。");
-                reply.Text = answer;
                 _history.Add(("user", input));
                 _history.Add(("assistant", answer));
                 if (_history.Count > 12) _history.RemoveRange(0, _history.Count - 12);
-                if (StudyPetIntent.Reaction(input) is { } reaction) _react(reaction);
+                ShowReply(answer, reply, StudyPetIntent.Reaction(input));
             }
             if (MessageBoxInput.Text.Trim() == input) MessageBoxInput.Clear();
         }
@@ -205,7 +225,7 @@ public partial class StudyPetChatWindow : Window
         {
             if (_closed) return;
             _awaitedQuestion = _study.PendingQuestion;
-            (reply ?? AddBubble("")).Text = ex.Message + "\n可以直接补充，或发送「取消追问」继续聊天。";
+            ShowReply(ex.Message + "\n可以直接补充，或发送「取消追问」继续聊天。", reply);
             if (MessageBoxInput.Text.Trim() == input) MessageBoxInput.Clear();
         }
         catch (Exception ex) when (IsExpected(ex))
@@ -245,7 +265,7 @@ public partial class StudyPetChatWindow : Window
         {
             _settings.AddPreference(preference);
             SetPreference(null);
-            AddBubble("记住了。你可以在系统设置里查看或删除这条偏好。");
+            ShowReply("记住了。你可以在系统设置里查看或删除这条偏好。");
         }
         catch (Exception ex) when (IsExpected(ex)) { AddBubble(ex.Message); }
     }
@@ -260,7 +280,7 @@ public partial class StudyPetChatWindow : Window
                 throw new InvalidOperationException("草稿已变化，请先查看最新安排。");
             _study.Adopt();
             RenderStudy();
-            AddBubble("已采用，专注面板也已更新。");
+            ShowReply("已采用，专注面板也已更新。");
         }
         catch (Exception ex) when (IsExpected(ex)) { AddBubble(ex.Message); }
     }

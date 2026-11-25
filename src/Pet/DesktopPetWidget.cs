@@ -16,6 +16,9 @@ namespace DesktopOrganizer
         private static readonly Step[] Idle = [new(0, 12), new(1, .18), new(0, 10), new(1, .18), new(0, 8)];
         private static readonly Step[] Sleep = [new(2, 3), new(3, 3)];
         private static readonly Step[] React = [new(4, .2), new(5, .2), new(4, .2), new(5, .2)];
+        private static readonly Step[] Greeting = [new(0, .1), new(1, .22), new(5, .28), new(1, .1), new(0, .12)];
+        private static readonly double[] NodDepth = [0, .24, .65, .93, 1, .79, .44, .14];
+        private int _nodStep = -1;
         private readonly DispatcherTimer _timer;
         private Step[] _sequence = Idle;
         private int _step;
@@ -35,7 +38,7 @@ namespace DesktopOrganizer
 
         internal string CharacterId => _characterId;
         internal string CurrentClip => UsesClips ? _clipName : ReferenceEquals(_sequence, Sleep) ? "sleepLoop"
-            : ReferenceEquals(_sequence, React) ? "touchLoop" : "idle";
+            : ReferenceEquals(_sequence, React) ? "touchLoop" : ReferenceEquals(_sequence, Greeting) ? "wave" : "idle";
         private bool UsesClips => _characterId != CatCharacterId;
         private bool IsSunsetDuo => _characterId == DesktopPetCatalog.SunsetDuoId;
         internal int CurrentFrame => UsesClips ? _step : _sequence[_step].Frame;
@@ -58,6 +61,13 @@ namespace DesktopOrganizer
             get
             {
                 Matrix motion = Matrix.Identity;
+                if (_nodStep >= 0)
+                {
+                    // Keep the feet and scenery still; the reply also works with a single imported image.
+                    var body = CharacterBounds;
+                    motion.ScaleAt(1, 1 - .06 * NodDepth[_nodStep], body.X + body.Width / 2, body.Bottom);
+                    return motion;
+                }
                 if (_fallFrame is null) return motion;
                 Rect bounds = CharacterBounds;
                 double progress = (double)_step / (FallMilliseconds.Length - 1);
@@ -130,6 +140,7 @@ namespace DesktopOrganizer
         private void ResetIdle()
         {
             _fallFrame = null;
+            _nodStep = -1;
             _idleMilliseconds = 0;
             _duoIdleCycles = 0;
             _duoAmbientIndex = 0;
@@ -175,11 +186,18 @@ namespace DesktopOrganizer
             if (UsesClips)
             {
                 RequestClip("touchStart");
+                if (UsesIdleArtwork()) Reply();
                 return;
             }
-            if (ReferenceEquals(_sequence, React)) return;
-            _sequence = React;
-            _step = 0;
+            StartCatSequence(React);
+        }
+
+        internal void Reply(bool? animate = null)
+        {
+            if (!_active || !IsVisible || _dragging || _fallFrame is not null || _nodStep >= 0 ||
+                !(animate ?? SystemParameters.ClientAreaAnimation)) return;
+            if (CurrentClip is not ("idle" or "sleepLoop") && !UsesIdleArtwork()) return;
+            _nodStep = 0;
             InvalidateVisual();
             UpdateTimer();
         }
@@ -187,6 +205,13 @@ namespace DesktopOrganizer
         internal void AdvanceAnimation()
         {
             if (!_active || !IsVisible || (_dragging && !UsesClips)) return;
+            if (_nodStep >= 0)
+            {
+                if (++_nodStep >= NodDepth.Length) _nodStep = -1;
+                InvalidateVisual();
+                UpdateTimer();
+                return;
+            }
             if (UsesClips)
             {
                 if (_fallFrame is not null)
@@ -230,7 +255,7 @@ namespace DesktopOrganizer
             }
             if (++_step >= _sequence.Length)
             {
-                _sequence = ReferenceEquals(_sequence, React) ? Idle : Sleep;
+                _sequence = ReferenceEquals(_sequence, React) || ReferenceEquals(_sequence, Greeting) ? Idle : Sleep;
                 _step = 0;
             }
             InvalidateVisual();
@@ -267,21 +292,26 @@ namespace DesktopOrganizer
             if (!_active || _dragging) return;
             _duoAutomaticRest = false;
             if (UsesClips) RequestClip("sleepStart");
-            else
-            {
-                if (ReferenceEquals(_sequence, Sleep)) return;
-                _sequence = Sleep;
-                _step = 0;
-                InvalidateVisual();
-                UpdateTimer();
-            }
+            else StartCatSequence(Sleep);
         }
 
         internal void Wave()
         {
             if (!_active || _dragging) return;
+            if (!UsesClips) { StartCatSequence(Greeting); return; }
             if (!DesktopPetCatalog.IsImported(_characterId)) { ReactToTouch(); return; }
             RequestClip("wave");
+            if (UsesIdleArtwork()) Reply();
+        }
+
+        private void StartCatSequence(Step[] sequence)
+        {
+            if (ReferenceEquals(_sequence, sequence)) return;
+            _sequence = sequence;
+            _nodStep = -1;
+            _step = 0;
+            InvalidateVisual();
+            UpdateTimer();
         }
 
         internal void WakeUp()
@@ -302,8 +332,7 @@ namespace DesktopOrganizer
         {
             ResetInteractionPacing();
             bool custom = _characterId.StartsWith("user-", StringComparison.Ordinal);
-            if (custom && _clipName != "idle" && ReferenceEquals(
-                VPetAnimation.GetClip(_characterId, _clipName), VPetAnimation.GetClip(_characterId, "idle")))
+            if (_clipName != "idle" && UsesIdleArtwork())
             {
                 // 缺失动作只是待机素材的别名，不能让用户等它模拟起身或收尾。
                 _pendingClip = null;
@@ -336,6 +365,9 @@ namespace DesktopOrganizer
             if (_clipName != name) StartClip(name);
         }
 
+        private bool UsesIdleArtwork() => _characterId.StartsWith("user-", StringComparison.Ordinal) &&
+            ReferenceEquals(VPetAnimation.GetClip(_characterId, _clipName), VPetAnimation.GetClip(_characterId, "idle"));
+
         private string TakePendingClip()
         {
             string next = _pendingClip ?? "idle";
@@ -353,6 +385,7 @@ namespace DesktopOrganizer
         private void StartClip(string name)
         {
             _fallFrame = null;
+            _nodStep = -1;
             _clipName = name;
             _step = 0;
             if (name == "idle") _idleMilliseconds = 0;
@@ -365,7 +398,7 @@ namespace DesktopOrganizer
             _timer.Stop();
             if (_active && IsVisible && (!_dragging || UsesClips))
             {
-                _timer.Interval = UsesClips
+                _timer.Interval = _nodStep >= 0 ? TimeSpan.FromMilliseconds(48) : UsesClips
                     ? TimeSpan.FromMilliseconds(_fallFrame is not null ? FallMilliseconds[_step]
                         : VPetAnimation.GetClip(_characterId, _clipName).Milliseconds[_step])
                     : TimeSpan.FromSeconds(_sequence[_step].Seconds);
@@ -389,10 +422,11 @@ namespace DesktopOrganizer
                         (plaza ? (resting ? 36 : 23) : (resting ? 72.5 : 33)) * xScale, (plaza ? 3 : 5.5) * yScale);
                 }
             }
-            if (_fallFrame is not null) drawingContext.PushTransform(new MatrixTransform(CharacterMotionTransform));
+            Matrix motion = CharacterMotionTransform;
+            if (!motion.IsIdentity) drawingContext.PushTransform(new MatrixTransform(motion));
             drawingContext.DrawImage(UsesClips ? CurrentVPetFrame.Image
                 : Frames.Value[CurrentFrame].Image, CharacterBounds);
-            if (_fallFrame is not null) drawingContext.Pop();
+            if (!motion.IsIdentity) drawingContext.Pop();
             if (SceneEnabled && SceneId == "tree-grass")
                 drawingContext.DrawImage(DesktopPetScene.Foreground.Image, new Rect(RenderSize));
         }
@@ -416,9 +450,9 @@ namespace DesktopOrganizer
                 return false;
 
             Rect bounds = CharacterBounds;
-            if (_fallFrame is not null)
+            Matrix inverse = CharacterMotionTransform;
+            if (!inverse.IsIdentity)
             {
-                Matrix inverse = CharacterMotionTransform;
                 inverse.Invert();
                 point = inverse.Transform(point);
             }

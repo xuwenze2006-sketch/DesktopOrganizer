@@ -7,6 +7,7 @@ namespace DesktopOrganizer
         private bool _desktopPetDragCharacter;
         private Point _desktopPetDragStartMouse;
         private Point _desktopPetDragStartPosition;
+        private bool _alternateTouchReply;
 
         private void InitializeDesktopPet()
         {
@@ -47,6 +48,7 @@ namespace DesktopOrganizer
 
         private void ApplyDesktopPetSelection(string id, bool visible, bool scene)
         {
+            PetSpeech.Dismiss();
             CompleteDesktopPetDrag(commit: false);
             Point characterPosition = GetDesktopPetPosition() +
                 DesktopPetWidget.GetCharacterOffset(DesktopPet.CharacterId, DesktopPet.SceneEnabled);
@@ -113,6 +115,7 @@ namespace DesktopOrganizer
         {
             string normalized = DesktopPetWidget.NormalizeCharacterId(id);
             if (_appLayout.DesktopPet.CharacterId == normalized) return;
+            PetSpeech.Dismiss();
             CompleteDesktopPetDrag(commit: false);
             _appLayout.DesktopPet.CharacterId = normalized;
             DesktopPet.SetCharacter(normalized);
@@ -157,12 +160,76 @@ namespace DesktopOrganizer
             }
         }
 
-        private void DesktopPetTouch_Click(object sender, RoutedEventArgs e) => DesktopPet.ReactToTouch();
-        private void DesktopPetWave_Click(object sender, RoutedEventArgs e) => DesktopPet.Wave();
-        private void DesktopPetLook_Click(object sender, RoutedEventArgs e) => DesktopPet.LookAtPartner();
-        private void DesktopPetSway_Click(object sender, RoutedEventArgs e) => DesktopPet.SwayHands();
-        private void DesktopPetRest_Click(object sender, RoutedEventArgs e) => DesktopPet.Rest();
-        private void DesktopPetWake_Click(object sender, RoutedEventArgs e) => DesktopPet.WakeUp();
+        private void TouchDesktopPet()
+        {
+            var next = _studyDay.Next;
+            string reply = _focusCountdown.State switch
+            {
+                FocusCountdownState.Running when _focusCountdown.IsBreak => "歇一会儿吧，我陪你。",
+                FocusCountdownState.Running => $"我在。还有 {_focusCountdown.DisplayTime}，慢慢来。",
+                FocusCountdownState.Paused => "计时暂停了。准备好再继续吧。",
+                _ when next is not null => $"接下来是「{next.Title}」。准备好了吗？",
+                _ => _alternateTouchReply ? "要看看今天学什么吗？右键点我就能打开计划。" : "我在呢。今天想一起做点什么？"
+            };
+            _alternateTouchReply = !_alternateTouchReply;
+            DesktopPet.ReactToTouch();
+            ShowPetSpeech(reply);
+        }
+
+        private void DesktopPetTouch_Click(object sender, RoutedEventArgs e) => TouchDesktopPet();
+        private void DesktopPetWave_Click(object sender, RoutedEventArgs e)
+        {
+            DesktopPet.Wave();
+            ShowPetSpeech("嗨，我在这儿！");
+        }
+
+        private void DesktopPetLook_Click(object sender, RoutedEventArgs e)
+        {
+            DesktopPet.LookAtPartner();
+            ShowPetSpeech("看见啦，你也在呀。");
+        }
+
+        private void DesktopPetSway_Click(object sender, RoutedEventArgs e)
+        {
+            DesktopPet.SwayHands();
+            ShowPetSpeech("来，一起晃一晃。");
+        }
+
+        private void DesktopPetRest_Click(object sender, RoutedEventArgs e)
+        {
+            DesktopPet.Rest();
+            ShowPetSpeech("我眯一会儿，回头见。");
+        }
+
+        private void DesktopPetWake_Click(object sender, RoutedEventArgs e)
+        {
+            DesktopPet.WakeUp();
+            ShowPetSpeech("我来啦！");
+        }
+
+        private Rect GetPetCharacterOnDesktop()
+        {
+            var bounds = DesktopPet.CharacterBounds;
+            var position = GetDesktopPetPosition();
+            bounds.Offset(position.X, position.Y);
+            return bounds;
+        }
+
+        private void ShowPetSpeech(string text)
+        {
+            if (_isClosing || !DesktopPet.IsVisible || _isDesktopPetDragging) return;
+            var character = GetPetCharacterOnDesktop();
+            PetSpeech.Present(text, character, _desktopGeometry.FindMonitorForRect(character).WorkArea);
+        }
+
+        private void DesktopPet_SizeChanged(object sender, SizeChangedEventArgs e) => RepositionPetSpeech();
+
+        private void RepositionPetSpeech()
+        {
+            if (PetSpeech?.Visibility != Visibility.Visible) return;
+            var character = GetPetCharacterOnDesktop();
+            PetSpeech.Reposition(character, _desktopGeometry.FindMonitorForRect(character).WorkArea);
+        }
 
         private void DesktopPetSource_Click(object sender, RoutedEventArgs e)
         {
@@ -207,7 +274,11 @@ namespace DesktopOrganizer
         private void UpdateDesktopPetVisibility()
         {
             bool visible = _appLayout.DesktopPet.IsVisible && !_organizerPaused && !_isSafeModeActive && !_isClosing;
-            if (!visible) CompleteDesktopPetDrag(commit: false);
+            if (!visible)
+            {
+                PetSpeech.Dismiss();
+                CompleteDesktopPetDrag(commit: false);
+            }
             DesktopPet.SetActive(visible);
             DesktopPet.Visibility = visible ? Visibility.Visible : Visibility.Collapsed;
         }
@@ -227,6 +298,7 @@ namespace DesktopOrganizer
         {
             Point position = ClampRectToUsableDesktop(x, y, DesktopPet.Width, DesktopPet.Height);
             DesktopPet.Margin = new Thickness(position.X, position.Y, 0, 0);
+            RepositionPetSpeech();
             if (updateLayout)
             {
                 _appLayout.DesktopPet.X = position.X;
@@ -281,7 +353,7 @@ namespace DesktopOrganizer
             if (!_isDesktopPetDragging) return;
             bool tapped = !_desktopPetDragMoved && _desktopPetDragCharacter;
             CompleteDesktopPetDrag(commit: true);
-            if (tapped) DesktopPet.ReactToTouch();
+            if (tapped) TouchDesktopPet();
             e.Handled = true;
         }
 

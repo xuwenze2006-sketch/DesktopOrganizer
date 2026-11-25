@@ -249,6 +249,60 @@ public sealed class DesktopPetTests
     }
 
     [STATestMethod]
+    [DataRow("pixelpaws")]
+    [DataRow("black-haired")]
+    [DataRow("sunset-duo")]
+    public void ReplyNodKeepsTheFeetPlantedAndYieldsToDragOrRest(string character)
+    {
+        using var f = new Fixture(); f.Enable(character);
+        var pet = f.Pet;
+        pet.Reply(animate: false);
+        pet.AdvanceAnimation();
+        Assert.IsTrue(pet.CharacterMotionTransform.IsIdentity);
+        pet.Reply(animate: true);
+        pet.AdvanceAnimation();
+        var nod = pet.CharacterMotionTransform;
+        Assert.IsTrue(nod.M22 < 1);
+        var bounds = pet.CharacterBounds;
+        var foot = new Point(bounds.X + bounds.Width / 2, bounds.Bottom);
+        Assert.AreEqual(foot.Y, nod.Transform(foot).Y, .001);
+        var frame = pet.CurrentFrame;
+        pet.Reply(animate: true);
+        Assert.AreEqual(nod, pet.CharacterMotionTransform, "连续回复应延续同一次点头。");
+        for (int i = 0; i < 12 && !pet.CharacterMotionTransform.IsIdentity; i++) pet.AdvanceAnimation();
+        Assert.IsTrue(pet.CharacterMotionTransform.IsIdentity);
+        Assert.AreEqual(frame, pet.CurrentFrame, "点头结束后应接着原姿势播放。");
+        pet.Reply(animate: true); pet.AdvanceAnimation(); pet.Rest();
+        Assert.IsTrue(pet.CharacterMotionTransform.IsIdentity);
+        AdvanceUntil(pet, "sleepLoop");
+        pet.Reply(animate: true); pet.AdvanceAnimation();
+        Assert.IsTrue(pet.CharacterMotionTransform.M22 < 1);
+        pet.SetDragging(true); pet.Reply(animate: true);
+        Assert.IsTrue(pet.CharacterMotionTransform.IsIdentity, "提起时不能叠加点头。");
+    }
+
+    [STATestMethod]
+    public void CatGreetingUsesASlowBlinkAndHeartsWithoutThePettingHand()
+    {
+        using var f = new Fixture(); f.Enable();
+        f.Pet.Wave();
+        var frames = new List<int>();
+        while (f.Pet.CurrentClip == "wave" && frames.Count < 15)
+        {
+            frames.Add(f.Pet.CurrentFrame);
+            f.Pet.Wave();
+            f.Pet.AdvanceAnimation();
+        }
+        Assert.AreEqual("idle", f.Pet.CurrentClip);
+        Assert.AreEqual(0, frames[0]);
+        Assert.Contains(1, frames);
+        Assert.Contains(5, frames);
+        Assert.DoesNotContain(4, frames, "招呼时不应出现摸头的手。");
+        f.Pet.ReactToTouch();
+        Assert.AreEqual(4, f.Pet.CurrentFrame);
+    }
+
+    [STATestMethod]
     public void VPetActions_CompleteTransitions_ReuseTimerAndCache_WithoutSaving()
     {
         using var f = new Fixture();
@@ -1844,7 +1898,7 @@ public sealed class DesktopPetTests
         }
     }
 
-    private sealed class Fixture : IDisposable
+    internal sealed class Fixture : IDisposable
     {
         private const BindingFlags Private = BindingFlags.NonPublic | BindingFlags.Instance;
         public MainWindow Window { get; } = new(false, _ => { });

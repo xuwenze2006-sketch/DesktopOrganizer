@@ -619,10 +619,12 @@
                                 Cursor="Hand"
                                 ContextMenu="{StaticResource DesktopPetMenu}"
                                 AutomationProperties.Name="桌面宠物"
+                                SizeChanged="DesktopPet_SizeChanged"
                                 PreviewMouseLeftButtonDown="DesktopPet_MouseDown"
                                 PreviewMouseMove="DesktopPet_MouseMove"
                                 PreviewMouseLeftButtonUp="DesktopPet_MouseUp"
                                 LostMouseCapture="DesktopPet_LostMouseCapture"/>
+        <local:PetSpeechBubble x:Name="PetSpeech" Panel.ZIndex="1"/>
 
         <!-- 回收站不再参与普通图标、分类和挤压排列，而是独立的系统小组件。 -->
         <Border x:Name="RecycleBinWidget"

@@ -39,6 +39,10 @@ public partial class MainWindow
     {
         if (!isBreak) _lastFocusMinutes = (int)_focusCountdown.Duration.TotalMinutes;
         ReactToStudyEvent(isBreak ? "rest" : "wave");
+        var title = _focusWorkspace.Active?.PlanBlockTitle ?? _focusWorkspace.Active?.TaskTitle;
+        int minutes = (int)_focusCountdown.Duration.TotalMinutes;
+        ShowPetSpeech(isBreak ? $"休息 {minutes} 分钟，起来伸个懒腰吧。"
+            : title is null ? $"开始啦，这 {minutes} 分钟我陪你专注。" : $"这 {minutes} 分钟，一起做「{title}」。");
     }
 
     private void ReactToStudyEvent(string action)
@@ -49,6 +53,7 @@ public partial class MainWindow
             case "wave": DesktopPet.Wave(); break;
             case "touch": DesktopPet.ReactToTouch(); break;
             case "rest": DesktopPet.Rest(); break;
+            case "reply": DesktopPet.Reply(); break;
         }
     }
 
@@ -68,14 +73,18 @@ public partial class MainWindow
         if (_studyChat is { } existing) { existing.Activate(); return; }
         var chat = new StudyPetChatWindow(_studyDay, _studyClient, _studySettings,
             () => OpenFocusWorkbench(todayPlan: true), ReactToStudyEvent);
+        chat.Replied += ShowPetSpeech;
         _studyChat = chat;
         if (!_isAttachedToDesktop) chat.Owner = this;
-        var pet = GetDesktopPetPosition();
-        var work = _desktopGeometry.FindMonitorForPoint(pet).WorkArea;
+        var character = GetPetCharacterOnDesktop();
+        var work = _desktopGeometry.FindMonitorForRect(character).WorkArea;
+        double right = work.Right - character.Right;
+        double left = character.Left - work.Left;
+        double x = right >= chat.Width + 8 || right >= left ? character.Right + 8 : character.Left - chat.Width - 8;
         chat.WindowStartupLocation = WindowStartupLocation.Manual;
-        chat.Left = Left + Math.Clamp(pet.X + DesktopPet.ActualWidth + 8, work.Left, Math.Max(work.Left, work.Right - chat.Width));
-        chat.Top = Top + Math.Clamp(pet.Y, work.Top, Math.Max(work.Top, work.Bottom - chat.Height));
-        chat.Closed += (_, _) => _studyChat = null;
+        chat.Left = Left + Math.Clamp(x, work.Left, Math.Max(work.Left, work.Right - chat.Width));
+        chat.Top = Top + Math.Clamp(character.Top, work.Top, Math.Max(work.Top, work.Bottom - chat.Height));
+        chat.Closed += (_, _) => { chat.Replied -= ShowPetSpeech; _studyChat = null; };
         chat.Show();
     }
 

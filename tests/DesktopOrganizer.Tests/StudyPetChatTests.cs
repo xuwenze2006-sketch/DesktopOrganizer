@@ -46,13 +46,18 @@ public sealed class StudyPetChatTests
     public void TheReplyToAPlannerQuestionContinuesOnlyWithinTheAskingChat()
     {
         using var fixture = new ChatFixture();
+        var spoken = new List<string>();
+        fixture.Window.Replied += spoken.Add;
         fixture.Settings.SaveConnection("deepseek-flash", "offline-test-key");
         fixture.Handler.PlanReplies.Enqueue("""{"question":"几点吃完晚饭？"}""");
         fixture.Send("帮我安排晚饭后的英语");
-        StringAssert.Contains(fixture.LastBubble, "几点吃完晚饭");
+        var question = fixture.LastBubble;
+        StringAssert.Contains(question, "几点吃完晚饭");
+        Assert.AreEqual(question, spoken.Single());
         Assert.AreEqual("", fixture.Window.MessageBoxInput.Text);
         fixture.Send("七点半左右");
         Assert.IsNotNull(fixture.Study.Draft);
+        CollectionAssert.AreEqual(new[] { question, fixture.LastBubble }, spoken);
         Assert.AreEqual(2, fixture.Handler.PlanRequests);
         fixture.Send("你好");
         Assert.AreEqual(2, fixture.Handler.PlanRequests);
@@ -110,20 +115,76 @@ public sealed class StudyPetChatTests
     }
 
     [STATestMethod]
-    public void ChatStreamsKeepsHistoryForThisWindowAndOnlyUserIntentTriggersReaction()
+    public void ChatStreamsOneReplyAndLetsAnExplicitGestureOverrideTheSpeakingMotion()
     {
         using var fixture = new ChatFixture();
+        var spoken = new List<string>();
+        fixture.Window.Replied += spoken.Add;
         fixture.Settings.SaveConnection("deepseek-flash", "offline-test-key");
         fixture.Send("你好");
         Assert.AreEqual("保存偏好，开始计时。", fixture.LastBubble);
+        CollectionAssert.AreEqual(new[] { fixture.LastBubble }, spoken);
         CollectionAssert.AreEqual(new[] { "wave" }, fixture.Reactions);
         Assert.IsEmpty(fixture.Settings.Preferences);
         Assert.IsNull(fixture.Focus.Active);
         fixture.Send("继续聊");
+        CollectionAssert.AreEqual(new[] { "wave", "reply" }, fixture.Reactions);
         StringAssert.Contains(fixture.Handler.Requests[1], "你好");
         fixture.Reopen();
         fixture.Send("换个话题");
         Assert.IsFalse(fixture.Handler.Requests[2].Contains("你好", StringComparison.Ordinal));
+    }
+
+    [STATestMethod]
+    public void SpeechMirrorsAnOfflineAnswerAndKeepsPreferencesAndErrorsInsideChat()
+    {
+        using var fixture = new ChatFixture();
+        var spoken = new List<string>();
+        fixture.Window.Replied += spoken.Add;
+        fixture.Send("下一项是什么？");
+        var offlineAnswer = fixture.LastBubble;
+        StringAssert.Contains(offlineAnswer, "今天还没有");
+        fixture.Send("记住我的偏好");
+        fixture.Send("读书时怎样记笔记？");
+        StringAssert.Contains(fixture.LastBubble, "DeepSeek");
+        CollectionAssert.AreEqual(new[] { offlineAnswer }, spoken);
+        CollectionAssert.AreEqual(new[] { "reply" }, fixture.Reactions);
+    }
+
+    [STATestMethod]
+    [DataRow("你好", "wave")]
+    [DataRow("晚安", "rest")]
+    [DataRow("鼓励我", "touch")]
+    public void OfflineGesturesShowAReplyAndPlayTheRequestedMotion(string input, string expectedMotion)
+    {
+        using var fixture = new ChatFixture();
+        var spoken = new List<string>();
+        fixture.Window.Replied += spoken.Add;
+        fixture.Send(input);
+        Assert.AreNotEqual(input, fixture.LastBubble);
+        CollectionAssert.AreEqual(new[] { fixture.LastBubble }, spoken);
+        CollectionAssert.AreEqual(new[] { expectedMotion }, fixture.Reactions);
+        Assert.IsEmpty(fixture.Handler.Requests);
+        Assert.IsNull(fixture.Focus.Active);
+    }
+
+    [STATestMethod]
+    public void ClosingChatBeforeTheServiceFinishesPreventsLatePetSpeech()
+    {
+        using var fixture = new ChatFixture();
+        fixture.Settings.SaveConnection("deepseek-flash", "offline-test-key");
+        var release = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        fixture.Handler.HoldResponse = release.Task;
+        var spoken = new List<string>();
+        fixture.Window.Replied += spoken.Add;
+        fixture.Window.MessageBoxInput.Text = "你好";
+        var pending = fixture.Window.SubmitAsync();
+        Assert.IsFalse(pending.IsCompleted);
+        fixture.Reopen();
+        release.SetResult();
+        ChatFixture.Wait(pending);
+        Assert.IsEmpty(spoken);
+        Assert.IsEmpty(fixture.Reactions);
     }
 
     private static void Click(Button button) => button.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
@@ -161,7 +222,7 @@ public sealed class StudyPetChatTests
             Wait(Window.SubmitAsync());
         }
 
-        private static void Wait(Task task)
+        public static void Wait(Task task)
         {
             var timeout = System.Diagnostics.Stopwatch.StartNew();
             while (!task.IsCompleted && timeout.Elapsed < TimeSpan.FromSeconds(10))
@@ -187,12 +248,14 @@ public sealed class StudyPetChatTests
     {
         public List<string> Requests { get; } = [];
         public Queue<string> PlanReplies { get; } = new();
+        public Task? HoldResponse { get; set; }
         public int PlanRequests { get; private set; }
         protected override async Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken cancellationToken)
         {
             using var payload = System.Text.Json.JsonDocument.Parse(await request.Content!.ReadAsStringAsync(cancellationToken));
             Requests.Add(string.Join("\n", payload.RootElement.GetProperty("messages").EnumerateArray()
                 .Select(message => message.GetProperty("content").GetString())));
+            if (HoldResponse is { } hold) await hold;
             if (payload.RootElement.TryGetProperty("response_format", out _))
             {
                 PlanRequests++;

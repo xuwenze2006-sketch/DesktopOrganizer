@@ -148,7 +148,11 @@ public sealed class DesktopPetLibraryTests
             pet.ReactToTouch();
             pet.Wave();
             Assert.AreEqual("wave", pet.CurrentClip, "自定义素材缺动作或动作很长时，不能排队等待收尾。");
+            pet.AdvanceAnimation();
+            Assert.AreEqual(SystemParameters.ClientAreaAnimation, pet.CharacterMotionTransform.M22 < 1,
+                "没有挥手素材时按系统动画偏好点头，静态角色也能回应。");
             pet.Rest();
+            Assert.IsTrue(pet.CharacterMotionTransform.IsIdentity);
             Assert.AreEqual("sleepStart", pet.CurrentClip);
             pet.WakeUp();
             Assert.AreEqual("idle", pet.CurrentClip, "缺少睡眠素材时，无需等待待机帧模拟唤醒。");
