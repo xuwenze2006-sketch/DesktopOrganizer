@@ -43,6 +43,7 @@
         const desiredTurn = new T.Quaternion(), desiredCarry = new T.Quaternion();
         const pageEdge = vec(), grip = vec(), padOffset = vec(), outsideCover = vec();
         const identity = new T.Quaternion();
+        const up = vec(0,1,0), shoeRotation = new T.Quaternion();
         function bodyPoint(node, out) {
             return bodySpace.worldToLocal(node.getWorldPosition(out));
         }
@@ -145,6 +146,12 @@
             const {resting = 0, carried = 0, stretch = 0, petted = 0} = state;
             const study = reading * (1 - pause);
             const breath = reducedMotion ? 0 : Math.sin(time * 1.65);
+            // Keep the right foot under her weight. The left knee, shoulder and
+            // wrist can then settle independently without rocking either shoe.
+            const stance = 1 - Math.max(sit,carried,stretch);
+            const atEase = stance * (1 - highFive);
+            const shift = reducedMotion ? 0 : Math.sin(.69*time) * (.7 + .3*Math.cos(.33*time));
+            const hipX = -.044*stance - .009*shift*atEase;
             book.open(reading,page);
             const gripWeight = book.turnContact(pageEdge) * reading;
             // She sees the corner before reaching, then follows it across the spine.
@@ -155,13 +162,17 @@
             const glanceAtHand = reducedMotion ? 0 : prepare * (1-palmOpen);
             bodySpace.position.set(0,mix(floorOffset,seatHipY - restHip.y*scale,sit),.40*(1-sit));
             hips.position.copy(hipsBase);
-            hips.rotation.set(0,0,0);
-            spine.rotation.set(.085*study + .008*breath-.030*recoil+.09*resting-.055*stretch,.055*lookX,-.027*highFive+.032*prepare);
-            chest.rotation.set(.055*study+.04*gripWeight,.035*lookX-.075*gripWeight-.055*crossBody,
-                -.046*highFive+.045*prepare+.038*recoil);
+            hips.position.x += hipX;
+            hips.position.y -= .014*stance;
+            hips.rotation.set(0,-.085*atEase,(-.085-.012*shift)*atEase);
+            spine.rotation.set(.085*study+.008*breath-.030*recoil+.09*resting-.055*stretch,
+                .055*lookX+.067*atEase, -.027*highFive+.032*prepare+.083*atEase);
+            chest.rotation.set(.055*study+.04*gripWeight+.013*atEase*breath,.035*lookX-.075*gripWeight-.055*crossBody+.075*atEase,
+                -.046*highFive+.045*prepare+.038*recoil+.045*atEase);
             neck.rotation.set(.13*study-.06*lookY+.105*resting,.14*lookX,0);
-            head.rotation.set(.20*study-.10*lookY+.006*breath-.034*recoil+.15*resting-.09*petted-.07*stretch,
-                .29*lookX+.085*pageSide*gazeAtPage+.065*glanceAtHand,.034*lookX-.035*highFive+.115*resting-.10*petted);
+            head.rotation.set(.20*study-.10*lookY+.006*breath-.034*recoil+.15*resting-.09*petted-.07*stretch+.023*atEase,
+                .29*lookX+.085*pageSide*gazeAtPage+.065*glanceAtHand+(-.076+.023*shift)*atEase,
+                .034*lookX-.035*highFive+.115*resting-.10*petted-.020*atEase);
             bodyPoint(chest,relativeBook);
             // Bring the far corner within reach as the index crosses the spine.
             book.root.position.set(relativeBook.x,relativeBook.y+.023+.019*pause,relativeBook.z+.212-.026*crossBody);
@@ -173,20 +184,27 @@
                 const s = sign, wave = s > 0 ? highFive : 0;
                 const opened = s > 0 ? palmOpen : 0;
                 const pinch = s > 0 ? gripWeight : 0;
+                const freeLeg = s > 0 ? stance : 0;
+                const pocket = s > 0 ? atEase : 0;
                 // Ground both soles while drawing the hips towards the seat.
                 // The forward pole bends the knees toward the camera.
-                target.set(s*restFoot.x*scale,restFoot.y*scale+floorOffset,
-                    .40+restFoot.z*scale+.20*sit);
+                target.set(s*restFoot.x*scale-.068*stance+.096*freeLeg,restFoot.y*scale+floorOffset,
+                    .40+restFoot.z*scale+.20*sit+.168*freeLeg);
                 bodySpace.worldToLocal(target);
                 target.y += (.085+s*.025)*carried;
                 target.z -= .06*carried;
-                pointChain(leg,target,hint.set(s*.05,0,1));
-                setWorldRotation(leg.end,identity);
+                pointChain(leg,target,hint.set(s*.05-.30*freeLeg,0,1));
+                setWorldRotation(leg.end,stance > 0
+                    ? shoeRotation.setFromAxisAngle(up,(s > 0 ? .19 : -.045)*stance) : identity);
 
                 const handY = restHip.y-.052;
-                target.set(s*mix(.19,.166,reading),mix(handY,book.root.position.y-.033,reading),
-                    mix(.039,book.root.position.z+.021,reading));
-                handOrientation(s,fingerDir.set(-s*.08,-1,.16),palmNormal.set(-s,-.08,.13),desiredRest);
+                // The free-side thumb rests near the lower jacket pocket. Let the
+                // opposite sleeve hang and follow the torso's quieter movement.
+                target.set(s*mix(.19,.166,reading)+hipX-.032*pocket,
+                    mix(handY,book.root.position.y-.033,reading)+.088*pocket,
+                    mix(.039,book.root.position.z+.021,reading)+.082*pocket-.015*atEase);
+                handOrientation(s,fingerDir.set(-s*(.08+.26*pocket),-1,.16+.13*pocket),
+                    palmNormal.set(-s,-.08,.13+.18*pocket),desiredRest);
                 handOrientation(s,fingerDir.set(-s*.88,-.22,.49),palmNormal.set(0,.96,.25),desiredRead);
                 poseFingers(limb,reading,pinch*(1-wave),opened,s > 0 ? recoil : 0);
                 if (pinch > 0 && indexPad) {

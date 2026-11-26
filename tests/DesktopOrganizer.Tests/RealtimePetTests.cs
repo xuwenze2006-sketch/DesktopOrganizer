@@ -157,16 +157,20 @@ public sealed class RealtimePetTests
             using var source = new HwndSource(parameters);
             RealtimePetFrame? last = null;
             bool failed = false;
-            using var renderer = new DesktopPetRealtimeRenderer(source.Handle, frame => last = frame, () => failed = true);
-            RealtimePetFrame GetFrame(string clip)
+            int received = 0;
+            using var renderer = new DesktopPetRealtimeRenderer(source.Handle, frame => { last = frame; received++; },
+                () => failed = true);
+            RealtimePetFrame GetFrame(string clip, bool reducedMotion = true, int frames = 1)
             {
-                renderer.SetPose(clip, true, 0, 0, 5000);
+                int target = received + frames;
+                renderer.SetPose(clip, reducedMotion, 0, 0, 5000);
                 var clock = Stopwatch.StartNew();
                 var loop = new DispatcherFrame();
                 var timer = new DispatcherTimer { Interval = TimeSpan.FromMilliseconds(25) };
                 timer.Tick += (_, _) =>
                 {
-                    if (failed || last?.Clip == clip || clock.Elapsed >= TimeSpan.FromSeconds(30)) loop.Continue = false;
+                    if (failed || (last?.Clip == clip && received >= target) || clock.Elapsed >= TimeSpan.FromSeconds(30))
+                        loop.Continue = false;
                 };
                 timer.Start();
                 try { Dispatcher.PushFrame(loop); }
@@ -174,10 +178,11 @@ public sealed class RealtimePetTests
                 Assert.IsFalse(failed, "The native WebView2 renderer reported a failure for " + clip);
                 Assert.IsNotNull(last, "The native renderer did not return an image for " + clip);
                 Assert.AreEqual(clip, last.Clip);
+                Assert.IsTrue(received >= target, "The renderer stopped delivering " + clip + " frames.");
                 return last;
             }
 
-            var idle = GetFrame("idle");
+            var idle = GetFrame("idle", frames: 6);
             Assert.IsTrue(idle.Image.IsFrozen);
             Assert.AreEqual(idle.Image.PixelWidth*idle.Image.PixelHeight*4, idle.Pixels.Length);
             Assert.AreEqual(0, idle.Pixels[3], "The transparent canvas must not block the desktop corner.");
@@ -185,6 +190,16 @@ public sealed class RealtimePetTests
             for (int i = 3; i < idle.Pixels.Length; i += 4) if (idle.Pixels[i] > 32) opaque++;
             Assert.IsTrue(opaque > idle.Pixels.Length/120 && opaque < idle.Pixels.Length/6);
             AssertCrownTouchesHat(idle);
+            var planted = idle.Ground ?? throw new AssertFailedException("Standing shoes require ground anchors.");
+            Assert.IsTrue(Math.Abs(planted.Left.Ground.Y - planted.Right.Ground.Y) > .0035,
+                "Reduced motion should retain the stagger of the relaxed stance.");
+            var later = GetFrame("idle", reducedMotion: false, frames: 10).Ground;
+            Assert.IsNotNull(later);
+            foreach (var (before, after) in new[] { (planted.Left, later.Left), (planted.Right, later.Right) })
+            {
+                Assert.IsTrue(before.Height < .025 && after.Height < .025, "Both soles should meet the floor.");
+                Assert.IsTrue((after.Ground - before.Ground).Length < .004, "Breathing must not slide a planted foot.");
+            }
             var held = GetFrame("highFiveHold");
             AssertCrownTouchesHat(held);
             Assert.IsTrue(held.PalmY < idle.PalmY - .12, "The projected palm must move from the hip to the raised hand.");
