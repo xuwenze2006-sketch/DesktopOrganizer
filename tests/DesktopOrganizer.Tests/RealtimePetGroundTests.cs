@@ -32,11 +32,34 @@ public sealed class RealtimePetGroundTests
     }
 
     [STATestMethod]
+    public void ProjectedClothingMovesTheCastWithoutMovingTheContactMarks()
+    {
+        using var fixture = new DesktopPetTests.Fixture();
+        var pet = PreparePlaza(fixture);
+        string low = "[[[0.59,0.94],[0.94,0.94],0.06]]";
+        string high = "[[[0.59,0.88],[0.94,0.88],0.06]]";
+        var first = Capture(fixture, Frame(0, 1, low));
+        var second = Capture(fixture, Frame(0, 1, high));
+        var body = pet.CharacterBounds;
+        Point At(double x, double y) => new(body.X + x * body.Width, body.Y + y * body.Height);
+        var firstCast = At(.76, .94);
+        var secondCast = At(.76, .88);
+        Assert.IsTrue(Light(first, firstCast) + 20 < Light(second, firstCast));
+        Assert.IsTrue(Light(second, secondCast) + 20 < Light(first, secondCast));
+        Assert.AreEqual(Light(first, At(.4, .94)), Light(second, At(.4, .94)));
+        Assert.IsFalse(pet.ContainsCharacterPoint(secondCast));
+
+        var malformed = Capture(fixture, Frame(0, 1, "[[[0.59,0.94],null,0.06]]"));
+        var legacy = Capture(fixture, Frame(0, 1));
+        CollectionAssert.AreEqual(Pixels(legacy), Pixels(malformed));
+    }
+
+    [STATestMethod]
     public void SceneCutoutAndHiddenBackgroundLeaveTheDesktopTransparent()
     {
         using var fixture = new DesktopPetTests.Fixture();
         DesktopPetWidget pet = PreparePlaza(fixture);
-        var frame = Frame(0, 0);
+        var frame = Frame(0, 0, "[[[0.4,0.94],[0.90,0.94],0.09]]");
         pet.SetComposition("tiananmen", 1, 0, 60);
         var outside = Capture(fixture, frame);
         var control = Capture(fixture, frame with { Ground = null });
@@ -61,10 +84,11 @@ public sealed class RealtimePetGroundTests
         return pet;
     }
 
-    private static RealtimePetFrame Frame(int leftHeight, int rightHeight)
+    private static RealtimePetFrame Frame(int leftHeight, int rightHeight, string? castParts = null)
     {
         using var json = JsonDocument.Parse($$$"""
             {"ground":{"feet":[[0.40,0.94,{{{leftHeight}}}],[0.63,0.94,{{{rightHeight}}}]],
+                       {{{(castParts is null ? "" : "\"castParts\":" + castParts + ",")}}}
                        "cast":[0.94,0.925],"stool":[]}}
             """);
         var ground = RealtimePetGround.Read(json.RootElement);

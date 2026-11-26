@@ -10,6 +10,7 @@ namespace DesktopOrganizer
         private static readonly Lazy<Layer> Sunset = new(() => Load("Assets/Scenes/SunsetDuo/background.png", fullPath: true));
         private static readonly Lazy<Layer> SunsetCard = new(() => Load("Assets/Pets/SunsetDuo/preview.png", fullPath: true));
         private static readonly Lazy<Layer> Tiananmen = new(() => Load("Assets/Scenes/Tiananmen/background.png", fullPath: true));
+        private static readonly Lazy<BitmapSource> PlazaBackdrop = new(() => SoftenDistantPlaza(Tiananmen.Value.Image));
         private static readonly Lazy<Layer> PinkCard = new(() => Load("Assets/Pets/PinkHaired/preview.png", fullPath: true));
         internal static Layer Background => Back.Value;
         internal static Layer Foreground => Front.Value;
@@ -43,6 +44,48 @@ namespace DesktopOrganizer
         internal static Layer GetBackground(string sceneId) => sceneId switch
         { "tree-grass" => Background, "tiananmen" => Tiananmen.Value, "sunset" => Sunset.Value,
             _ => DesktopPetLibrary.Shared.GetImage(sceneId) };
+        internal static BitmapSource GetBackdrop(string sceneId, bool realtime) =>
+            realtime && sceneId == "tiananmen" ? PlazaBackdrop.Value : GetBackground(sceneId).Image;
+
+        private static BitmapSource SoftenDistantPlaza(BitmapSource source)
+        {
+            // Filter premultiplied colours so transparent pixels cannot bleed into the roofline.
+            // Restore the original silhouette and keep the brickwork at the character's feet in focus.
+            int width = source.PixelWidth, height = source.PixelHeight, stride = width * 4;
+            var premultiplied = new FormatConvertedBitmap(source, PixelFormats.Pbgra32, null, 0);
+            var reduced = new TransformedBitmap(premultiplied, new ScaleTransform(1.0 / 6, 1.0 / 6));
+            var enlarged = new TransformedBitmap(reduced,
+                new ScaleTransform((double)width / reduced.PixelWidth, (double)height / reduced.PixelHeight));
+            var softened = new FormatConvertedBitmap(enlarged, PixelFormats.Bgra32, null, 0);
+            var original = new FormatConvertedBitmap(source, PixelFormats.Bgra32, null, 0);
+            var pixels = new byte[stride * height];
+            original.CopyPixels(pixels, stride, 0);
+            int rows = (int)(height * .74);
+            var distant = new byte[stride * rows];
+            softened.CopyPixels(new Int32Rect(0, 0, width, rows), distant, stride, 0);
+            for (int y = 0; y < rows; y++)
+            {
+                double depth = Math.Clamp((.74 - (y + .5) / height) / .16, 0, 1);
+                depth *= depth * (3 - 2 * depth);
+                int texture = (int)(128 * depth);
+                int haze = (int)(8 * depth);
+                // Local golden air light in BGR order, fading out toward the paving.
+                for (int i = y * stride; i < (y + 1) * stride; i += 4)
+                {
+                    if (pixels[i + 3] == 0 || distant[i + 3] == 0) continue;
+                    pixels[i] = Blend(pixels[i], distant[i], 173, texture, haze);
+                    pixels[i + 1] = Blend(pixels[i + 1], distant[i + 1], 200, texture, haze);
+                    pixels[i + 2] = Blend(pixels[i + 2], distant[i + 2], 226, texture, haze);
+                }
+            }
+            var result = BitmapSource.Create(width, height, source.DpiX, source.DpiY, PixelFormats.Bgra32,
+                null, pixels, stride);
+            result.Freeze();
+            return result;
+
+            static byte Blend(int original, int soft, int air, int texture, int haze) =>
+                (byte)((original * (256 - texture - haze) + soft * texture + air * haze + 128) >> 8);
+        }
         internal static bool ContainsScenePoint(Point point, Size size, string sceneId)
         {
             if (size.Width <= 0 || size.Height <= 0 || point.X < 0 || point.Y < 0 || point.X >= size.Width || point.Y >= size.Height) return false;

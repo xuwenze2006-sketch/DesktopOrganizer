@@ -449,7 +449,7 @@ namespace DesktopOrganizer
             if (SceneEnabled)
             {
                 var scene = SceneId;
-                var image = DesktopPetScene.GetBackground(scene).Image;
+                var image = DesktopPetScene.GetBackdrop(scene, _renderedFrame is not null);
                 var stage = new Rect(RenderSize);
                 drawingContext.DrawImage(image, stage);
                 if (_renderedFrame?.Ground is { } ground && scene is "tiananmen" or "tree-grass" or "sunset")

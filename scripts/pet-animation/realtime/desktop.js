@@ -96,12 +96,39 @@
         });
         const torso = rig.root.getObjectByName("J_Bip_C_Spine");
         const legs = stool.children.slice(1);
+        const bone = name => rig.root.getObjectByName("J_Bip_"+name);
+        // The widths describe the uniform around each joint chain, in fractions
+        // of the frame. Only these ground-plane lobes travel across the bridge.
+        const castChains = [
+            {nodes:["C_Hips","C_Neck","C_Head_end"], widths:[.116,.080]},
+            ...["R","L"].flatMap(side => [
+                {nodes:[side+"_Foot",side+"_LowerLeg",side+"_UpperLeg"], widths:[.046,.065]},
+                {nodes:[side+"_UpperArm",side+"_LowerArm",side+"_Hand"], widths:[.048,.039]}
+            ])
+        ].map(({nodes,widths}) => ({nodes:nodes.map(bone),widths}))
+            .filter(chain => chain.nodes.every(Boolean));
         function projectFloor() {
             p.y=0;
             p.project(camera);
             return [(1+p.x)/2,(1-p.y)/2];
         }
-        return function anchors(lightDirection) {
+        function castUniform(lightDirection) {
+            const parts = [];
+            for (const {nodes,widths} of castChains) {
+                let start;
+                for (let i=0; i<nodes.length; i++) {
+                    p.setFromMatrixPosition(nodes[i].matrixWorld);
+                    // Foreshorten the cast consistently, so the head still lands
+                    // on the small stage. The sun's ground-plane bearing is unchanged.
+                    p.addScaledVector(lightDirection,-.45*p.y/lightDirection.y);
+                    const end = projectFloor().map(v => Math.round(v*10000)/10000);
+                    if (start) parts.push([start,end,widths[i-1]]);
+                    start=end;
+                }
+            }
+            return parts;
+        }
+        return function anchors(lightDirection, showCast) {
             let minY=1, minX=1, maxX=0;
             for (const point of crownPoints) {
                 rig.cap.localToWorld(p.copy(point)).project(camera);
@@ -120,7 +147,8 @@
             }) : [];
             torso.getWorldPosition(p);
             p.addScaledVector(lightDirection,-p.y/lightDirection.y);
-            return {crownX:(minX+maxX)/2,crownY:minY,ground:{feet:footPoints,stool:stoolPoints,cast:projectFloor()}};
+            return {crownX:(minX+maxX)/2,crownY:minY,ground:{feet:footPoints,stool:stoolPoints,
+                cast:projectFloor(),castParts:showCast ? castUniform(lightDirection) : undefined}};
         };
     }
 
@@ -160,6 +188,7 @@
         let pointerX = 0, pointerY = 0, entryHand = 0, entryPalm = 0;
         let pageTurning = false, settling = 0;
         let active = false, failed = false, waitingForHost = false;
+        let showCast = false;
         let timer = null, lastFrame = null, nextFrame = 0;
 
         function updatePose(now, dt) {
@@ -257,7 +286,7 @@
                 const transitioning = pose.time < .8 || now-began < 850 || pageTurning || settling !== 0;
                 nextFrame = now + 1000/(pose.reducedMotion || (still && !transitioning) ? 8 : 24);
                 waitingForHost = true;
-                bridge.postMessage({type:"frame",clip,...anchors(lighting.key.position),image:image.slice("data:image/png;base64,".length),
+                bridge.postMessage({type:"frame",clip,...anchors(lighting.key.position,showCast),image:image.slice("data:image/png;base64,".length),
                     palmX:clamp((1+palm.x)/2,0,1),palmY:clamp((1-palm.y)/2,0,1)});
             } catch { fail(); }
         }
@@ -270,7 +299,10 @@
                 return;
             }
             if (typeof message.reducedMotion === "boolean") pose.reducedMotion = message.reducedMotion;
-            if (typeof message.scene === "string") lighting.setScene(message.scene);
+            if (typeof message.scene === "string") {
+                lighting.setScene(message.scene);
+                showCast = ["tiananmen","sunset","tree-grass"].includes(message.scene);
+            }
             if (Number.isFinite(message.lookX)) pointerX = clamp(message.lookX,-1,1);
             if (Number.isFinite(message.lookY)) pointerY = clamp(message.lookY,-1,1);
             if (Number.isFinite(message.durationMs)) seconds = Math.max(.001,message.durationMs/1000);
