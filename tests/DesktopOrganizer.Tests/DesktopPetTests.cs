@@ -1503,7 +1503,9 @@ public sealed class DesktopPetTests
         picker.Measure(new Size(600, 620));
         picker.Arrange(new Rect(0, 0, 600, 620));
         picker.UpdateLayout();
-        Assert.AreEqual(5, picker.Characters.Items.Count);
+        CollectionAssert.AreEquivalent(
+            DesktopPetCatalog.BuiltInCharacters.Select(character => character.Id).ToArray(),
+            picker.Characters.Items.Cast<DesktopPetPicker.Card>().Select(card => card.Id).ToArray());
         foreach (DesktopPetPicker.Card card in picker.Characters.Items)
         {
             Assert.IsNotNull(card.Preview);

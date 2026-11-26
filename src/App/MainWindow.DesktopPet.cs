@@ -12,6 +12,7 @@ namespace DesktopOrganizer
 
         private void InitializeDesktopPet()
         {
+            DesktopPet.RealtimeStatus += message => _diagnostics.Log(message);
             DesktopPet.SetCharacter(_appLayout.DesktopPet.CharacterId);
             ApplyDesktopPetComposition();
             DesktopPet.SetSceneEnabled(_appLayout.DesktopPet.ShowScene);

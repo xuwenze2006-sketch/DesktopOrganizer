@@ -27,15 +27,19 @@ namespace DesktopOrganizer
 
         private static readonly Lazy<Dictionary<string, Lazy<Clip>>> Clips = new(() => LoadManifest("VPet"));
         private static readonly Dictionary<string, Lazy<Dictionary<string, Lazy<Clip>>>> ImportedClips =
-            DesktopPetCatalog.BuiltInCharacters.Where(character => DesktopPetCatalog.IsImported(character.Id))
+            DesktopPetCatalog.BuiltInCharacters.Where(character => character.AssetFolder is not null && DesktopPetCatalog.IsImported(character.Id))
                 .ToDictionary(character => character.Id,
                     character => new Lazy<Dictionary<string, Lazy<Clip>>>(() => LoadManifest(character.AssetFolder!)));
 
         internal static IEnumerable<string> ClipNames => Clips.Value.Keys;
         internal static Clip GetClip(string name) => Clips.Value[name].Value;
-        internal static Clip GetClip(string characterId, string name) => characterId.StartsWith("user-", StringComparison.Ordinal)
-            ? DesktopPetLibrary.Shared.GetClip(characterId, name) : characterId == "vpet"
-            ? GetClip(name) : ImportedClips[characterId].Value[name].Value;
+        internal static Clip GetClip(string characterId, string name)
+        {
+            if (characterId.StartsWith("user-", StringComparison.Ordinal)) return DesktopPetLibrary.Shared.GetClip(characterId, name);
+            if (characterId == "vpet") return GetClip(name);
+            string spriteId = characterId == DesktopPetCatalog.RealtimePartnerId ? "black-haired" : characterId;
+            return ImportedClips[spriteId].Value[name].Value;
+        }
 
         internal static Stream OpenResource(string path) => Application.GetResourceStream(new Uri(
             "pack://application:,,,/DesktopOrganizer;component/" + path))!.Stream;
@@ -63,15 +67,21 @@ namespace DesktopOrganizer
                 pair => new Lazy<Clip>(() => LoadClip(pair.Value, manifest.CellSize, manifest.Columns, folder)));
         }
 
-        private static Clip LoadClip(ClipInfo info, int cellSize, int columns, string folder)
+        internal static BitmapImage LoadImage(string path)
         {
-            using Stream stream = OpenResource($"Assets/Pets/{folder}/" + info.Sheet);
+            using Stream stream = OpenResource(path);
             var sheet = new BitmapImage();
             sheet.BeginInit();
             sheet.CacheOption = BitmapCacheOption.OnLoad;
             sheet.StreamSource = stream;
             sheet.EndInit();
             sheet.Freeze();
+            return sheet;
+        }
+
+        private static Clip LoadClip(ClipInfo info, int cellSize, int columns, string folder)
+        {
+            var sheet = LoadImage($"Assets/Pets/{folder}/" + info.Sheet);
             var frames = new Frame[info.Frames.Count];
             for (int index = 0; index < frames.Length; index++)
             {

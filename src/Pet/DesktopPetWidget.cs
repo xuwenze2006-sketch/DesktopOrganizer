@@ -126,6 +126,8 @@ namespace DesktopOrganizer
             Focusable = false;
             _timer = new DispatcherTimer(DispatcherPriority.Background, Dispatcher);
             _timer.Tick += (_, _) => AdvanceAnimation();
+            Loaded += (_, _) => UpdateRealtimeRenderer();
+            Unloaded += (_, _) => ReleaseRenderer();
             IsVisibleChanged += (_, _) =>
             {
                 if (!IsVisible && (_highFiveInvited || IsCompanionClip(_clipName))) ResetIdle();
@@ -418,6 +420,7 @@ namespace DesktopOrganizer
         private void UpdateTimer()
         {
             _timer.Stop();
+            UpdateRealtimeRenderer();
             if (_active && IsVisible && (!_dragging || UsesClips))
             {
                 if (HoldStudyFrame) return;
@@ -447,8 +450,13 @@ namespace DesktopOrganizer
             }
             Matrix motion = CharacterMotionTransform;
             if (!motion.IsIdentity) drawingContext.PushTransform(new MatrixTransform(motion));
-            drawingContext.DrawImage(UsesClips ? CurrentVPetFrame.Image
-                : Frames.Value[CurrentFrame].Image, CharacterBounds);
+            drawingContext.DrawImage(_renderedFrame?.Image ?? (UsesClips ? CurrentVPetFrame.Image
+                : Frames.Value[CurrentFrame].Image), CharacterBounds);
+            if (_renderedFrame is { } frame && !_firstFrameDrawn)
+            {
+                _firstFrameDrawn = true;
+                RealtimeStatus?.Invoke($"PET3D FIRST_FRAME {frame.Image.PixelWidth}x{frame.Image.PixelHeight} clip={frame.Clip}");
+            }
             if (!motion.IsIdentity) drawingContext.Pop();
             if (SceneEnabled && SceneId == "tree-grass")
                 drawingContext.DrawImage(DesktopPetScene.Foreground.Image, new Rect(RenderSize));
@@ -480,6 +488,12 @@ namespace DesktopOrganizer
                 point = inverse.Transform(point);
             }
             if (point.X < bounds.Left || point.Y < bounds.Top || point.X >= bounds.Right || point.Y >= bounds.Bottom) return false;
+            if (_renderedFrame is { } frame)
+            {
+                int column = (int)((point.X-bounds.X) * frame.Image.PixelWidth / bounds.Width);
+                int row = (int)((point.Y-bounds.Y) * frame.Image.PixelHeight / bounds.Height);
+                return frame.Pixels[(row*frame.Image.PixelWidth + column)*4 + 3] > 32;
+            }
             BitmapSource bitmap = UsesClips ? CurrentVPetFrame.Image : Frames.Value[CurrentFrame].Image;
             byte[] alpha = UsesClips ? CurrentVPetFrame.Alpha : Frames.Value[CurrentFrame].Alpha;
             int x = (int)((point.X - bounds.X) * bitmap.PixelWidth / bounds.Width);

@@ -142,6 +142,7 @@
         function pose(state) {
             const {time,sit,reading,pause,highFive,contact,lookX,lookY,reachX,reachY,page,reducedMotion} = state;
             const {prepare = 0, palmOpen = highFive, recoil = contact} = state;
+            const {resting = 0, carried = 0, stretch = 0, petted = 0} = state;
             const study = reading * (1 - pause);
             const breath = reducedMotion ? 0 : Math.sin(time * 1.65);
             book.open(reading,page);
@@ -155,12 +156,12 @@
             bodySpace.position.set(0,mix(floorOffset,seatHipY - restHip.y*scale,sit),.40*(1-sit));
             hips.position.copy(hipsBase);
             hips.rotation.set(0,0,0);
-            spine.rotation.set(.085*study + .008*breath-.030*recoil,.055*lookX,-.027*highFive+.032*prepare);
+            spine.rotation.set(.085*study + .008*breath-.030*recoil+.09*resting-.055*stretch,.055*lookX,-.027*highFive+.032*prepare);
             chest.rotation.set(.055*study+.04*gripWeight,.035*lookX-.075*gripWeight-.055*crossBody,
                 -.046*highFive+.045*prepare+.038*recoil);
-            neck.rotation.set(.13*study-.06*lookY,.14*lookX,0);
-            head.rotation.set(.20*study-.10*lookY+.006*breath-.034*recoil,
-                .29*lookX+.085*pageSide*gazeAtPage+.065*glanceAtHand,.034*lookX-.035*highFive);
+            neck.rotation.set(.13*study-.06*lookY+.105*resting,.14*lookX,0);
+            head.rotation.set(.20*study-.10*lookY+.006*breath-.034*recoil+.15*resting-.09*petted-.07*stretch,
+                .29*lookX+.085*pageSide*gazeAtPage+.065*glanceAtHand,.034*lookX-.035*highFive+.115*resting-.10*petted);
             bodyPoint(chest,relativeBook);
             // Bring the far corner within reach as the index crosses the spine.
             book.root.position.set(relativeBook.x,relativeBook.y+.023+.019*pause,relativeBook.z+.212-.026*crossBody);
@@ -177,6 +178,8 @@
                 target.set(s*restFoot.x*scale,restFoot.y*scale+floorOffset,
                     .40+restFoot.z*scale+.20*sit);
                 bodySpace.worldToLocal(target);
+                target.y += (.085+s*.025)*carried;
+                target.z -= .06*carried;
                 pointChain(leg,target,hint.set(s*.05,0,1));
                 setWorldRotation(leg.end,identity);
 
@@ -211,11 +214,17 @@
                 target.lerp(hint.set(s*(.328+.083*reachX+.024*recoil),headCenter.y+.029+.091*reachY+.014*recoil,
                     .148+.029*highFive-.069*recoil),wave);
                 target.z += .066*Math.sin(Math.PI*wave);
+                // A napping companion rests both hands on her lap. While carried
+                // she balances herself, then brings both arms overhead to stretch.
+                target.lerp(hint.set(s*.085,restHip.y+.011,.155),resting);
+                target.lerp(hint.set(s*.305,restHip.y+.115,.091),carried);
+                target.lerp(hint.set(s*.235,headCenter.y+.093,.091),stretch);
                 const elbowWidth = mix(.25,.62,Math.max(reading,wave)) + (s > 0 ? .52*prepare+.30*recoil : 0);
                 pointChain(arm,target,hint.set(s*elbowWidth,-.91,-.35));
                 handOrientation(s,fingerDir.set(s*(.035+.22*recoil),1,-.03-.35*recoil),
                     palmNormal.set(.25-.28*recoil,.025+.26*recoil,1),desiredWave);
                 rotation.copy(desiredRest).slerp(desiredRead,reading).slerp(desiredWave,wave);
+                if (stretch > 0) rotation.slerp(desiredWave,stretch);
                 setWorldRotation(arm.end,rotation);
             }
 
@@ -225,8 +234,8 @@
                 vrm.lookAt.pitch = lookY*8 - study*8;
             }
             const blink = reducedMotion ? 0 : Math.max(0,1-Math.abs((time % 4.61)-3.72)/.125);
-            vrm.expressionManager?.setValue("blink",blink);
-            vrm.expressionManager?.setValue("happy",contact*.68 + highFive*.15);
+            vrm.expressionManager?.setValue("blink",Math.max(blink,resting));
+            vrm.expressionManager?.setValue("happy",contact*.68 + highFive*.15 + petted*.55);
             vrm.expressionManager?.setValue("relaxed",pause*.18);
             // Clamp the first frame and the first tick after returning from a
             // background tab, so the hair simulation resumes without a jump.

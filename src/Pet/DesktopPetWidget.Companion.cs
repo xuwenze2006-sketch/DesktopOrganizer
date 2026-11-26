@@ -7,11 +7,12 @@ public sealed partial class DesktopPetWidget
     private bool _highFiveInvited;
     private PetTemperament _highFiveTemperament;
 
-    internal bool SupportsStudyCompanion => _characterId == "black-haired";
+    internal bool SupportsStudyCompanion => _characterId == "black-haired" || UsesRealtime;
     internal bool? AnimateCompanion { get; set; }
     private bool CompanionMotionEnabled => AnimateCompanion ?? SystemParameters.ClientAreaAnimation;
     private bool HoldStudyFrame => _clipName == "readPaused" || (_clipName == "readLoop" && !CompanionMotionEnabled);
-    internal bool IsAwaitingHighFive => _highFiveInvited && _clipName == "highFiveHold";
+    internal bool IsAwaitingHighFive => _highFiveInvited && _clipName == "highFiveHold" &&
+        (_renderedFrame is null || _renderedFrame.Clip == "highFiveHold");
     internal bool IsHighFiveInProgress => _highFiveInvited || IsHighFiveClip(_clipName);
     internal event Action? HighFiveDismissed;
 
@@ -32,6 +33,7 @@ public sealed partial class DesktopPetWidget
         if (next == _studyPose) return;
         bool hadBook = _studyPose is FocusCountdownState.Running or FocusCountdownState.Paused;
         _studyPose = next;
+        SendRealtimePose();
         _stretchAfterClose = false;
         if (!SupportsStudyCompanion || !_active) return;
         if (!IsVisible) { ResetIdle(); return; }
@@ -71,8 +73,17 @@ public sealed partial class DesktopPetWidget
     {
         get
         {
-            // The forward-facing palm on the 256-pixel highFiveHold frame.
             var body = CharacterBounds;
+            if (_renderedFrame is { } frame)
+            {
+                // Use the actual projected palm as soon as she offers it. The estimate
+                // lets an open chat make room while the arm is still rising.
+                double x = frame.Clip == "highFiveHold" ? frame.PalmX : .70;
+                double y = frame.Clip == "highFiveHold" ? frame.PalmY : .19;
+                return new Rect(body.X + body.Width*(x-.050), body.Y + body.Height*(y-.060),
+                    body.Width*.100, body.Height*.120);
+            }
+            // The forward-facing palm on the 256-pixel sprite fallback.
             return new Rect(body.X + body.Width * 147 / 256, body.Y + body.Height * 72 / 256,
                 body.Width * 22 / 256, body.Height * 30 / 256);
         }
@@ -112,7 +123,10 @@ public sealed partial class DesktopPetWidget
             PetTemperament.Playful => 4500,
             _ => 5000
         };
-        int delay = VPetAnimation.GetClip(_characterId, _clipName).Milliseconds[_step];
+        var timings = VPetAnimation.GetClip(_characterId, _clipName).Milliseconds;
+        int delay = timings[_step];
+        if (_renderedFrame is not null)
+            return Math.Max(1,(int)Math.Round((double)delay*RealtimeClipDuration/timings.Sum()));
         return _clipName == "highFiveRaise" && _highFiveTemperament == PetTemperament.Focused
             ? Math.Max(32, delay * 3 / 4) : delay;
     }

@@ -43,7 +43,7 @@
 | 待整理与搜索 | 审阅新项目，添加标签，预览分类规则；搜索当前已加载项目的名称、类型、分组和标签。 |
 | 文件夹入口 | 只读浏览指定目录，支持面包屑、键盘导航和自动刷新。 |
 | 文件操作 | 后台移动、回收站操作与独立账本；撤销移动前重新核验路径和文件身份。 |
-| 桌宠与场景 | 切换 PixelPaws 小猫或 VPet 萝莉斯，支持互动、拖动、关闭及树草场景。 |
+| 桌宠与场景 | 在桌宠作坊选择角色、背景和摆放位置。三维黑发伙伴可跟随专注计时陪读，并在桌面互动。 |
 | 专注工作台 | 维护待办、安排当天的学习与休息，按轮回顾实际投入。可自选 1–180 分钟及到时音色。 |
 
 原生托盘、单实例、开机启动和 Explorer 重启恢复均已实现。天气系统和多角色同时显示尚未实现。
@@ -66,7 +66,11 @@
 
 树草场景与桌宠的离屏预览。角色素材按 [VPet 独立授权](ThirdParty/VPet-ANIMATION-LICENSE.txt)使用。
 
-**实时 3D 桌宠小样**可以在 Edge 或 Chrome 中离线打开。黑发伙伴采用自然头身比例，衣帽参照邓小平 1981 年检阅华北军事演习时的实物。取消勾选「佩戴军帽」可露出原来的短发。移动鼠标让她看向你，点击「击掌」后再点她的掌心，或用「开始陪读」试坐下读书、暂停和继续。可切换日间窗边、夜间台灯和仅人物三种场景，用「桌面尺寸」查看缩小后的效果。预览中的陪读操作仅作用于样片。[打开桌宠工作室](scripts/pet-animation/realtime/index.html)
+**三维黑发伙伴**可以直接在桌面陪读。右键桌宠选「三维黑发伙伴」，或在桌宠作坊选中她，点击「应用到桌面」。开始学习计时后，她会坐下托书，用指尖捏起纸角翻页。轻点她可以在气泡里聊天，选「玩一下 → 击掌」，等她举手后点掌心即可碰掌。
+
+桌面上的 3D 人物使用本机的 Microsoft Edge WebView2 运行时，模型和动作随程序提供，可离线显示。系统缺少该运行时时，人物自动使用二维黑发伙伴的动作，仍可聊天和陪读。
+
+独立工作室适合近看同一模型。在 Edge 或 Chrome 离线打开后，可以切换日间窗边、夜间台灯、仅人物三种场景，摘戴军帽，并试演陪读或击掌。工作室里的陪读按钮只控制预览，桌面上的陪读由专注计时驱动。[打开桌宠工作室](scripts/pet-animation/realtime/index.html)
 
 桌宠连续点击不会重启动作或唤醒过程。内置动画角色切换互动时会先完成当前动作的收尾，只保留最后一次请求；拖动和自定义素材的动作切换仍即时响应。双人角色在手动互动后会重新等待一段时间，再开始自动互动。
 
@@ -116,10 +120,10 @@
 - 覆盖完整虚拟桌面，支持左右/上下排列、负坐标显示器、独立任务栏工作区和不同 DPI 缩放。
 - FileSystemWatcher 防抖刷新、后台扫描、按差异增量更新视觉树、分类框可视区域虚拟化、Shell 图标后台优先队列、布局原子保存和崩溃恢复。
 - 单选桌面上或分类框内的文件、文件夹、快捷方式，右键选“重命名…”或按 F2。输入框默认选中文件名主体，保留扩展名。重命名后会保留分组、坐标和本地标签，重名时可在原输入框修改。程序关闭期间改名也可在下次启动时通过文件 ID 恢复。
-- 可切换 PixelPaws 小猫与 VPet 萝莉斯桌宠，支持角色动作、拖动与关闭，并可组合树与草地场景；尚未实现天气系统或多角色同时显示。
+- 可使用三维黑发伙伴、PixelPaws 小猫、VPet 萝莉斯等角色，支持桌面互动、拖动和背景搭配。
 - 原生托盘图标、单实例运行、安静开机启动和 Explorer 重启恢复。
 
-运行时项目不依赖第三方 NuGet 包；自动化测试项目仅使用 Microsoft 测试工具和 Coverlet。
+桌面端使用 Microsoft.Web.WebView2 SDK 接入三维角色。自动化测试项目使用 Microsoft 测试工具和 Coverlet。
 
 布局文件当前为 Version 19。Version 16 引入命名工作区，Version 17 引入收件箱、标签和用户规则，Version 18 引入只读文件夹入口；旧版 `layout.json` 会自动升级。工作区恢复不包含真实文件任务；显示器拓扑只保存设备名、工作区、DPI 和相对坐标；`ItemIdentities` 只保存真实桌面项目的路径与稳定身份；Portal 内容列表不写入布局。安全模式仍只在当前会话生效。
 
@@ -251,8 +255,8 @@ artifacts\DesktopOrganizer-win-x64.sha256
 项目自身代码和原创树草场景采用 [MIT License](LICENSE)。以下第三方素材不由本项目重新授权：
 
 - [PixelPaws](https://github.com/jordansbc/pixelpaws) 小猫：原作者 MIT 许可，来源、修订和修改说明见 [PixelPaws-LICENSE.txt](ThirdParty/PixelPaws-LICENSE.txt)。
-- 桌宠工作室的 3D 人物改编自 pixiv 的 VRM 角色，使用原模型指定的 VRM Public License 1.0。书房和互动动作为项目制作。[人物来源、改动与使用条件](scripts/pet-animation/realtime/assets/README.md)
-- 工作室随附 three.js 0.160.1 和 three-vrm 2.0.10，可离线渲染人物。[three.js 许可](scripts/pet-animation/realtime/vendor/LICENSE) · [VRM 运行库许可](scripts/pet-animation/realtime/vendor/vrm-LICENSE.txt)
+- 桌面和工作室的「三维黑发伙伴」改编自 © 2022 pixiv Inc. 的 VRM 角色，使用原模型指定的 VRM Public License 1.0。衣帽参照邓小平 1981 年检阅华北军事演习时的实物。书房和互动动作为项目制作。[人物来源、改动与使用条件](scripts/pet-animation/realtime/assets/README.md)
+- 桌面和工作室共用 three.js 0.160.1 和 three-vrm 2.0.10。随程序分发的模型保留内置 VRM 许可元数据，模型变更和依赖许可见随附说明。[人物来源与改动](scripts/pet-animation/realtime/assets/README.md) · [three.js 许可](scripts/pet-animation/realtime/vendor/LICENSE) · [VRM 运行库许可](scripts/pet-animation/realtime/vendor/vrm-LICENSE.txt)
 - [VPet](https://github.com/LorisYounger/VPet) 萝莉斯动画：采用上游独立动画及图片授权，包含来源告知、免费分发及商用用途的额外条件，完整原文见 [VPet-ANIMATION-LICENSE.txt](ThirdParty/VPet-ANIMATION-LICENSE.txt)。项目的 MIT 代码许可不替代这些条件。
 
 分发构建时请保留完整 ZIP 中的许可文件；程序内也提供 VPet 素材来源入口。

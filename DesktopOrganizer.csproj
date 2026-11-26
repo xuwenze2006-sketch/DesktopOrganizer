@@ -17,12 +17,14 @@
   </PropertyGroup>
 
   <ItemGroup>
+    <PackageReference Include="Microsoft.Web.WebView2" Version="1.0.3856.49" />
     <Content Include="LICENSE" CopyToOutputDirectory="PreserveNewest" CopyToPublishDirectory="PreserveNewest" />
     <Resource Include="Assets\Pets\PixelPawsCat.png" />
     <Resource Include="Assets\Pets\VPet\*.png" />
     <Resource Include="Assets\Pets\VPet\manifest.json" />
     <Resource Include="Assets\Pets\BlackHaired\*.png" />
     <Resource Include="Assets\Pets\BlackHaired\manifest.json" />
+    <Resource Include="Assets\Pets\BlackHaired3D\preview.png" />
     <Resource Include="Assets\Pets\PinkHaired\*.png" />
     <Resource Include="Assets\Pets\PinkHaired\manifest.json" />
     <Resource Include="Assets\Pets\SunsetDuo\*.png" />
@@ -35,6 +37,18 @@
     <Resource Include="ThirdParty\VPet-ANIMATION-LICENSE.txt" />
     <Content Include="ThirdParty\VPet-ANIMATION-LICENSE.txt" CopyToOutputDirectory="PreserveNewest" CopyToPublishDirectory="PreserveNewest" />
     <Content Include="ThirdParty\PixelPaws-LICENSE.txt" CopyToOutputDirectory="PreserveNewest" CopyToPublishDirectory="PreserveNewest" />
+  </ItemGroup>
+
+  <ItemGroup>
+    <Content Include="scripts\pet-animation\realtime\desktop.html;scripts\pet-animation\realtime\desktop.js;scripts\pet-animation\realtime\avatar-loader.js;scripts\pet-animation\realtime\notebook.js;scripts\pet-animation\realtime\character.js"
+             Link="Assets\Pets\Realtime\%(Filename)%(Extension)"
+             CopyToOutputDirectory="PreserveNewest" CopyToPublishDirectory="PreserveNewest" ExcludeFromSingleFile="true" />
+    <Content Include="scripts\pet-animation\realtime\assets\partner.js;scripts\pet-animation\realtime\assets\README.md"
+             Link="Assets\Pets\Realtime\assets\%(Filename)%(Extension)"
+             CopyToOutputDirectory="PreserveNewest" CopyToPublishDirectory="PreserveNewest" ExcludeFromSingleFile="true" />
+    <Content Include="scripts\pet-animation\realtime\vendor\*"
+             Link="Assets\Pets\Realtime\vendor\%(Filename)%(Extension)"
+             CopyToOutputDirectory="PreserveNewest" CopyToPublishDirectory="PreserveNewest" ExcludeFromSingleFile="true" />
   </ItemGroup>
 
 </Project>

@@ -134,14 +134,19 @@ public partial class MainWindow
             if (!DesktopPet.SupportsStudyCompanion) return PetHighFiveOffer.Wave;
             if (_isClosing || _isDesktopPetDragging || !DesktopPet.IsVisible || !DesktopPet.BeginHighFive(temperament))
                 return PetHighFiveOffer.Unavailable;
+            MakeRoomForPalm();
+            return PetHighFiveOffer.WaitForPalm;
+        };
+        void DismissHighFive() => chat.FinishHighFive(false);
+        void MakeRoomForPalm()
+        {
             if (!chat.IsBubbleMode && ChatCoversHighFivePalm(chat))
             {
                 chat.SetBubbleMode(true);
                 PlacePetChatBubble(chat);
             }
-            return PetHighFiveOffer.WaitForPalm;
-        };
-        void DismissHighFive() => chat.FinishHighFive(false);
+        }
+        DesktopPet.RealtimePalmPresented += MakeRoomForPalm;
         DesktopPet.HighFiveDismissed += DismissHighFive;
         chat.Replied += text =>
         {
@@ -161,6 +166,7 @@ public partial class MainWindow
         chat.Closed += (_, _) =>
         {
             DesktopPet.HighFiveDismissed -= DismissHighFive;
+            DesktopPet.RealtimePalmPresented -= MakeRoomForPalm;
             RootGrid.LayoutUpdated -= ToolbarLayoutChanged;
             _studyChat = null;
         };
