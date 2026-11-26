@@ -20,11 +20,18 @@ internal sealed partial class StudyAssistantClient
         例如“周五考英语，今晚只剩90分钟”可分听力、阅读和回顾；不把考试本身排进今天。
         根据 current 理解“先做那个”“听力留十分钟”“这一项推后”等承接上文的改动。保留无关的剩余段、
         已给的可用时段与目标；局部用时并非整个晚上的可用时长。安排冲突时重新分配剩余时间，并交代取舍。
+        已有今天的安排，用户临时有事、只需要压缩后续学习时，只返回 {"timeChange":{...}}，程序会沿用原顺序调整。
+        “八点得走”给 endMinute:1200；“从现在只能再待半小时”用 localTime 加 30 作为 endMinute；
+        “今天合计只剩半小时”给 remainingMinutes:30；“比原来少半小时”给 reduceMinutes:30；
+        “七点半至八点要去开会”给 busyStartMinute:1170 和 busyEndMinute:1200。四种方式只选一种。
+        若已给 parsedTimeChange，沿用其精确数值。还要换优先级、添加任务或改某项用时时，结合新时限拟完整草稿。
+        requiresFullDraft 为真表示另有学习要求，须同时体现。问具体任务要多久属于局部修改，不缩短全晚。
+        若 parsedWindows 已经没有空档，将尚未完成的任务放进 unscheduled，windows 和 segments 返回空数组。
         重排只调整剩余安排。仅在缺少目标和可选待办，或关键约束确实不足以拟定草稿时，
         返回 {"question":"只问仍然缺少的具体信息"}，不要重复询问用户已给出的起点、目标或时长。
         绝不重新排进过去的时间或占用 locked 时段。按 settled 的实际投入扣除已用时间；
         activeBlockId 对应的活动轮次已预留 activeMinutes 分钟，晚开始时可能短于原时段。结合 focusMinutes 和 restMinutes 建议节奏。
-        返回 windows、segments、unscheduled 三个数组。windows 用当天 0 至 1440 分钟表示起止时间。
+        拟完整草稿时返回 windows、segments、unscheduled 三个数组。windows 用当天 0 至 1440 分钟表示起止时间。
         segments 按实际学习顺序列出尚未开始的每一项，每项写 title、minutes（1到180）、isBreak 和 windowIndex（从0起）。
         由程序换算各项钟点。你自己分配的建议时长填 flexible:true，用户指定的精确时长填 flexible:false。
         只有用户明确指定某项开始钟点才提供 atMinute。要求“最后留十分钟复盘”时把复盘放在该窗口的最后，
@@ -41,11 +48,13 @@ internal sealed partial class StudyAssistantClient
     };
 
     private sealed record DraftPlan(StudyWindow[]? Windows = null, DraftBlock[]? Blocks = null,
-        string[]? Unscheduled = null, string? Question = null, string? Assumption = null, DraftSegment[]? Segments = null);
+        string[]? Unscheduled = null, string? Question = null, string? Assumption = null, DraftSegment[]? Segments = null,
+        StudyTimeChange? TimeChange = null);
     private sealed record DraftBlock(string Title, int StartMinute, int Minutes, bool IsBreak,
         string? TaskId = null, string? Id = null);
     private sealed record PlanningInput(string Context, FocusTaskItem[] Candidates, FocusTaskItem[] Omitted,
-        StudyWindow[]? ParsedWindows, DateTimeOffset Now);
+        StudyWindow[]? ParsedWindows, StudyTimeChange? ParsedChange, bool RequiresFullDraft, DateTimeOffset Now,
+        string Request);
 
     internal async Task<DailyStudyPlan> ProposeAsync(string request, DailyStudyPlan current,
         IReadOnlyList<FocusTaskItem> tasks, IReadOnlyList<StudyBlock> locked, CancellationToken token,
@@ -63,7 +72,7 @@ internal sealed partial class StudyAssistantClient
             thinking = new { type = "disabled" }, max_tokens = 8192
         }, ReadCompletionAsync, token).ConfigureAwait(false);
         token.ThrowIfCancellationRequested();
-        return ReadDraft(result, current, locked, input);
+        return ReadDraft(result, current, locked, input, out _);
     }
 
     private PlanningInput PreparePlanning(string request, DailyStudyPlan current, IReadOnlyList<FocusTaskItem> tasks,
@@ -81,7 +90,14 @@ internal sealed partial class StudyAssistantClient
         var candidates = available.Take(100).ToArray();
         // In a follow-up, “十分钟” may answer the duration of one exercise rather than replace the whole evening.
         bool parsed = StudyAvailability.TryParse(request, now, out var windows, out bool isDuration) &&
-            (!isDuration || (!hasPreviousTurns && clarification is null && !current.Blocks.Any(b => !b.HasStarted)));
+            (!isDuration || (!hasPreviousTurns && clarification is null && !current.Blocks.Any(b => !b.HasStarted)) ||
+             request.Contains("只有", StringComparison.Ordinal) || request.Contains("只剩", StringComparison.Ordinal));
+        var parsedChange = GetExplicitTimeChange(request, now, current, out bool requiresFullDraft);
+        if (parsedChange is not null)
+        {
+            windows = StudyPlanCompression.GetAvailableWindows(current, parsedChange, now.Hour * 60 + now.Minute, locked);
+            parsed = true;
+        }
 
         var lockedIds = locked.Select(b => b.Id).ToHashSet(StringComparer.Ordinal);
         var settled = (history ?? []).Where(row => row.PlanBlockId is not null && lockedIds.Contains(row.PlanBlockId))
@@ -90,6 +106,7 @@ internal sealed partial class StudyAssistantClient
         var data = new
         {
             request, date = current.Date, localTime = now.ToString("HH:mm"), parsedWindows = parsed ? windows : null,
+            parsedTimeChange = parsedChange, requiresFullDraft,
             current, isDraft, locked, settled, activeBlockId, activeMinutes, focusMinutes, restMinutes, clarification,
             appliedPlan = isDraft == true && appliedPlan is not null && appliedPlan.Date == current.Date ? new
             {
@@ -102,34 +119,73 @@ internal sealed partial class StudyAssistantClient
         string context = JsonSerializer.Serialize(data, Wire);
         if (Encoding.UTF8.GetByteCount(context) > 160000)
             throw new InvalidOperationException("当前计划内容过长，请先精简当日草稿。");
-        return new(context, candidates, available[candidates.Length..], parsed ? windows : null, now);
+        return new(context, candidates, available[candidates.Length..], parsed ? windows : null, parsedChange, requiresFullDraft, now, request);
+    }
+
+    private static StudyTimeChange? GetExplicitTimeChange(string request, DateTimeOffset now, DailyStudyPlan basis,
+        out bool requiresFullDraft)
+    {
+        requiresFullDraft = false;
+        if (StudyAvailability.TryParseChange(request, now, basis, out var change)) return change;
+        // A self-contained availability clause can constrain a separate task edit, e.g. “今晚只能到八点半，先做物理”.
+        // Leave conditions, corrections and general conversation to the model.
+        var clauses = request.Split(['，', ',', '；', ';'], 2, StringSplitOptions.TrimEntries);
+        if (clauses.Length == 2)
+        {
+            for (int i = 0; i < clauses.Length; i++)
+            {
+                if (!StudyAvailability.TryParseChange(clauses[i], now, basis, out change)) continue;
+                string instruction = clauses[1 - i];
+                if (!System.Text.RegularExpressions.Regex.IsMatch(instruction,
+                    @"^(?:不过|但是|但|然后|也)?\s*(?:先做|先学|先练|先读|先复习|优先|把|加上|还要|想学|学|复习)|优先[。！!]?$")) continue;
+                requiresFullDraft = true;
+                return change;
+            }
+        }
+        return null;
     }
 
     private static DailyStudyPlan ReadDraft(string result, DailyStudyPlan current, IReadOnlyList<StudyBlock> locked,
-        PlanningInput input)
+        PlanningInput input, out bool compressed)
     {
+        compressed = false;
         try
         {
             var draft = JsonSerializer.Deserialize<DraftPlan>(result, DraftFormat);
             if (draft is null) throw new JsonException();
+            bool hasPlan = draft.Windows is not null || draft.Blocks is not null || draft.Segments is not null ||
+                draft.Unscheduled is not null || draft.Assumption is not null;
             if (draft.Question is { } question)
             {
                 if (string.IsNullOrWhiteSpace(question) || question.Length > 240 || question.Any(char.IsControl) ||
-                    draft.Windows is not null || draft.Blocks is not null || draft.Segments is not null ||
-                    draft.Unscheduled is not null || draft.Assumption is not null)
+                    hasPlan || draft.TimeChange is not null)
                     throw new InvalidDataException("学习助手返回的追问格式无效，请重新生成。");
                 throw new StudyPlanQuestionException(question.Trim());
             }
-            return Assemble(draft, current, input.Candidates, input.Omitted, locked, input.ParsedWindows, input.Now);
+            if (draft.TimeChange is { } change)
+            {
+                if (hasPlan || input.RequiresFullDraft) throw new InvalidDataException("这次调整还需要完整的学习安排，请重新生成。");
+                if (current.Date != DateOnly.FromDateTime(input.Now.Date) || current.Windows.Length == 0)
+                    throw new InvalidDataException("今天还没有可调整的日程，请先说明可用时间和学习目标。");
+                if (input.ParsedChange is not null && change != input.ParsedChange ||
+                    input.ParsedChange is null && input.ParsedWindows is not null)
+                    throw new InvalidDataException("建议与输入的可用时间不一致，请重新生成。");
+                compressed = true;
+                return StudyPlanCompression.Apply(current, change, input.Now.Hour * 60 + input.Now.Minute, locked);
+            }
+            if (input.ParsedChange is not null && !input.RequiresFullDraft)
+                throw new InvalidDataException("这次只需压缩原有日程，请重新生成。");
+            return Assemble(draft, current, locked, input);
         }
         catch (JsonException) { throw new InvalidOperationException("学习计划格式不完整，可以重试或手动编辑。"); }
         catch (InvalidDataException ex) { throw new InvalidOperationException(ex.Message); }
     }
 
-    private static DailyStudyPlan Assemble(DraftPlan draft, DailyStudyPlan current, FocusTaskItem[] candidates,
-        IEnumerable<FocusTaskItem> omitted, IReadOnlyList<StudyBlock> locked, StudyWindow[]? parsed, DateTimeOffset now)
+    private static DailyStudyPlan Assemble(DraftPlan draft, DailyStudyPlan current, IReadOnlyList<StudyBlock> locked,
+        PlanningInput input)
     {
-        if (draft.Windows is not { Length: > 0 and <= 128 } windows ||
+        var parsed = input.ParsedWindows;
+        if (draft.Windows is not { Length: <= 128 } windows || (windows.Length == 0 && parsed is not { Length: 0 }) ||
             (draft.Segments is null) == (draft.Blocks is null) || draft.Segments is { Length: > 512 } ||
             draft.Blocks is { Length: > 512 } || draft.Unscheduled is not { Length: <= 512 } unscheduled ||
             unscheduled.Any(text => string.IsNullOrWhiteSpace(text) || text.Length > 240))
@@ -138,11 +194,11 @@ internal sealed partial class StudyAssistantClient
         DailyStudyPlanner.Validate(current with { Windows = windows, Blocks = [], Unscheduled = [] });
         if (parsed is not null && !windows.OrderBy(w => w.StartMinute).SequenceEqual(parsed.OrderBy(w => w.StartMinute)))
             throw new InvalidDataException("建议中的时段与输入的可用时间不一致，请重新生成或手动编辑。");
-        var allowedTasks = candidates.Select(t => t.Id).ToHashSet(StringComparer.Ordinal);
+        var allowedTasks = input.Candidates.Select(t => t.Id).ToHashSet(StringComparer.Ordinal);
         var oldById = current.Blocks.ToDictionary(b => b.Id, StringComparer.Ordinal);
         var lockedIds = locked.Select(b => b.Id).ToHashSet(StringComparer.Ordinal);
         var blocks = new List<StudyBlock>(locked);
-        int earliest = current.Date == DateOnly.FromDateTime(now.Date) ? now.Hour * 60 + now.Minute : 0;
+        int earliest = current.Date == DateOnly.FromDateTime(input.Now.Date) ? input.Now.Hour * 60 + input.Now.Minute : 0;
         var pending = draft.Segments is { } sequence ? PlaceSegments(windows, sequence, locked, earliest) : draft.Blocks!;
         foreach (var block in pending)
         {
@@ -161,12 +217,41 @@ internal sealed partial class StudyAssistantClient
         var coverage = DailyStudyPlanner.MergeCoverage(windows.Concat(locked.Select(b => new StudyWindow(b.StartMinute, b.StartMinute + b.Minutes))));
         var represented = blocks.Select(b => b.TaskId).ToHashSet(StringComparer.Ordinal);
         var backlog = unscheduled.ToList();
-        foreach (var task in candidates.Concat(omitted))
+        var tasks = input.Candidates.Concat(input.Omitted);
+        foreach (var task in tasks)
             if (!represented.Contains(task.Id) && !backlog.Any(t => t.Contains(task.Title, StringComparison.Ordinal)))
                 backlog.Add(task.Title);
+        // A shorter evening can be stated indirectly, without a locally parsed deadline.
+        int FreeMinutes(StudyWindow[] spans) => DailyStudyPlanner.Unoccupied(spans, locked, earliest)
+            .Sum(w => w.EndMinute - w.StartMinute);
+        if (input.RequiresFullDraft || FreeMinutes(windows) < FreeMinutes(current.Windows))
+            PreserveDeferredWork(current, blocks, tasks, backlog, input.Request);
         var plan = new DailyStudyPlan(current.Date, current.Revision, coverage,
             blocks.OrderBy(block => block.StartMinute).ToArray(), backlog.ToArray()) { Assumption = draft.Assumption };
         DailyStudyPlanner.Validate(plan);
         return plan;
+    }
+
+    private static void PreserveDeferredWork(DailyStudyPlan current, IReadOnlyList<StudyBlock> blocks,
+        IEnumerable<FocusTaskItem> tasks, List<string> backlog, string request)
+    {
+        var scheduled = blocks.Where(b => !b.HasStarted && !b.IsBreak).ToArray();
+        var ids = scheduled.Select(b => b.Id).ToHashSet(StringComparer.Ordinal);
+        var taskIds = scheduled.Select(b => b.TaskId).ToHashSet(StringComparer.Ordinal);
+        var titles = scheduled.Select(b => b.Title).Concat(tasks.Where(t => taskIds.Contains(t.Id)).Select(t => t.Title))
+            .ToHashSet(StringComparer.Ordinal);
+        var missing = current.Blocks.Where(b => !b.HasStarted && !b.IsBreak && !ids.Contains(b.Id) &&
+            (b.TaskId is null || !taskIds.Contains(b.TaskId))).Select(b => b.Title);
+        var oldItems = current.Unscheduled.Concat(missing).Distinct(StringComparer.Ordinal).ToArray();
+        var removed = request.Split(['，', ',', '；', ';', '。', '！', '!'], StringSplitOptions.TrimEntries)
+            .Select(clause => System.Text.RegularExpressions.Regex.Match(clause,
+                @"^(?:请|也|再|并)?(?:把(?<title>.+?)(?:删掉|删除|取消|移除)|(?:删掉|删除|取消|移除|去掉)(?<title>.+)|(?<title>.+?)(?:不用做了|不做了|取消))$"))
+            .Where(match => match.Success).Select(match => match.Groups["title"].Value.Trim().Trim('「', '」', '“', '”'))
+            .ToHashSet(StringComparer.Ordinal);
+        foreach (string title in oldItems)
+        {
+            if (removed.Contains(title) || titles.Contains(title)) backlog.RemoveAll(t => t == title);
+            else if (!backlog.Contains(title, StringComparer.Ordinal)) backlog.Add(title);
+        }
     }
 }

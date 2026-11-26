@@ -265,7 +265,8 @@ public partial class StudyPetChatWindow : Window
             AddBubble(chosen switch
             {
                 PetMessageKind.Remember => "想让我记住哪条偏好？把它写在输入框里。",
-                PetMessageKind.Plan when _study.Draft is not null => "想怎么改这版日程？直接告诉我想挪到几点，或者哪一项优先。",
+                PetMessageKind.Plan when (_study.Draft ?? _study.Current).Blocks.Any(b => !b.HasStarted) =>
+                    "今天临时有事？可以说“现在只剩半小时”或“今晚只能学到八点半”，也可以告诉我哪一项优先。",
                 PetMessageKind.Plan => "今天几点有空？可以写“现在有 90 分钟”，也可以给两段时间。",
                 _ => "写下想聊的话，再点发送。"
             });
@@ -322,7 +323,7 @@ public partial class StudyPetChatWindow : Window
                 RenderStudy();
                 ShowReply(DescribeRecommendation(_study.Recommendation));
             }
-            else if (_settings.IsConfigured)
+            else if (_settings.IsConfigured || kind == PetMessageKind.Plan || _study.CanCompressSchedule(input))
             {
                 var reaction = StudyPetIntent.Reaction(input);
                 bool editing = _conversationDraft is not null && ReferenceEquals(_conversationDraft, _study.Draft);
@@ -355,17 +356,6 @@ public partial class StudyPetChatWindow : Window
                 if (string.IsNullOrWhiteSpace(answer)) throw new InvalidDataException("没有收到回复，请重试。");
                 RememberTurn(input, answer);
                 ShowReply(answer, reply, reaction);
-            }
-            else if (kind == PetMessageKind.Plan)
-            {
-                reply = AddBubble("正在拟定学习计划…");
-                await _study.GenerateAsync(input, request.Token);
-                request.Token.ThrowIfCancellationRequested();
-                if (_closed) return;
-                RenderStudy();
-                if (_study.Draft is null) throw new InvalidOperationException(_study.Error ?? "没有收到可采用的草稿，请补充可用时段。");
-                _conversationDraft = _study.Draft;
-                ShowReply("看看这版时间表。可以接着说怎么改，合适就点「应用计划」。", reply);
             }
             else
             {

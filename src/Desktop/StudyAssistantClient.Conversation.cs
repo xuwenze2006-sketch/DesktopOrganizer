@@ -1,6 +1,16 @@
 namespace DesktopOrganizer;
 
-internal sealed record PetAssistantReply(string Text, DailyStudyPlan? Draft = null, bool NeedsStudyContext = false);
+internal sealed record PetAssistantReply(string Text, DailyStudyPlan? Draft = null, bool NeedsStudyContext = false)
+{
+    internal static PetAssistantReply Compressed(DailyStudyPlan draft)
+    {
+        var study = draft.Blocks.Where(b => !b.HasStarted && !b.IsBreak).ToArray();
+        string summary = study.Length == 0 ? "调整后的可用时段里暂无学习安排。" :
+            $"剩余 {study.Length} 项学习，共 {study.Sum(b => b.Minutes)} 分钟。";
+        if (draft.Unscheduled.Length > 0) summary += $"另有 {draft.Unscheduled.Length} 项待安排。";
+        return new(summary + " 看过草稿后可以应用计划。", draft);
+    }
+}
 
 internal sealed partial class StudyAssistantClient
 {
@@ -24,6 +34,14 @@ internal sealed partial class StudyAssistantClient
         {
           "type":"object",
           "properties":{
+            "timeChange":{"type":"object","description":"保留今天已有学习项目的顺序，仅压缩原安排时使用。单独给出一种变更，勿同时提交整份草稿。",
+              "properties":{
+                "endMinute":{"type":"integer","minimum":0,"maximum":1440,"description":"今天必须结束的钟点，从本地零点起算分钟。现在只能再待半小时等于当前钟点加30。"},
+                "remainingMinutes":{"type":"integer","minimum":0,"maximum":1440,"description":"从原有空档合计最多可用多少分钟。"},
+                "reduceMinutes":{"type":"integer","minimum":1,"maximum":1440,"description":"从原有可用时间中减去多少分钟。"},
+                "busyStartMinute":{"type":"integer","minimum":0,"maximum":1439},
+                "busyEndMinute":{"type":"integer","minimum":1,"maximum":1440}
+              },"additionalProperties":false},
             "windows":{"type":"array","description":"今天实际可用的时段。用从本地零点算起的分钟数表示，例如19:00为1140。","items":{"type":"object","properties":{"startMinute":{"type":"integer","minimum":0,"maximum":1439},"endMinute":{"type":"integer","minimum":1,"maximum":1440}},"required":["startMinute","endMinute"],"additionalProperties":false}},
             "segments":{
               "type":"array","description":"按执行顺序列出所有未开始的活动和休息。程序会计算起止时间。",
@@ -82,7 +100,7 @@ internal sealed partial class StudyAssistantClient
         {
             name,
             description = includePlanningContext
-                ? "拟今天的完整草稿，提供 windows、segments 和 unscheduled。用 segments 表达顺序、用时和用户指定的时间约束；必要信息不足时只给 question。"
+                ? "沿用原有项目压缩时间只给 timeChange；拟整份草稿给 windows、segments 和 unscheduled；缺少关键信息只给 question。"
                 : "读取当天学习安排、待办和已确认的学习偏好，用于查询实际计划、空档、已记住的习惯，或者拟定、修改学习计划。普通聊天及一般建议无需调用。",
             parameters = includePlanningContext ? DraftParameters : RequestParameters
         };
@@ -94,7 +112,11 @@ internal sealed partial class StudyAssistantClient
         }, (response, ct) => ReadStreamAsync(response, onDelta, name, ct), token).ConfigureAwait(false);
         token.ThrowIfCancellationRequested();
         if (reply.Arguments is null) return new(reply.Text);
-        if (input is not null) return new("草稿已拟好，可以继续改，也可以应用计划。", ReadDraft(reply.Arguments, current, locked, input));
+        if (input is not null)
+        {
+            var draft = ReadDraft(reply.Arguments, current, locked, input, out bool compressed);
+            return compressed ? PetAssistantReply.Compressed(draft) : new("草稿已拟好，可以继续改，也可以应用计划。", draft);
+        }
         try
         {
             using var request = JsonDocument.Parse(reply.Arguments);

@@ -138,7 +138,29 @@ internal sealed partial class StudyDayCoordinator
         if (_unreadable) throw new InvalidOperationException(Error);
     }
 
-    public Task GenerateAsync(string request, CancellationToken token) => PlanTurnAsync(request, token);
+    public async Task GenerateAsync(string request, CancellationToken token)
+    {
+        if (TryCompressSchedule(request, token) is null) await PlanTurnAsync(request, token);
+    }
+
+    internal bool CanCompressSchedule(string request) =>
+        CanUseTimeChange && StudyAvailability.TryParseChange(request, _clock.GetLocalNow(), Draft ?? Current, out _);
+
+    // A short answer to an outstanding question may belong to a compound request.
+    private bool CanUseTimeChange => _clarification is null || !_settings.IsConfigured;
+
+    private PetAssistantReply? TryCompressSchedule(string request, CancellationToken token)
+    {
+        token.ThrowIfCancellationRequested();
+        RefreshDay();
+        var now = _clock.GetLocalNow();
+        var basis = Draft ?? Current;
+        if (!CanUseTimeChange || !StudyAvailability.TryParseChange(request, now, basis, out var change)) return null;
+        CheckDay();
+        var draft = StudyPlanCompression.Apply(basis, change, now.Hour * 60 + now.Minute, Locked);
+        ReplaceDraft(draft);
+        return PetAssistantReply.Compressed(draft);
+    }
 
     public async Task<PetAssistantReply> ConverseAsync(IReadOnlyList<(string Role, string Content)> messages,
         bool planning, Action<string> onDelta, CancellationToken token, PetPersonality personality)
@@ -146,7 +168,8 @@ internal sealed partial class StudyDayCoordinator
         if (messages.Count == 0 || messages[^1].Role != "user" || string.IsNullOrWhiteSpace(messages[^1].Content))
             throw new InvalidOperationException("请先输入想和桌宠说的话。");
         string request = messages[^1].Content;
-        if (planning)
+        if (TryCompressSchedule(request, token) is { } compressed) return compressed;
+        if (planning || !_settings.IsConfigured)
             return await PlanTurnAsync(request, token, messages, onDelta, personality);
 
         // Ordinary conversation can discover a scheduling request without uploading private plan data.

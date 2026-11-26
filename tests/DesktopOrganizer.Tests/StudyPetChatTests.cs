@@ -77,6 +77,42 @@ public sealed class StudyPetChatTests
     }
 
     [STATestMethod]
+    [DataRow(true)]
+    [DataRow(false)]
+    public void LosingTimeInTheBubbleCompressesTheCurrentDraftBeforeExplicitAdoption(bool configured)
+    {
+        using var fixture = new ChatFixture();
+        if (configured) fixture.Settings.SaveConnection("deepseek-flash", "offline-test-key");
+        fixture.Clock.Advance(TimeSpan.FromHours(11.5)); // local 19:30
+        var initial = fixture.Study.Current with
+        {
+            Windows = [new(1170, 1260)],
+            Blocks = [new("listen", "听力", 1170, 40), new("read", "阅读", 1210, 50)]
+        };
+        fixture.Study.ReplaceDraft(initial);
+        fixture.Study.Adopt();
+        fixture.Window.SetBubbleMode(true);
+        fixture.Send("今晚只能学到八点半");
+        var first = fixture.Study.Draft!;
+        Assert.IsNotNull(first);
+        Assert.AreEqual(1230, first.Windows.Max(w => w.EndMinute));
+        CollectionAssert.AreEqual(new[] { "listen", "read" }, first.Blocks.Select(b => b.Id).ToArray());
+        StringAssert.Contains(fixture.Window.DraftText.Text, "20:30");
+        Assert.AreEqual(1260, fixture.Study.Current.Windows.Single().EndMinute);
+        fixture.Send("临时少半小时");
+        var second = fixture.Study.Draft!;
+        Assert.IsNotNull(second);
+        Assert.AreEqual(1200, second.Windows.Max(w => w.EndMinute));
+        Assert.AreEqual(Visibility.Visible, fixture.Window.DraftCard.Visibility);
+        Assert.AreEqual(1260, fixture.Study.Current.Windows.Single().EndMinute);
+        Click(fixture.Window.AdoptButton);
+        Assert.AreEqual(1200, fixture.Study.Current.Windows.Single().EndMinute);
+        Assert.IsNull(fixture.Study.Draft);
+        Assert.IsNull(fixture.Focus.Active);
+        Assert.IsEmpty(fixture.Handler.Requests);
+    }
+
+    [STATestMethod]
     public void CompactPlanningEntryKeepsTheNextShortMessageInPlanningContext()
     {
         using var fixture = new ChatFixture();
