@@ -341,6 +341,58 @@ public sealed class StudyDayCoordinatorTests
         Assert.IsTrue(!replies.Contexts[2].TryGetProperty("clarification", out var memo) || memo.ValueKind == JsonValueKind.Null);
     }
 
+    [TestMethod]
+    public async Task AnImplicitScheduleQuestionUsesRealContextWithoutCreatingADraft()
+    {
+        var clock = new ManualFocusTimeProvider();
+        var focus = await OpenFocus(new MemoryFocusWorkspaceStore(), clock);
+        var plans = new DailyStudyPlanStore(null);
+        var today = DateOnly.FromDateTime(clock.GetLocalNow().Date);
+        const string blockId = "private-evening-listening-id";
+        var saved = plans.Save(new(today, 0, [new(1140, 1260)], [new(blockId, "听力练习", 1140, 25)], []), 0);
+        var settings = new StudyAssistantSettings(null);
+        settings.SaveConnection("deepseek-flash", "fixture-key");
+        using var replies = new ContextReplies();
+        using var http = new HttpClient(replies);
+        var study = new StudyDayCoordinator(focus, plans, new StudyAssistantClient(settings, http, clock), settings, clock);
+        var answer = await study.ConverseAsync([("user", "吃完饭之后有什么来着？")], false, _ => { }, default, PetPersonality.Default);
+        Assert.AreEqual("19:00 练习听力。", answer.Text);
+        Assert.AreEqual(2, replies.Inputs.Count);
+        Assert.IsFalse(replies.Inputs[0].Contains(blockId, StringComparison.Ordinal));
+        StringAssert.Contains(replies.Inputs[1], blockId);
+        Assert.IsNull(study.Draft);
+        Assert.AreEqual(saved.Revision, plans.Load(today).Revision);
+    }
+
+    [TestMethod]
+    public async Task ReplacingAnUnsavedDraftReportsAnOmittedSessionAndIgnoresMovedOnes()
+    {
+        var clock = new ManualFocusTimeProvider();
+        var study = Day(await OpenFocus(new MemoryFocusWorkspaceStore(), clock), new DailyStudyPlanStore(null), clock);
+        var listen = new StudyBlock("listen", "听力", 1140, 20);
+        var read = new StudyBlock("read", "阅读", 1180, 20);
+        var initial = study.Current with { Windows = [new(1140, 1260)], Blocks = [listen, read] };
+        study.ReplaceDraft(initial);
+        study.ReplaceDraft(initial with { Blocks = [read with { StartMinute = 1140 }] });
+        CollectionAssert.AreEqual(new[] { "19:00 听力" }, study.LastDraftOmissions.ToArray());
+        study.Adopt();
+        Assert.IsEmpty(study.LastDraftOmissions);
+    }
+
+    private sealed class ContextReplies : HttpMessageHandler
+    {
+        public List<string> Inputs { get; } = [];
+        protected override async Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken ct)
+        {
+            Inputs.Add(await request.Content!.ReadAsStringAsync(ct));
+            string choice = Inputs.Count == 1
+                ? """{"delta":{"tool_calls":[{"index":0,"type":"function","function":{"name":"request_study_context","arguments":"{}"}}]},"finish_reason":"tool_calls"}"""
+                : """{"delta":{"content":"19:00 练习听力。"},"finish_reason":"stop"}""";
+            return new(HttpStatusCode.OK) { Content = new StringContent(
+                $"data: {{\"choices\":[{choice}]}}\n\ndata: [DONE]\n", Encoding.UTF8, "text/event-stream") };
+        }
+    }
+
     private sealed class PlanningReplies(params string[] responses) : HttpMessageHandler
     {
         public List<JsonElement> Contexts { get; } = [];

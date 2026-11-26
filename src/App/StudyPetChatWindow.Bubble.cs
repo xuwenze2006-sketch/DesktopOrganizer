@@ -61,7 +61,8 @@ public partial class StudyPetChatWindow
         // A capped window gives the reply a scrolling viewport while keeping its editor in reach.
         var root = (FrameworkElement)Content;
         root.Measure(new Size(BubbleWidth, double.PositiveInfinity));
-        double target = Math.Clamp(Math.Ceiling(root.DesiredSize.Height), MinimumBubbleHeight, MaximumBubbleHeight);
+        double maximum = DraftCard.Visibility == Visibility.Visible ? 320 : MaximumBubbleHeight;
+        double target = Math.Clamp(Math.Ceiling(root.DesiredSize.Height), MinimumBubbleHeight, maximum);
         if (Height != target) Height = target;
         root.InvalidateMeasure();
     }
@@ -92,16 +93,17 @@ public partial class StudyPetChatWindow
             ResizeMode = ResizeMode.NoResize;
             WindowStyle = WindowStyle.None;
             Width = BubbleWidth;
-            ChatGrid.Children.Remove(PlanCards);
-            CompactTurn.Children.Add(PlanCards);
+            // Keep the timetable and its confirmation outside the scrolling conversation.
+            PlanCards.Children.Remove(PreferenceCard);
+            CompactTurn.Children.Add(PreferenceCard);
         }
         else
         {
             var handle = new WindowInteropHelper(this).Handle;
             if (handle != IntPtr.Zero) SetWindowRgn(handle, IntPtr.Zero, true);
             _nativeRegion = null;
-            CompactTurn.Children.Remove(PlanCards);
-            ChatGrid.Children.Add(PlanCards);
+            CompactTurn.Children.Remove(PreferenceCard);
+            PlanCards.Children.Add(PreferenceCard);
             WindowStyle = WindowStyle.SingleBorderWindow;
             ResizeMode = ResizeMode.CanResize;
             MinWidth = 340;

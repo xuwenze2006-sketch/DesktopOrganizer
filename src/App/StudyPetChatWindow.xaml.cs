@@ -8,7 +8,6 @@ internal enum PetHighFiveOffer { Wave, WaitForPalm, Unavailable }
 public partial class StudyPetChatWindow : Window
 {
     private readonly StudyDayCoordinator _study;
-    private readonly StudyAssistantClient _client;
     private readonly StudyAssistantSettings _settings;
     private readonly Action _openPlan;
     private readonly Action<string> _react;
@@ -17,9 +16,11 @@ public partial class StudyPetChatWindow : Window
     private readonly List<(string Role, string Content)> _history = [];
     private CancellationTokenSource? _request;
     private DailyStudyPlan? _displayedDraft;
+    private DailyStudyPlan? _conversationDraft;
     private StudyRecommendation? _displayedNext;
     private string? _pendingPreference;
     private string? _awaitedQuestion;
+    private bool _askedForPlan;
     private bool _closed;
     private (TextBlock Bubble, PetPersonality Personality)? _highFive;
 
@@ -28,11 +29,10 @@ public partial class StudyPetChatWindow : Window
     internal event Func<PetTemperament, PetHighFiveOffer>? HighFiveRequested;
     internal bool HasHighFiveInvitation => _highFive.HasValue;
 
-    internal StudyPetChatWindow(StudyDayCoordinator study, StudyAssistantClient client,
-        StudyAssistantSettings settings, Action openPlan, Action<string> react, Func<PetPersonality>? personality = null)
+    internal StudyPetChatWindow(StudyDayCoordinator study, StudyAssistantSettings settings,
+        Action openPlan, Action<string> react, Func<PetPersonality>? personality = null)
     {
         _study = study;
-        _client = client;
         _settings = settings;
         _openPlan = openPlan;
         _react = react;
@@ -76,10 +76,28 @@ public partial class StudyPetChatWindow : Window
         DraftCard.Visibility = _displayedDraft is null ? Visibility.Collapsed : Visibility.Visible;
         if (_displayedDraft is { } draft)
         {
-            var changes = _study.DescribeChanges();
-            DraftText.Text = changes.Length > 0 ? string.Join(Environment.NewLine, changes) :
-                $"可用时段共 {draft.Windows.Length} 段，已安排的任务保持原样。";
+            var lines = draft.Blocks.OrderBy(block => block.StartMinute).Select(block =>
+                $"{StudyDayCoordinator.Time(block.StartMinute)}–{StudyDayCoordinator.Time(block.StartMinute + block.Minutes)}  {block.Title}" +
+                (block.HasStarted ? "（已开始过）" : "")).ToList();
+            if (lines.Count == 0) lines.Add("草稿中没有学习或休息时段。");
+            var omissions = _study.LastDraftOmissions;
+            if (omissions.Count > 0)
+                lines.Insert(0, "本次移出：" + string.Join("、", omissions.Take(3)) + (omissions.Count > 3 ? $"等 {omissions.Count} 项" : ""));
+            if (draft.Windows.Length > 0)
+                lines.Add("可用时间：" + string.Join("、", draft.Windows.Select(window =>
+                    $"{StudyDayCoordinator.Time(window.StartMinute)}–{StudyDayCoordinator.Time(window.EndMinute)}")));
+            if (draft.Assumption is { } assumption) lines.Add(assumption);
+            if (draft.Unscheduled.Length > 0) lines.Add("待安排：" + string.Join("、", draft.Unscheduled));
+            if (omissions.Count > 3) lines.Add("全部移出项：" + string.Join("、", omissions));
+            DraftText.Text = string.Join(Environment.NewLine, lines);
+            var changes = _study.Current.Blocks.Length == 0 ? [] : _study.DescribeChanges(includeAssumption: false);
+            DraftChangesText.Text = string.Join(Environment.NewLine, changes);
+            DraftChanges.Visibility = changes.Length > 0 ? Visibility.Visible : Visibility.Collapsed;
+            DraftChanges.IsExpanded = false;
+            DraftScroll.ScrollToTop();
         }
+        CompactPlaceholder.Text = _displayedDraft is null ? "聊聊天，或安排今天的学习…" : "想怎么调整？";
+        QueueCompactMeasure();
     }
 
     internal void RefreshRecommendation()
@@ -100,11 +118,8 @@ public partial class StudyPetChatWindow : Window
 
     private string DescribeRecommendation(StudyRecommendation next) =>
         StudyRecommendationText.Guidance(next) ?? (_study.Current.Blocks.Length == 0
-            ? "今天还没有待开始的计划段。你可以打开今日计划安排。"
-            : "今天没有可开始的时段了。可以在今日计划查看或调整安排。");
-
-    private static string FormatBlock(StudyBlock block) =>
-        $"{block.StartMinute / 60:00}:{block.StartMinute % 60:00}  {block.Title} · {block.Minutes} 分钟";
+            ? "今天还没有安排。直接告诉我什么时候有空、想学什么，就能一起排今日计划。"
+            : "今天没有可开始的时段了。告诉我还有多久，我可以帮你调整今日计划。");
 
     private TextBlock AddBubble(string message, bool mine = false)
     {
@@ -246,9 +261,11 @@ public partial class StudyPetChatWindow : Window
         string input = MessageBoxInput.Text.Trim();
         if (input.Length == 0)
         {
+            if (chosen == PetMessageKind.Plan) _askedForPlan = true;
             AddBubble(chosen switch
             {
                 PetMessageKind.Remember => "想让我记住哪条偏好？把它写在输入框里。",
+                PetMessageKind.Plan when _study.Draft is not null => "想怎么改这版日程？直接告诉我想挪到几点，或者哪一项优先。",
                 PetMessageKind.Plan => "今天几点有空？可以写“现在有 90 分钟”，也可以给两段时间。",
                 _ => "写下想聊的话，再点发送。"
             });
@@ -273,15 +290,16 @@ public partial class StudyPetChatWindow : Window
             var kind = chosen ?? StudyPetIntent.Classify(input);
             bool answering = chosen is null && kind == PetMessageKind.Chat && _awaitedQuestion is not null &&
                 _awaitedQuestion == _study.PendingQuestion;
-            _awaitedQuestion = null;
             if (answering && input == "取消追问")
             {
                 _study.CancelQuestion();
+                _awaitedQuestion = null;
+                _askedForPlan = false;
                 ShowReply("好，继续聊天。");
                 MessageBoxInput.Clear();
                 return;
             }
-            if (answering) kind = PetMessageKind.Plan;
+            if (answering || (_askedForPlan && chosen is null && kind == PetMessageKind.Chat)) kind = PetMessageKind.Plan;
             if (kind == PetMessageKind.Remember)
             {
                 var preference = StudyPetIntent.PreferenceText(input);
@@ -304,37 +322,15 @@ public partial class StudyPetChatWindow : Window
                 RenderStudy();
                 ShowReply(DescribeRecommendation(_study.Recommendation));
             }
-            else if (kind == PetMessageKind.Plan)
-            {
-                reply = AddBubble("正在拟定学习计划…");
-                await _study.GenerateAsync(input, request.Token);
-                request.Token.ThrowIfCancellationRequested();
-                if (_closed) return;
-                RenderStudy();
-                if (_study.Draft is null) throw new InvalidOperationException(_study.Error ?? "没有收到可采用的草稿，请补充可用时段。");
-                ShowReply("草稿已就绪。看看时间安排，合适再点「采用」。", reply);
-            }
-            else if (!_settings.IsConfigured)
+            else if (_settings.IsConfigured)
             {
                 var reaction = StudyPetIntent.Reaction(input);
-                var answer = reaction switch
-                {
-                    "wave" => personality.Greeting(),
-                    "rest" => personality.Goodnight(),
-                    "touch" => personality.Encourage(),
-                    _ => throw new InvalidOperationException(personality.OfflineHelp())
-                };
-                ShowReply(answer, reaction: reaction);
-            }
-            else
-            {
-                reply = AddBubble("…");
+                bool editing = _conversationDraft is not null && ReferenceEquals(_conversationDraft, _study.Draft);
+                bool planning = kind == PetMessageKind.Plan || (editing && reaction is null) || StudyPetIntent.AsksAboutOwnPlan(input);
+                reply = AddBubble(planning ? "正在看今天的安排…" : "…");
                 var turns = _history.Append(("user", input)).ToArray();
-                string context = StudyPetIntent.NeedsStudyContext(input)
-                    ? DescribeRecommendation(_study.Recommendation) + "\n今天已采用的计划：" + string.Join("；", _study.Current.Blocks.Select(block =>
-                        FormatBlock(block) + (block.HasStarted ? "（已开始过）" : ""))) : string.Empty;
                 bool hasText = false;
-                string answer = await _client.ChatAsync(turns, context, delta =>
+                var result = await _study.ConverseAsync(turns, planning, delta =>
                 {
                     void ShowDelta()
                     {
@@ -348,10 +344,42 @@ public partial class StudyPetChatWindow : Window
                 }, request.Token, personality);
                 request.Token.ThrowIfCancellationRequested();
                 if (_closed) return;
+                _awaitedQuestion = null;
+                _conversationDraft = result.Draft;
+                string answer = result.Text;
+                if (result.Draft is not null)
+                {
+                    RenderStudy();
+                    if (string.IsNullOrWhiteSpace(answer)) answer = "看看这版时间表。可以接着说怎么改，合适就点「应用计划」。";
+                }
                 if (string.IsNullOrWhiteSpace(answer)) throw new InvalidDataException("没有收到回复，请重试。");
                 RememberTurn(input, answer);
-                ShowReply(answer, reply, StudyPetIntent.Reaction(input));
+                ShowReply(answer, reply, reaction);
             }
+            else if (kind == PetMessageKind.Plan)
+            {
+                reply = AddBubble("正在拟定学习计划…");
+                await _study.GenerateAsync(input, request.Token);
+                request.Token.ThrowIfCancellationRequested();
+                if (_closed) return;
+                RenderStudy();
+                if (_study.Draft is null) throw new InvalidOperationException(_study.Error ?? "没有收到可采用的草稿，请补充可用时段。");
+                _conversationDraft = _study.Draft;
+                ShowReply("看看这版时间表。可以接着说怎么改，合适就点「应用计划」。", reply);
+            }
+            else
+            {
+                var reaction = StudyPetIntent.Reaction(input);
+                var answer = reaction switch
+                {
+                    "wave" => personality.Greeting(),
+                    "rest" => personality.Goodnight(),
+                    "touch" => personality.Encourage(),
+                    _ => throw new InvalidOperationException(personality.OfflineHelp())
+                };
+                ShowReply(answer, reaction: reaction);
+            }
+            _askedForPlan = false;
             if (MessageBoxInput.Text.Trim() == input) MessageBoxInput.Clear();
         }
         catch (OperationCanceledException) when (request.IsCancellationRequested || _closed)
@@ -361,8 +389,11 @@ public partial class StudyPetChatWindow : Window
         catch (StudyPlanQuestionException ex)
         {
             if (_closed) return;
+            _askedForPlan = false;
             _awaitedQuestion = _study.PendingQuestion;
-            ShowReply(ex.Message + "\n可以直接补充，或发送「取消追问」继续聊天。", reply);
+            string question = ex.Message + "\n可以直接补充，或发送「取消追问」继续聊天。";
+            RememberTurn(input, question);
+            ShowReply(question, reply);
             if (MessageBoxInput.Text.Trim() == input) MessageBoxInput.Clear();
         }
         catch (Exception ex) when (IsExpected(ex))
@@ -385,7 +416,8 @@ public partial class StudyPetChatWindow : Window
         bool idle = _request is null;
         SendButton.Visibility = idle ? Visibility.Visible : Visibility.Collapsed;
         StopButton.Visibility = idle ? Visibility.Collapsed : Visibility.Visible;
-        PlayButton.IsEnabled = MakePlanButton.IsEnabled = RememberButton.IsEnabled = AdoptButton.IsEnabled = DiscardButton.IsEnabled = idle;
+        PlayButton.IsEnabled = MakePlanButton.IsEnabled = CompactPlanButton.IsEnabled = RememberButton.IsEnabled =
+            AdoptButton.IsEnabled = DiscardButton.IsEnabled = idle;
     }
 
     private void SetPreference(string? value)
@@ -417,7 +449,7 @@ public partial class StudyPetChatWindow : Window
                 throw new InvalidOperationException("草稿已变化，请先查看最新安排。");
             _study.Adopt();
             RenderStudy();
-            ShowReply("已采用，专注面板也已更新。");
+            ShowReply("已应用到今日日程。");
         }
         catch (Exception ex) when (IsExpected(ex)) { AddBubble(ex.Message); }
     }
@@ -439,7 +471,11 @@ public partial class StudyPetChatWindow : Window
     private void CancelPreference_Click(object sender, RoutedEventArgs e) => SetPreference(null);
     private void Discard_Click(object sender, RoutedEventArgs e)
     {
-        if (_displayedDraft is not null && ReferenceEquals(_displayedDraft, _study.Draft)) _study.Discard();
+        if (_displayedDraft is not null && ReferenceEquals(_displayedDraft, _study.Draft))
+        {
+            _study.Discard();
+            ShowReply("已放弃这版草稿。");
+        }
         RenderStudy();
     }
     private void Stop_Click(object sender, RoutedEventArgs e) => _request?.Cancel();
@@ -484,8 +520,8 @@ internal static class StudyPetIntent
         return (prefix is null ? text : text[prefix.Length..]).TrimStart('：', ':', '，', ',', ' ').Trim();
     }
 
-    internal static bool NeedsStudyContext(string input) =>
-        new[] { "学习", "计划", "任务", "专注", "下一项", "安排", "这一项" }.Any(input.Contains);
+    internal static bool AsksAboutOwnPlan(string input) =>
+        Regex.IsMatch(input, @"(?:我(?:的|今天的)|今天(?:的|有(?:哪些|什么))|今日)(?:学习)?(?:日程|安排|计划)|(?:日程表|计划表)(?:里|上)|今天(?:都)?(?:要学什么|怎么排的|安排了什么)");
 
     internal static string? Reaction(string input)
     {

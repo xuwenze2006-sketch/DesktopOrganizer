@@ -62,6 +62,7 @@ internal sealed partial class StudyDayCoordinator
 
     public DailyStudyPlan Current { get; private set; }
     public DailyStudyPlan? Draft { get; private set; }
+    public IReadOnlyList<string> LastDraftOmissions { get; private set; } = [];
     public string? Error { get; private set; }
     public string? PendingQuestion => _clarification?.Question;
     public event Action? Changed;
@@ -113,6 +114,7 @@ internal sealed partial class StudyDayCoordinator
         {
             Current = _store.Load(date);
             Draft = null;
+            LastDraftOmissions = [];
             Error = null;
             _unreadable = false;
         }
@@ -122,6 +124,7 @@ internal sealed partial class StudyDayCoordinator
             {
                 Current = DailyStudyPlan.Empty(date);
                 Draft = null;
+                LastDraftOmissions = [];
             }
             Error = $"当天计划读取失败，已保护原文件。{e.Message}";
             _unreadable = true;
@@ -135,26 +138,58 @@ internal sealed partial class StudyDayCoordinator
         if (_unreadable) throw new InvalidOperationException(Error);
     }
 
-    public async Task GenerateAsync(string request, CancellationToken token)
+    public Task GenerateAsync(string request, CancellationToken token) => PlanTurnAsync(request, token);
+
+    public async Task<PetAssistantReply> ConverseAsync(IReadOnlyList<(string Role, string Content)> messages,
+        bool planning, Action<string> onDelta, CancellationToken token, PetPersonality personality)
+    {
+        if (messages.Count == 0 || messages[^1].Role != "user" || string.IsNullOrWhiteSpace(messages[^1].Content))
+            throw new InvalidOperationException("请先输入想和桌宠说的话。");
+        string request = messages[^1].Content;
+        if (planning)
+            return await PlanTurnAsync(request, token, messages, onDelta, personality);
+
+        // Ordinary conversation can discover a scheduling request without uploading private plan data.
+        RefreshDay();
+        var generation = _intent;
+        var answer = await _client.ConverseAsync(messages, DailyStudyPlan.Empty(Today), [], [], onDelta, token,
+            personality: personality, includePlanningContext: false);
+        token.ThrowIfCancellationRequested();
+        if (!answer.NeedsStudyContext) return answer;
+        RefreshDay();
+        if (generation != _intent) throw new InvalidOperationException("刚才的计划已经变动，请按当前安排再说一次。");
+        return await PlanTurnAsync(request, token, messages, onDelta, personality);
+    }
+
+    private async Task<PetAssistantReply> PlanTurnAsync(string request, CancellationToken token,
+        IReadOnlyList<(string Role, string Content)>? messages = null, Action<string>? onDelta = null,
+        PetPersonality? personality = null)
     {
         CheckDay();
         if (string.IsNullOrWhiteSpace(request)) throw new InvalidOperationException("请填写今天可用的时间。");
         var generation = ++_intent;
         var basis = Draft ?? Current;
+        bool isDraft = Draft is not null;
         var tasks = Tasks;
         var locked = Locked;
         var history = await ReadPlanningRecordsAsync(locked);
         token.ThrowIfCancellationRequested();
         CheckIntent(generation, tasks);
-        DailyStudyPlan proposal;
+        PetAssistantReply answer;
         if (_settings.IsConfigured)
         {
             var previous = _clarification;
             var active = ActivePlanRound;
             try
             {
-                proposal = await _client.ProposeAsync(request, basis, tasks, locked, token, history, active?.PlanBlockId,
-                    _focus.State.FocusMinutes, _focus.State.RestMinutes, previous, active?.PlannedMinutes);
+                if (messages is not null && onDelta is not null)
+                    answer = await _client.ConverseAsync(messages, basis, tasks, locked, onDelta, token, history,
+                        active?.PlanBlockId, _focus.State.FocusMinutes, _focus.State.RestMinutes, previous,
+                        active?.PlannedMinutes, personality, isDraft, appliedPlan: isDraft ? Current : null);
+                else
+                    answer = new("", await _client.ProposeAsync(request, basis, tasks, locked, token, history,
+                        active?.PlanBlockId, _focus.State.FocusMinutes, _focus.State.RestMinutes, previous,
+                        active?.PlannedMinutes));
             }
             catch (StudyPlanQuestionException question)
             {
@@ -173,11 +208,12 @@ internal sealed partial class StudyDayCoordinator
             if (!StudyAvailability.TryParse(request, _clock.GetLocalNow(), out var windows))
                 throw new InvalidOperationException("请填写明确的可用时间，例如 19:00–20:30。复杂要求可在系统设置连接 DeepSeek 后生成。");
             if (tasks.Count == 0) throw new InvalidOperationException("今天想学什么？请先添加待办，或在计划中手动添加学习段。");
-            proposal = MakeOffline(windows, tasks, locked, history, request);
+            answer = new("", MakeOffline(windows, tasks, locked, history, request));
         }
         token.ThrowIfCancellationRequested();
         CheckIntent(generation, tasks);
-        ReplaceDraft(proposal);
+        if (answer.Draft is { } proposal) ReplaceDraft(proposal);
+        return answer;
     }
 
     private void CheckIntent(long generation, IReadOnlyList<FocusTaskItem> tasks)
@@ -220,6 +256,14 @@ internal sealed partial class StudyDayCoordinator
         CheckDraft(draft);
         InvalidatePendingProposal();
         _clarification = null;
+        // A second proposal can replace unsaved manual edits that the comparison to Current cannot show.
+        if (Draft is { } previous)
+        {
+            var remaining = draft.Blocks.Where(b => !b.HasStarted && !b.IsBreak).ToList();
+            LastDraftOmissions = previous.Blocks.Where(b => !b.HasStarted && !b.IsBreak)
+                .Where(b => TakeMatchingBlock(remaining, b) is null).Select(b => $"{Time(b.StartMinute)} {b.Title}").ToArray();
+        }
+        else LastDraftOmissions = [];
         Draft = draft;
         Error = null;
         Changed?.Invoke();
@@ -252,6 +296,7 @@ internal sealed partial class StudyDayCoordinator
         InvalidatePendingProposal();
         _clarification = null;
         Draft = null;
+        LastDraftOmissions = [];
         Changed?.Invoke();
     }
 
@@ -305,10 +350,8 @@ internal sealed partial class StudyDayCoordinator
         var remaining = Draft.Blocks.Where(b => !b.HasStarted).ToList();
         foreach (var old in Current.Blocks.Where(b => !b.HasStarted))
         {
-            var next = remaining.FirstOrDefault(b => b.Id == old.Id) ??
-                remaining.FirstOrDefault(b => b.TaskId == old.TaskId && b.Title == old.Title && b.IsBreak == old.IsBreak);
+            var next = TakeMatchingBlock(remaining, old);
             if (next is null) { changes.Add($"移出 {old.Title}"); continue; }
-            remaining.Remove(next);
             if (old.StartMinute != next.StartMinute || old.Minutes != next.Minutes || old.Title != next.Title)
                 changes.Add($"{old.Title}：{Time(old.StartMinute)} · {old.Minutes} 分钟 → {Time(next.StartMinute)} · {next.Minutes} 分钟" +
                     (old.Title == next.Title ? "" : $"（{next.Title}）"));
@@ -316,6 +359,14 @@ internal sealed partial class StudyDayCoordinator
         changes.AddRange(remaining.Select(b => $"新增 {Time(b.StartMinute)} {b.Title} · {b.Minutes} 分钟"));
         changes.AddRange(Draft.Unscheduled.Select(s => $"待安排：{s}"));
         return changes.ToArray();
+    }
+
+    private static StudyBlock? TakeMatchingBlock(List<StudyBlock> remaining, StudyBlock old)
+    {
+        var next = remaining.FirstOrDefault(b => b.Id == old.Id) ??
+            remaining.FirstOrDefault(b => b.Title == old.Title && b.TaskId == old.TaskId && b.IsBreak == old.IsBreak);
+        if (next is not null) remaining.Remove(next);
+        return next;
     }
 
     internal static string Time(int minute) => $"{minute / 60:00}:{minute % 60:00}";

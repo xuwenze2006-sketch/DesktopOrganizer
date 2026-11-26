@@ -38,9 +38,13 @@ internal static class StudyAvailability
             !Regex.IsMatch(task.Value, Number + @"\s*(?:点|时|分钟|[:：]|个?小时)|半小时|" + Period);
     }
 
-    public static bool TryParse(string request, DateTimeOffset now, out StudyWindow[] windows)
+    public static bool TryParse(string request, DateTimeOffset now, out StudyWindow[] windows) =>
+        TryParse(request, now, out windows, out _);
+
+    internal static bool TryParse(string request, DateTimeOffset now, out StudyWindow[] windows, out bool isDuration)
     {
         windows = [];
+        isDuration = false;
         if (string.IsNullOrWhiteSpace(request) || request.Length > 4096) return false;
         string input = request.Normalize(NormalizationForm.FormKC).Trim();
         if (ScheduleModifier.IsMatch(input)) return false;
@@ -77,6 +81,7 @@ internal static class StudyAvailability
         if (groups["period"].Value is "今晚" or "晚上") from = Math.Max(19 * 60, from);
         if (total < 1 || from + total > 1440) return false;
         windows = [new(from, from + total)];
+        isDuration = true;
         return true;
     }
 

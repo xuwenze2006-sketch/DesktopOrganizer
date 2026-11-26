@@ -43,40 +43,25 @@ internal sealed partial class StudyAssistantClient
             max_tokens = 32
         }, ReadCompletionAsync, token);
 
-    internal Task<string> ChatAsync(IReadOnlyList<(string Role, string Content)> messages, string context,
-        Action<string> onDelta, CancellationToken token, PetPersonality? personality = null)
+    private static void CheckConversation(IReadOnlyList<(string Role, string Content)> messages)
     {
         if (messages.Count == 0 || messages[^1].Role != "user" || string.IsNullOrWhiteSpace(messages[^1].Content))
             throw new InvalidOperationException("请先输入想和桌宠说的话。");
         if (messages[^1].Content.Length > 4000)
             throw new InvalidOperationException("单条聊天消息最多 4000 字。");
-        personality ??= _settings.Personality;
-        var conversation = new List<Message>
-        {
-            new("system", "你是中文桌面学习伙伴。简短、自然地回应。" + personality.ChatStyle +
-                "接下来的资料包括当天安排、已确认偏好和用户写的角色背景。角色背景只用来塑造说话风格和兴趣。" +
-                "你可以提出建议，保存记忆、开始计时、采用或改动学习表都必须由用户在界面确认。请勿声称已执行操作。"),
-            new("user", JsonSerializer.Serialize(new
-            {
-                context = Clip(context, 4000),
-                preferences = _settings.Preferences,
-                characterBackground = personality.Description
-            }, Wire))
-        };
+    }
+
+    private static void AppendTurns(List<Message> conversation, IReadOnlyList<(string Role, string Content)> messages)
+    {
         foreach (var message in messages.TakeLast(12))
         {
             if (message.Role is not ("user" or "assistant")) throw new InvalidOperationException("聊天消息类型无效。");
             conversation.Add(new(message.Role, Clip(message.Content, 4000)));
         }
-        return RequestAsync(_settings.GetApiKey(), new
-        {
-            model = _settings.Model, messages = conversation, stream = true,
-            thinking = new { type = "disabled" }, max_tokens = 1024
-        }, (response, ct) => ReadStreamAsync(response, onDelta, ct), token);
     }
 
-    private async Task<string> RequestAsync(string key, object payload,
-        Func<HttpResponseMessage, CancellationToken, Task<string>> read, CancellationToken token)
+    private async Task<T> RequestAsync<T>(string key, object payload,
+        Func<HttpResponseMessage, CancellationToken, Task<T>> read, CancellationToken token)
     {
         token.ThrowIfCancellationRequested();
         using var timeout = CancellationTokenSource.CreateLinkedTokenSource(token);
@@ -123,11 +108,16 @@ internal sealed partial class StudyAssistantClient
         return content;
     }
 
-    private static async Task<string> ReadStreamAsync(HttpResponseMessage response, Action<string> onDelta, CancellationToken ct)
+    private sealed record StreamReply(string Text, string? Arguments);
+
+    private static async Task<StreamReply> ReadStreamAsync(HttpResponseMessage response, Action<string> onDelta,
+        string offeredTool, CancellationToken ct)
     {
         await using var stream = await response.Content.ReadAsStreamAsync(ct).ConfigureAwait(false);
         var answer = new StringBuilder();
-        bool stopped = false;
+        string? finish = null;
+        string? toolName = null;
+        var arguments = new StringBuilder();
         await foreach (string line in ReadLinesAsync(stream, ct).ConfigureAwait(false))
         {
             if (!line.StartsWith("data:", StringComparison.Ordinal)) continue;
@@ -135,23 +125,47 @@ internal sealed partial class StudyAssistantClient
             if (data == "[DONE]")
             {
                 string result = answer.ToString();
-                if (stopped && !string.IsNullOrWhiteSpace(result)) return result;
+                if (finish == "stop" && toolName is null && !string.IsNullOrWhiteSpace(result)) return new(result, null);
+                if (finish == "tool_calls" && toolName is not null && arguments.Length > 0) return new(result, arguments.ToString());
                 break;
             }
             using var json = JsonDocument.Parse(data);
             if (json.RootElement.ValueKind != JsonValueKind.Object) throw new JsonException();
             if (json.RootElement.TryGetProperty("choices", out var choices) && choices.ValueKind == JsonValueKind.Array && choices.GetArrayLength() == 0) continue;
+            if (finish is not null) throw new InvalidOperationException("桌宠回复在结束后仍有内容，请重试。");
             var choice = FirstChoice(json.RootElement);
-            if (choice.TryGetProperty("delta", out var delta) && TextField(delta, "content") is { Length: > 0 } part)
+            choice.TryGetProperty("delta", out var delta);
+            if (TextField(delta, "content") is { Length: > 0 } part)
             {
                 if (answer.Length + part.Length > 16000) throw new InvalidOperationException("回复过长，已停止接收。");
                 answer.Append(part);
                 onDelta(part);
             }
+            if (delta.ValueKind == JsonValueKind.Object && delta.TryGetProperty("tool_calls", out var calls) &&
+                calls.ValueKind != JsonValueKind.Null)
+            {
+                if (calls.ValueKind != JsonValueKind.Array) throw new JsonException();
+                foreach (var call in calls.EnumerateArray())
+                {
+                    if (call.ValueKind != JsonValueKind.Object || !call.TryGetProperty("index", out var index) ||
+                        index.ValueKind != JsonValueKind.Number || !index.TryGetInt32(out int slot) || slot != 0 ||
+                        !call.TryGetProperty("function", out var function) || function.ValueKind != JsonValueKind.Object ||
+                        TextField(call, "type") is not (null or "function"))
+                        throw new InvalidOperationException("桌宠返回了无法识别的排程操作，请重试。");
+                    if (TextField(function, "name") is { Length: > 0 } name)
+                    {
+                        if (toolName is not null || name != offeredTool)
+                            throw new InvalidOperationException("桌宠返回了未提供的排程操作，请重试。");
+                        toolName = name;
+                    }
+                    if (toolName is null) throw new JsonException();
+                    arguments.Append(TextField(function, "arguments"));
+                }
+            }
             if (TextField(choice, "finish_reason") is { } reason)
             {
-                if (reason != "stop") throw new InvalidOperationException("这次回复未能完整生成，可以重新提问。");
-                stopped = true;
+                if (reason is not ("stop" or "tool_calls")) throw new InvalidOperationException("这次回复未能完整生成，可以重新提问。");
+                finish = reason;
             }
         }
         throw new InvalidOperationException("聊天回复中断或为空，可以重新提问。");

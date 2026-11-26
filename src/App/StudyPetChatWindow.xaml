@@ -29,6 +29,9 @@
             <Button x:Name="FullHeader" Content="今日计划" DockPanel.Dock="Right" Click="OpenPlan_Click"
                     Style="{StaticResource WarmDialogQuietButtonStyle}"/>
             <StackPanel x:Name="BubbleHeader" DockPanel.Dock="Right" Orientation="Horizontal" Visibility="Collapsed">
+                <Button x:Name="CompactPlanButton" Content="排日程" ToolTip="告诉桌宠今天什么时候有空、想学什么"
+                        AutomationProperties.Name="和桌宠安排今日日程" Click="MakePlan_Click"
+                        Style="{StaticResource PetChatTool}" Padding="4,0" FontSize="11"/>
                 <Button x:Name="ExpandChatButton" ToolTip="展开完整聊天" AutomationProperties.Name="展开完整聊天"
                         Click="ExpandChat_Click" Style="{StaticResource PetChatTool}">
                     <Path Data="M 7,2 L 13,2 L 13,8 M 13,2 L 6,9 M 4,3 L 2,3 L 2,13 L 12,13 L 12,11"
@@ -112,24 +115,30 @@
                            AutomationProperties.LiveSetting="Polite"/>
             </StackPanel>
         </ScrollViewer>
-        <StackPanel x:Name="PlanCards" Grid.Row="2" Grid.ColumnSpan="2" Margin="0,5,0,4">
-            <Border x:Name="DraftCard" Style="{StaticResource WarmDialogCardStyle}" Padding="8" Visibility="Collapsed">
-                <DockPanel LastChildFill="True">
-                    <StackPanel DockPanel.Dock="Right" Margin="6,0,0,0" VerticalAlignment="Center">
-                        <Button x:Name="AdoptButton" Content="采用" Click="Adopt_Click"
-                                AutomationProperties.Name="采用计划草稿" Style="{StaticResource WarmDialogPrimaryButtonStyle}"/>
-                        <Button x:Name="DiscardButton" Content="放弃" Click="Discard_Click"
+        <StackPanel x:Name="PlanCards" Grid.Row="2" Grid.ColumnSpan="2">
+            <Border x:Name="DraftCard" Style="{StaticResource WarmDialogCardStyle}" Padding="8" Margin="0,4,0,5" Visibility="Collapsed">
+                <StackPanel>
+                    <DockPanel>
+                        <Button x:Name="AdoptButton" DockPanel.Dock="Right" Content="应用计划" Click="Adopt_Click"
+                                Padding="8,3" MinHeight="26" MinWidth="0" AutomationProperties.Name="应用计划"
+                                Style="{StaticResource WarmDialogPrimaryButtonStyle}"/>
+                        <Button x:Name="DiscardButton" DockPanel.Dock="Right" Content="放弃" Click="Discard_Click"
+                                Padding="6,3" Margin="0,0,3,0" MinWidth="0" MinHeight="26"
                                 AutomationProperties.Name="放弃计划草稿" Style="{StaticResource WarmDialogQuietButtonStyle}"/>
-                    </StackPanel>
-                    <StackPanel>
-                        <TextBlock Text="待确认的计划" FontWeight="SemiBold"/>
-                        <ScrollViewer MaxHeight="70" VerticalScrollBarVisibility="Auto">
-                            <TextBlock x:Name="DraftText" Margin="0,3,0,0" TextWrapping="Wrap"/>
-                        </ScrollViewer>
-                    </StackPanel>
-                </DockPanel>
+                        <TextBlock Text="今日草稿" FontWeight="SemiBold" VerticalAlignment="Center"/>
+                    </DockPanel>
+                    <ScrollViewer x:Name="DraftScroll" MaxHeight="112" Margin="0,5,0,0" VerticalScrollBarVisibility="Auto"
+                                  HorizontalScrollBarVisibility="Disabled" AutomationProperties.Name="今日草稿时间表">
+                        <StackPanel>
+                            <TextBlock x:Name="DraftText" TextWrapping="Wrap" LineHeight="19"/>
+                            <Expander x:Name="DraftChanges" Header="对照已应用的计划" Margin="0,4,0,0" Visibility="Collapsed">
+                                <TextBlock x:Name="DraftChangesText" TextWrapping="Wrap" Margin="0,3,0,0"/>
+                            </Expander>
+                        </StackPanel>
+                    </ScrollViewer>
+                </StackPanel>
             </Border>
-            <Border x:Name="PreferenceCard" Style="{StaticResource WarmDialogCardStyle}" Padding="8" Visibility="Collapsed">
+            <Border x:Name="PreferenceCard" Style="{StaticResource WarmDialogCardStyle}" Padding="8" Margin="0,4,0,5" Visibility="Collapsed">
                 <StackPanel>
                     <TextBlock x:Name="PreferenceText" TextWrapping="Wrap"/>
                     <WrapPanel Margin="0,5,0,0">
@@ -157,7 +166,7 @@
                  MaxHeight="90" MaxLength="2000" TextWrapping="Wrap" AcceptsReturn="True" VerticalScrollBarVisibility="Auto"
                  PreviewKeyDown="MessageBoxInput_PreviewKeyDown" AutomationProperties.Name="给桌宠的消息"
                  ToolTip="输入消息或今天的可用时间，Ctrl+Enter 发送"/>
-        <TextBlock x:Name="CompactPlaceholder" Grid.Row="4" Text="回复桌宠…" Foreground="#637669" FontSize="12"
+        <TextBlock x:Name="CompactPlaceholder" Grid.Row="4" Text="聊聊天，或安排今天的学习…" Foreground="#637669" FontSize="12"
                    Margin="11,0,0,0" VerticalAlignment="Center" IsHitTestVisible="False">
             <TextBlock.Style><Style TargetType="TextBlock">
                 <Setter Property="Visibility" Value="Collapsed"/>

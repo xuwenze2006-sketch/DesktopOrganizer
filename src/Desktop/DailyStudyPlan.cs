@@ -169,7 +169,7 @@ internal static class DailyStudyPlanner
         return merged.ToArray();
     }
 
-    private static IEnumerable<StudyWindow> Unoccupied(IReadOnlyList<StudyWindow> windows,
+    internal static IEnumerable<StudyWindow> Unoccupied(IReadOnlyList<StudyWindow> windows,
         IReadOnlyList<StudyBlock> locked, int earliestMinute)
     {
         var ordered = locked.OrderBy(block => block.StartMinute).ToArray();

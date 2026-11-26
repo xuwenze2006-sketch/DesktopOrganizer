@@ -50,6 +50,69 @@ public sealed class StudyPetChatTests
     }
 
     [STATestMethod]
+    public void ImplicitRequestAndRevisionCanBeReviewedAndAppliedInsideTheBubble()
+    {
+        using var fixture = new ChatFixture();
+        fixture.Settings.SaveConnection("deepseek-flash", "offline-test-key");
+        var chat = fixture.Window;
+        chat.SetBubbleMode(true);
+        fixture.Handler.RequestStudyContext = true;
+        fixture.Send("明早英语小测，吃晚饭前想把听力捡起来");
+        StringAssert.Contains(chat.DraftText.Text, "08:00–08:25  英语听力");
+        Assert.IsFalse(chat.CompactScroll.IsAncestorOf(chat.AdoptButton));
+        Assert.AreEqual("应用计划", chat.AdoptButton.Content);
+        Assert.IsEmpty(fixture.Study.Current.Blocks);
+
+        fixture.Handler.PlanReplies.Enqueue("""{"windows":[{"startMinute":480,"endMinute":540}],"blocks":[{"title":"英语阅读","startMinute":485,"minutes":20,"isBreak":false},{"title":"听力收尾","startMinute":510,"minutes":10,"isBreak":false}],"unscheduled":[]}""");
+        fixture.Send("先读一篇，耳朵留到最后十分钟");
+        StringAssert.Contains(chat.DraftText.Text, "08:05–08:25  英语阅读");
+        StringAssert.Contains(chat.DraftText.Text, "08:30–08:40  听力收尾");
+        StringAssert.Contains(chat.DraftText.Text, "本次移出：08:00 英语听力");
+        Assert.HasCount(3, fixture.Handler.Requests);
+        Assert.IsEmpty(fixture.Study.Current.Blocks);
+        Click(chat.AdoptButton);
+        CollectionAssert.AreEqual(new[] { "英语阅读", "听力收尾" }, fixture.Study.Current.Blocks.Select(block => block.Title).ToArray());
+        Assert.IsNull(fixture.Study.Draft);
+        Assert.IsNull(fixture.Focus.Active);
+    }
+
+    [STATestMethod]
+    public void CompactPlanningEntryKeepsTheNextShortMessageInPlanningContext()
+    {
+        using var fixture = new ChatFixture();
+        fixture.Settings.SaveConnection("deepseek-flash", "offline-test-key");
+        fixture.Window.SetBubbleMode(true);
+        Click(fixture.Window.CompactPlanButton);
+        Assert.IsEmpty(fixture.Handler.Requests);
+        StringAssert.Contains(fixture.Window.CompactReply.Text, "几点有空");
+        fixture.Send("听力，午饭前弄完");
+        Assert.AreEqual(1, fixture.Handler.PlanRequests);
+        Assert.HasCount(1, fixture.Handler.Requests);
+        Assert.IsNotNull(fixture.Study.Draft);
+    }
+
+    [STATestMethod]
+    public void AnAvailabilityQuestionCanReadTodaysPlanWithoutProposingAnyEdits()
+    {
+        using var fixture = new ChatFixture();
+        fixture.Settings.SaveConnection("deepseek-flash", "offline-test-key");
+        fixture.Study.ReplaceDraft(fixture.Study.Current with
+        {
+            Windows = [new(480, 600)], Blocks = [new("reading", "private-reading", 480, 45)]
+        });
+        fixture.Study.Adopt();
+        fixture.Handler.RequestStudyContext = true;
+        fixture.Handler.ReplyToPlanWithText = true;
+        fixture.Send("晚饭前还塞得下半小时吗？");
+        Assert.HasCount(2, fixture.Handler.Requests);
+        Assert.DoesNotContain("private-reading", fixture.Handler.Requests[0]);
+        StringAssert.Contains(fixture.Handler.Requests[1], "private-reading");
+        Assert.IsNull(fixture.Study.Draft);
+        Assert.AreEqual("reading", fixture.Study.Current.Blocks.Single().Id);
+        Assert.IsNull(fixture.Focus.Active);
+    }
+
+    [STATestMethod]
     public void TheReplyToAPlannerQuestionContinuesOnlyWithinTheAskingChat()
     {
         using var fixture = new ChatFixture();
@@ -387,7 +450,7 @@ public sealed class StudyPetChatTests
             Window = MakeWindow();
         }
 
-        private StudyPetChatWindow MakeWindow() => new(Study, _client, Settings, () => { }, Reactions.Add, _personality);
+        private StudyPetChatWindow MakeWindow() => new(Study, Settings, () => { }, Reactions.Add, _personality);
         public void Reopen() { Window.Close(); Window = MakeWindow(); }
         public void Send(string input)
         {
@@ -420,6 +483,8 @@ public sealed class StudyPetChatTests
     internal sealed class FakeHandler : HttpMessageHandler
     {
         public List<string> Requests { get; } = [];
+        public bool RequestStudyContext { get; set; }
+        public bool ReplyToPlanWithText { get; set; }
         public Queue<string> PlanReplies { get; } = new();
         public Task? HoldResponse { get; set; }
         public int PlanRequests { get; private set; }
@@ -429,11 +494,19 @@ public sealed class StudyPetChatTests
             Requests.Add(string.Join("\n", payload.RootElement.GetProperty("messages").EnumerateArray()
                 .Select(message => message.GetProperty("content").GetString())));
             if (HoldResponse is { } hold) await hold;
-            if (payload.RootElement.TryGetProperty("response_format", out _))
+            string? tool = payload.RootElement.TryGetProperty("tools", out var tools)
+                ? tools[0].GetProperty("function").GetProperty("name").GetString() : null;
+            if (tool == "request_study_context" && RequestStudyContext)
+            {
+                RequestStudyContext = false;
+                return ToolCall(tool, "{}");
+            }
+            if ((tool == "draft_today_plan" && !ReplyToPlanWithText) || payload.RootElement.TryGetProperty("response_format", out _))
             {
                 PlanRequests++;
                 var plan = PlanReplies.TryDequeue(out var reply) ? reply :
                     """{"windows":[{"startMinute":480,"endMinute":1245}],"blocks":[{"title":"英语听力","startMinute":480,"minutes":25,"isBreak":false}],"unscheduled":[],"assumption":"先按今晚 20:45 结束"}""";
+                if (tool is not null) return ToolCall(tool, plan);
                 var json = System.Text.Json.JsonSerializer.Serialize(new
                 {
                     choices = new[] { new { message = new { content = plan }, finish_reason = "stop" } }
@@ -447,6 +520,16 @@ public sealed class StudyPetChatTests
             {
                 Content = new StringContent(stream, Encoding.UTF8, "text/event-stream")
             };
+        }
+
+        private static HttpResponseMessage ToolCall(string name, string arguments)
+        {
+            var call = new { index = 0, id = "call_1", type = "function", function = new { name, arguments } };
+            var chunk = System.Text.Json.JsonSerializer.Serialize(new
+            {
+                choices = new[] { new { delta = new { tool_calls = new[] { call } }, finish_reason = "tool_calls" } }
+            });
+            return new(HttpStatusCode.OK) { Content = new StringContent($"data: {chunk}\n\ndata: [DONE]\n\n", Encoding.UTF8, "text/event-stream") };
         }
     }
 }

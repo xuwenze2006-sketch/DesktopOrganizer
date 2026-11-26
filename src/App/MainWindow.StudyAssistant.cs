@@ -123,7 +123,7 @@ public partial class MainWindow
 
     private StudyPetChatWindow CreatePetChat()
     {
-        var chat = new StudyPetChatWindow(_studyDay, _studyClient, _studySettings,
+        var chat = new StudyPetChatWindow(_studyDay, _studySettings,
             () => OpenFocusWorkbench(todayPlan: true), ReactToStudyEvent);
         _studyChat = chat;
         if (!_isAttachedToDesktop) chat.Owner = this;
