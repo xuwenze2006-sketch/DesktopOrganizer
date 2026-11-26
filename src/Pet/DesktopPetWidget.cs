@@ -298,7 +298,12 @@ namespace DesktopOrganizer
 
         private string NextIdleClip()
         {
-            if (!IsSunsetDuo) return _idleMilliseconds >= 30000 ? "sleepStart" : "idle";
+            if (!IsSunsetDuo)
+            {
+                // Give the live character time to change supporting legs between naps.
+                int restAfter = UsesRealtime && _renderedFrame is not null && CompanionMotionEnabled ? 120_000 : 30_000;
+                return _idleMilliseconds >= restAfter ? "sleepStart" : "idle";
+            }
             // 每隔约十秒自然互动一次；轮流招呼、相视、摆手，最后依偎休息。
             if (++_duoIdleCycles < 3) return "idle";
             _duoIdleCycles = 0;

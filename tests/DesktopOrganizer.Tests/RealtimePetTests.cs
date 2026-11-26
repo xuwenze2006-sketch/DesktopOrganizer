@@ -37,6 +37,38 @@ public sealed class RealtimePetTests
     }
 
     [STATestMethod]
+    [DataRow(DesktopPetCatalog.RealtimePartnerId, true, true, 120_000)]
+    [DataRow(DesktopPetCatalog.RealtimePartnerId, true, false, 30_000)]
+    [DataRow(DesktopPetCatalog.RealtimePartnerId, false, true, 30_000)]
+    [DataRow("black-haired", false, true, 30_000)]
+    public void OnlyTheRenderedThreeDimensionalPartnerStaysStandingLongerBeforeNapping(
+        string character, bool frameReady, bool motionEnabled, int restAfter)
+    {
+        using var fixture = new DesktopPetTests.Fixture();
+        fixture.Enable(character);
+        var pet = fixture.Pet;
+        pet.AnimateCompanion = motionEnabled;
+        if (frameReady) pet.PresentRealtimeFrame(SyntheticFrame("idle"));
+        var timer = (DispatcherTimer)typeof(DesktopPetWidget).GetField("_timer",
+            System.Reflection.BindingFlags.NonPublic | System.Reflection.BindingFlags.Instance)!.GetValue(pet)!;
+        var elapsed = TimeSpan.Zero;
+        while (elapsed < TimeSpan.FromMilliseconds(restAfter))
+        {
+            Assert.AreEqual("idle", pet.CurrentClip);
+            Assert.IsTrue(timer.Interval > TimeSpan.Zero && timer.IsEnabled);
+            elapsed += timer.Interval;
+            pet.AdvanceAnimation();
+        }
+        Assert.AreEqual(TimeSpan.FromMilliseconds(restAfter), elapsed);
+        Assert.AreEqual("sleepStart", pet.CurrentClip);
+        pet.WakeUp();
+        foreach (var _ in VPetAnimation.GetClip(character, "sleepEnd").Frames) pet.AdvanceAnimation();
+        Assert.AreEqual("idle", pet.CurrentClip);
+        pet.Rest();
+        Assert.AreEqual("sleepStart", pet.CurrentClip, "Manual rest must not wait for the idle timeout.");
+    }
+
+    [STATestMethod]
     public void DisplayedAlphaAndProjectedPalmUseTheSameComposedCoordinates()
     {
         using var fixture = new DesktopPetTests.Fixture();
@@ -207,6 +239,7 @@ public sealed class RealtimePetTests
             Assert.IsTrue(x >= 0 && x < held.Image.PixelWidth && y >= 0 && y < held.Image.PixelHeight);
             Assert.IsTrue(held.Pixels[(y*held.Image.PixelWidth+x)*4+3] > 32,
                 "The palm reported by the runtime must lie on visible character pixels.");
+            AssertLongStandingMotion(renderer);
         }
         finally
         {
@@ -220,6 +253,60 @@ public sealed class RealtimePetTests
                 catch (UnauthorizedAccessException) { Thread.Sleep(100); }
             }
         }
+    }
+
+    private static void AssertLongStandingMotion(DesktopPetRealtimeRenderer renderer)
+    {
+        var browser = (CoreWebView2)typeof(DesktopPetRealtimeRenderer).GetField("_browser",
+            System.Reflection.BindingFlags.Instance | System.Reflection.BindingFlags.NonPublic)!.GetValue(renderer)!;
+        // Exercise the packaged rig with an animation clock rather than waiting several real minutes.
+        const string probe = """
+            (async () => {
+                const rig = await StudyPet3D.createCharacter(THREE);
+                const state = {time:0, idle:true, reducedMotion:false, sit:0, reading:0, pause:0,
+                    highFive:0, contact:0, lookX:0, lookY:0, reachX:0, reachY:0, page:0};
+                const joint = name => rig.root.getObjectByName("J_Bip_" + name);
+                const [hips, left, right, leftShoe, rightShoe] =
+                    ["C_Hips","L_Hand","R_Hand","L_Foot","R_Foot"].map(joint);
+                const at = node => node.getWorldPosition(new THREE.Vector3());
+                rig.pose(state);
+                const feet = [at(leftShoe), at(rightShoe)];
+                const center = (feet[0].x + feet[1].x) / 2;
+                const lowWrist = at(right).y - at(hips).y;
+                let changed = false, returned = false, handsLowered = false, handsSwapped = false;
+                for (let i = 0; i < 400; i++) {
+                    state.time += .25;
+                    rig.pose(state);
+                    if (at(leftShoe).distanceTo(feet[0]) > .005 || at(rightShoe).distanceTo(feet[1]) > .005)
+                        return "A planted shoe moved during the standing cycle.";
+                    const hip = at(hips), ly = at(left).y - hip.y, ry = at(right).y - hip.y;
+                    if (!handsSwapped && Math.max(ly, ry) < lowWrist + .035) handsLowered = true;
+                    if (hip.x > center + .025) changed = true;
+                    if (changed && handsLowered && ry > ly + .06) handsSwapped = true;
+                    if (handsSwapped && hip.x < center - .025 && ly > ry + .06) returned = true;
+                }
+                if (!returned) return "The hips and hands did not trade sides and return with a staggered handoff.";
+                state.reducedMotion = true;
+                rig.pose(state);
+                const joints = [hips,left,right];
+                const still = joints.map(at);
+                for (let i = 0; i < 240; i++) {
+                    state.time += .25;
+                    rig.pose(state);
+                    if (joints.some((j,n) => at(j).distanceTo(still[n]) > .002))
+                        return "Reduced motion must hold the current stance.";
+                }
+                return "passed";
+            })()
+            """;
+        var parameters = System.Text.Json.JsonSerializer.Serialize(new { expression = probe, awaitPromise = true, returnByValue = true });
+        var sample = browser.CallDevToolsProtocolMethodAsync("Runtime.evaluate", parameters).WaitAsync(TimeSpan.FromSeconds(30));
+        var loop = new DispatcherFrame();
+        sample.GetAwaiter().OnCompleted(() => loop.Continue = false);
+        Dispatcher.PushFrame(loop);
+        using var reply = System.Text.Json.JsonDocument.Parse(sample.GetAwaiter().GetResult());
+        Assert.IsFalse(reply.RootElement.TryGetProperty("exceptionDetails", out _), reply.RootElement.ToString());
+        Assert.AreEqual("passed", reply.RootElement.GetProperty("result").GetProperty("value").GetString());
     }
 
     private static void AssertCrownTouchesHat(RealtimePetFrame frame)

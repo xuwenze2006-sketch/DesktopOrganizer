@@ -250,9 +250,11 @@
                 aim("reachY",greeting ? pointerY : 0,8);
             }
             pose.time += dt;
-            rig.pose(pose);
+            pose.idle = clip === "idle" && study === "idle";
+            const shifting = rig.pose(pose);
             stool.visible = pose.sit > .02;
             stool.scale.setScalar(Math.max(.001,smoothstep(pose.sit,0,.72)));
+            return shifting;
         }
 
         function cancelFrame() {
@@ -276,14 +278,14 @@
                 const now = performance.now();
                 const dt = lastFrame === null ? 1/24 : clamp((now-lastFrame)/1000,0,.25);
                 lastFrame = now;
-                updatePose(now,dt);
+                const shifting = updatePose(now,dt);
                 renderer.render(scene,camera);
                 rig.palm.getWorldPosition(palm).project(camera);
                 frameContext.drawImage(canvas,0,0,256,256);
                 const image = frameCanvas.toDataURL("image/png");
                 const still = clip === "idle" || clip === "readLoop" || clip === "readPaused" ||
                     clip === "sleepLoop" || clip === "highFiveHold";
-                const transitioning = pose.time < .8 || now-began < 850 || pageTurning || settling !== 0;
+                const transitioning = pose.time < .8 || now-began < 850 || pageTurning || settling !== 0 || shifting;
                 nextFrame = now + 1000/(pose.reducedMotion || (still && !transitioning) ? 8 : 24);
                 waitingForHost = true;
                 bridge.postMessage({type:"frame",clip,...anchors(lighting.key.position,showCast),image:image.slice("data:image/png;base64,".length),

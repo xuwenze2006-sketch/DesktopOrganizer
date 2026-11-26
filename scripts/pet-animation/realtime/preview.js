@@ -270,7 +270,8 @@
       }
       stage.setSeat(pose.sit);
       stage.update(pose.time, pose.reducedMotion);
-      character.pose(pose);
+      pose.idle = !wantsHand && !holdingBook;
+      const shifting = character.pose(pose);
       if (waiting && pose.highFive > .92 && pose.palmOpen > .92) {
         character.palm.getWorldPosition(palmPoint).project(camera);
         palmButton.style.left = ((1 + palmPoint.x) * width / 2).toFixed(1) + "px";
@@ -281,6 +282,7 @@
           moveFocusToPalm = false;
         }
       }
+      return shifting;
     }
 
     function requestFrame() {
@@ -299,10 +301,10 @@
       if (stopped || !inView || document.hidden || !width || !height) return;
       const delta = previousFrame === null ? 1 / 30 : Math.min(0.3, (now - previousFrame) / 1000);
       previousFrame = now;
-      updatePose(now, delta);
+      const shifting = updatePose(now, delta);
       renderer.render(scene, camera);
       viewport.dataset.ready = "true";
-      const moving = greeting !== "idle" || pose.highFive > .01 || settlePageDirection !== 0 || now - pointer.movedAt < 750 ||
+      const moving = shifting || greeting !== "idle" || pose.highFive > .01 || settlePageDirection !== 0 || now - pointer.movedAt < 750 ||
         (study === "reading" && pose.page > 0) || Math.abs((study === "idle" ? 0 : 1) - pose.sit) > 0.01;
       const fps = pose.reducedMotion ? 12 : moving ? 30 : 15;
       delayRequest = setTimeout(requestFrame, Math.max(0, 1000 / fps - (performance.now() - now) - 6));
