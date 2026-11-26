@@ -94,6 +94,31 @@ public sealed class RealtimePetTests
                     area.Top + (row+.5)*area.Height/16))).ToArray();
     }
 
+    [STATestMethod]
+    public void SpeechFollowsTheRenderedCrownWhenSittingButNotSmallSwaysOrTheRaisedPalm()
+    {
+        using var fixture = new DesktopPetTests.Fixture();
+        fixture.Enable(DesktopPetCatalog.RealtimePartnerId);
+        fixture.Invoke("SetDesktopPetPosition", 300d, 220d, false);
+        var pet = fixture.Pet;
+        var upright = SyntheticFrame("idle") with { Crown = new(.47, .07) };
+        pet.PresentRealtimeFrame(upright);
+        fixture.Invoke("ShowPetSpeech", "嗯？靠一会儿也好。");
+        var speech = fixture.Window.PetSpeech;
+        Assert.IsTrue(speech.IsVisible);
+        var standing = speech.Margin;
+        pet.PresentRealtimeFrame(upright with { Clip = "highFiveHold", PalmY = .01, Crown = new(.471, .071) });
+        Assert.AreEqual(standing, speech.Margin);
+
+        pet.PresentRealtimeFrame(upright with { Clip = "readPaused", Crown = new(.50, .26) });
+        Assert.AreEqual(standing.Top + .19 * pet.CharacterBounds.Height, speech.Margin.Top, .01);
+        Assert.AreEqual(standing.Left + .03 * pet.CharacterBounds.Width, speech.Margin.Left, .01);
+        Assert.AreEqual("嗯？靠一会儿也好。", speech.Message);
+
+        pet.SetCharacter("black-haired");
+        Assert.AreEqual(pet.CharacterBounds, pet.SpeechAnchorBounds);
+    }
+
     private static RealtimePetFrame SyntheticFrame(string clip)
     {
         const int size = 16;
@@ -159,7 +184,9 @@ public sealed class RealtimePetTests
             int opaque = 0;
             for (int i = 3; i < idle.Pixels.Length; i += 4) if (idle.Pixels[i] > 32) opaque++;
             Assert.IsTrue(opaque > idle.Pixels.Length/120 && opaque < idle.Pixels.Length/6);
+            AssertCrownTouchesHat(idle);
             var held = GetFrame("highFiveHold");
+            AssertCrownTouchesHat(held);
             Assert.IsTrue(held.PalmY < idle.PalmY - .12, "The projected palm must move from the hip to the raised hand.");
             int x = (int)(held.PalmX*held.Image.PixelWidth), y = (int)(held.PalmY*held.Image.PixelHeight);
             Assert.IsTrue(x >= 0 && x < held.Image.PixelWidth && y >= 0 && y < held.Image.PixelHeight);
@@ -178,5 +205,14 @@ public sealed class RealtimePetTests
                 catch (UnauthorizedAccessException) { Thread.Sleep(100); }
             }
         }
+    }
+
+    private static void AssertCrownTouchesHat(RealtimePetFrame frame)
+    {
+        var crown = frame.Crown ?? throw new AssertFailedException("The rendered frame must report the cap position.");
+        int width = frame.Image.PixelWidth, height = frame.Image.PixelHeight;
+        int x = Math.Clamp((int)(crown.X * width), 0, width - 1);
+        int top = Enumerable.Range(0, height).First(y => frame.Pixels[(y*width + x)*4 + 3] > 32);
+        Assert.AreEqual(top, crown.Y * height, height * .025, "The bubble must point to the top of the rendered cap.");
     }
 }

@@ -21,25 +21,133 @@
         return stool;
     }
 
+    function createDesktopLighting(T,scene,rig) {
+        const key = new T.DirectionalLight();
+        const fill = new T.DirectionalLight();
+        const sky = new T.HemisphereLight();
+        scene.add(key,fill,sky);
+        const cloth = new Map();
+        rig.root.traverse(node => {
+            for (const m of [].concat(node.material || [])) {
+                if (m.isMToonMaterial && (/CLOTH|cap cloth/.test(m.name)) && !cloth.has(m))
+                    cloth.set(m,{shade:m.shadeColorFactor.clone(), sky:m.giEqualizationFactor});
+            }
+        });
+        let warm;
+        function setScene(id) {
+            // The sun catches the plaza roof from the upper left. The two neutral
+            // softboxes remain the default for transparent and user-supplied scenes.
+            const plaza = id === "tiananmen";
+            if (plaza === warm) return;
+            warm = plaza;
+            key.position.set(...(plaza ? [-4.15,3.65,2] : [-2,4,4]));
+            key.color.setHex(plaza ? 0xffdfbc : 0xffefde);
+            key.intensity = plaza ? 2.9 : 1.65;
+            fill.position.set(3,1.9,2.4);
+            fill.color.setHex(plaza ? 0xc0cedd : 0xe8edff);
+            fill.intensity = plaza ? .15 : .45;
+            sky.color.setHex(plaza ? 0xf9eddb : 0xfff3e8);
+            sky.groundColor.setHex(plaza ? 0x927b73 : 0xcfcbbc);
+            sky.intensity = plaza ? .65 : 1.44;
+            for (const [m,base] of cloth) {
+                m.shadeColorFactor.copy(base.shade).multiplyScalar(plaza ? .42 : 1);
+                m.giEqualizationFactor = plaza ? .25 : base.sky;
+            }
+        }
+        setScene("none");
+        return {setScene, key};
+    }
+
+    // Measure the actual shoe meshes once. The markers then travel with each
+    // foot bone, so pickup, seated and standing poses share the same projection.
+    function createFrameAnchors(T,rig,stool,camera) {
+        const p = new T.Vector3();
+        rig.root.updateMatrixWorld(true);
+        const bounds = [new T.Box3(),new T.Box3()];
+        const crownPoints = [];
+        const crownDirections = Array.from({length:9},(_,i) => new T.Vector3(
+            i === 8 ? 0 : .58*Math.cos(i*Math.PI/4),1,i === 8 ? 0 : .58*Math.sin(i*Math.PI/4)));
+        const scores = Array(9).fill(-Infinity);
+        rig.cap.traverse(mesh => {
+            if (!mesh.isMesh || ![].concat(mesh.material).some(m=>m.name==="Archive cap cloth")) return;
+            const vertices = mesh.geometry.getAttribute("position");
+            for (let i=0; i<vertices.count; i++) {
+                mesh.localToWorld(p.fromBufferAttribute(vertices,i));
+                crownDirections.forEach((axis,j) => {
+                    const score = p.dot(axis);
+                    if (score > scores[j]) { scores[j]=score; crownPoints[j]=p.clone(); }
+                });
+            }
+        });
+        for (const point of crownPoints) rig.cap.worldToLocal(point);
+        rig.root.traverse(mesh => {
+            if (!mesh.isSkinnedMesh || ![].concat(mesh.material).some(m=>m.name==="Shoes_01_CLOTH")) return;
+            const vertices = mesh.geometry.getAttribute("position");
+            for (let i=0; i<vertices.count; i++) {
+                mesh.localToWorld(mesh.getVertexPosition(i,p));
+                bounds[Number(p.x>0)].expandByPoint(p);
+            }
+        });
+        const feet = ["R","L"].map((side,i) => {
+            const foot = rig.root.getObjectByName("J_Bip_"+side+"_Foot");
+            const sole = bounds[i].getCenter(new T.Vector3());
+            sole.y = bounds[i].min.y;
+            return {foot,sole:foot.worldToLocal(sole)};
+        });
+        const torso = rig.root.getObjectByName("J_Bip_C_Spine");
+        const legs = stool.children.slice(1);
+        function projectFloor() {
+            p.y=0;
+            p.project(camera);
+            return [(1+p.x)/2,(1-p.y)/2];
+        }
+        return function anchors(lightDirection) {
+            let minY=1, minX=1, maxX=0;
+            for (const point of crownPoints) {
+                rig.cap.localToWorld(p.copy(point)).project(camera);
+                minY=Math.min(minY,(1-p.y)/2);
+                minX=Math.min(minX,(1+p.x)/2);
+                maxX=Math.max(maxX,(1+p.x)/2);
+            }
+            const footPoints = feet.map(({foot,sole}) => {
+                foot.localToWorld(p.copy(sole));
+                const lift=Math.max(0,p.y);
+                return [...projectFloor(),lift];
+            });
+            const stoolPoints = stool.visible && stool.scale.y>.98 ? legs.map(leg => {
+                leg.localToWorld(p.set(0,-.3,0));
+                return projectFloor();
+            }) : [];
+            torso.getWorldPosition(p);
+            p.addScaledVector(lightDirection,-p.y/lightDirection.y);
+            return {crownX:(minX+maxX)/2,crownY:minY,ground:{feet:footPoints,stool:stoolPoints,cast:projectFloor()}};
+        };
+    }
+
     async function start() {
         const T = window.THREE;
         const rig = await window.StudyPet3D.createCharacter(T);
         const renderer = new T.WebGLRenderer({alpha:true, antialias:true, powerPreference:"low-power"});
-        renderer.setSize(256,256,false);
+        // Resolve subpixel eyes, seams and hat edges before sending the compact
+        // 256px frame. The WPF bitmap, hit mask and bridge traffic stay at 256px.
+        renderer.setSize(512,512,false);
         renderer.setClearColor(0,0);
         const canvas = renderer.domElement;
         document.body.appendChild(canvas);
+        const frameCanvas = document.createElement("canvas");
+        frameCanvas.width = frameCanvas.height = 256;
+        const frameContext = frameCanvas.getContext("2d");
+        frameContext.imageSmoothingQuality = "high";
+        frameContext.globalCompositeOperation = "copy";
         const scene = new T.Scene();
         const camera = new T.OrthographicCamera(-1.51,1.51,1.51,-1.51,.1,24);
         camera.position.set(.95,2.18,6.9);
         camera.lookAt(0,1.35,.18);
         camera.updateMatrixWorld();
-        const key = new T.DirectionalLight(0xffefde,1.65);
-        key.position.set(-2,4,4);
-        const fill = new T.DirectionalLight(0xe8edff,.45);
-        fill.position.set(2,1.9,2);
         const stool = createStool(T);
-        scene.add(rig.root,stool,key,fill,new T.HemisphereLight(0xfff3e8,0xcfcbbc,1.44));
+        scene.add(rig.root,stool);
+        const lighting = createDesktopLighting(T,scene,rig);
+        const anchors = createFrameAnchors(T,rig,stool,camera);
 
         const pose = {
             time:0, sit:0, reading:0, pause:0, highFive:0, contact:0, prepare:0, recoil:0,
@@ -142,13 +250,14 @@
                 updatePose(now,dt);
                 renderer.render(scene,camera);
                 rig.palm.getWorldPosition(palm).project(camera);
-                const image = canvas.toDataURL("image/png");
+                frameContext.drawImage(canvas,0,0,256,256);
+                const image = frameCanvas.toDataURL("image/png");
                 const still = clip === "idle" || clip === "readLoop" || clip === "readPaused" ||
                     clip === "sleepLoop" || clip === "highFiveHold";
                 const transitioning = pose.time < .8 || now-began < 850 || pageTurning || settling !== 0;
                 nextFrame = now + 1000/(pose.reducedMotion || (still && !transitioning) ? 8 : 24);
                 waitingForHost = true;
-                bridge.postMessage({type:"frame",clip,image:image.slice("data:image/png;base64,".length),
+                bridge.postMessage({type:"frame",clip,...anchors(lighting.key.position),image:image.slice("data:image/png;base64,".length),
                     palmX:clamp((1+palm.x)/2,0,1),palmY:clamp((1-palm.y)/2,0,1)});
             } catch { fail(); }
         }
@@ -161,6 +270,7 @@
                 return;
             }
             if (typeof message.reducedMotion === "boolean") pose.reducedMotion = message.reducedMotion;
+            if (typeof message.scene === "string") lighting.setScene(message.scene);
             if (Number.isFinite(message.lookX)) pointerX = clamp(message.lookX,-1,1);
             if (Number.isFinite(message.lookY)) pointerY = clamp(message.lookY,-1,1);
             if (Number.isFinite(message.durationMs)) seconds = Math.max(.001,message.durationMs/1000);

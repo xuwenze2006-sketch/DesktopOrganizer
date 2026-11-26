@@ -7,10 +7,27 @@ public sealed partial class DesktopPetWidget
     private bool _rendererFailed;
     private bool _firstFrameDrawn;
     private double _lookX, _lookY;
+    private Point? _lastNotifiedCrown;
 
     private bool UsesRealtime => _characterId == DesktopPetCatalog.RealtimePartnerId;
     internal event Action? RealtimePalmPresented;
     internal event Action<string>? RealtimeStatus;
+    internal event Action? SpeechAnchorChanged;
+
+    internal Rect SpeechAnchorBounds
+    {
+        get
+        {
+            var body = CharacterBounds;
+            if (_renderedFrame?.Crown is not { } projected) return body;
+            var motion = CharacterMotionTransform;
+            var crown = motion.Transform(new Point(body.Left + projected.X * body.Width,
+                body.Top + projected.Y * body.Height));
+            double bottom = motion.Transform(new Point(body.Left + body.Width / 2, body.Bottom)).Y;
+            // The existing placement code uses the top centre above the character and the feet below it.
+            return new Rect(crown.X - body.Width / 2, crown.Y, body.Width, Math.Max(1, bottom - crown.Y));
+        }
+    }
 
     private void ReleaseRenderer()
     {
@@ -20,6 +37,11 @@ public sealed partial class DesktopPetWidget
         _lookX = _lookY = 0;
         _rendererFailed = false;
         _firstFrameDrawn = false;
+        if (_lastNotifiedCrown.HasValue)
+        {
+            _lastNotifiedCrown = null;
+            SpeechAnchorChanged?.Invoke();
+        }
     }
 
     private void UpdateRealtimeRenderer()
@@ -49,6 +71,14 @@ public sealed partial class DesktopPetWidget
         _renderedFrame = frame;
         InvalidateVisual();
         if (first) UpdateTimer();
+        var bounds = SpeechAnchorBounds;
+        var crown = new Point(bounds.Left + bounds.Width / 2, bounds.Top);
+        // Ignore breathing and subpixel settling; follow meaningful motion without chasing every frame.
+        if (_lastNotifiedCrown is not { } previous || (crown - previous).LengthSquared >= 4)
+        {
+            _lastNotifiedCrown = crown;
+            SpeechAnchorChanged?.Invoke();
+        }
         if (!palmWasShown && IsAwaitingHighFive) RealtimePalmPresented?.Invoke();
     }
 
@@ -73,7 +103,8 @@ public sealed partial class DesktopPetWidget
             FocusCountdownState.Paused => "paused",
             _ => "idle"
         };
-        _renderer.SetPose(_clipName, !CompanionMotionEnabled, _lookX, _lookY, RealtimeClipDuration, study);
+        _renderer.SetPose(_clipName, !CompanionMotionEnabled, _lookX, _lookY, RealtimeClipDuration, study,
+            SceneEnabled ? SceneId : "none");
     }
 
     protected override void OnMouseMove(MouseEventArgs e)

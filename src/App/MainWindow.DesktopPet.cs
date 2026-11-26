@@ -13,6 +13,7 @@ namespace DesktopOrganizer
         private void InitializeDesktopPet()
         {
             DesktopPet.RealtimeStatus += message => _diagnostics.Log(message);
+            DesktopPet.SpeechAnchorChanged += RepositionPetSpeech;
             DesktopPet.SetCharacter(_appLayout.DesktopPet.CharacterId);
             ApplyDesktopPetComposition();
             DesktopPet.SetSceneEnabled(_appLayout.DesktopPet.ShowScene);
@@ -53,7 +54,7 @@ namespace DesktopOrganizer
             PetSpeech.Dismiss();
             CompleteDesktopPetDrag(commit: false);
             Point characterPosition = GetDesktopPetPosition() +
-                DesktopPetWidget.GetCharacterOffset(DesktopPet.CharacterId, DesktopPet.SceneEnabled);
+                DesktopPetWidget.GetCharacterOffset(DesktopPet.CharacterId, DesktopPet.SceneEnabled, DesktopPet.SceneId);
             string normalized = DesktopPetWidget.NormalizeCharacterId(id);
             _appLayout.DesktopPet.CharacterId = normalized;
             _appLayout.DesktopPet.ShowScene = scene;
@@ -61,7 +62,7 @@ namespace DesktopOrganizer
             DesktopPet.SetCharacter(normalized);
             ApplyDesktopPetComposition();
             DesktopPet.SetSceneEnabled(scene);
-            Vector offset = DesktopPetWidget.GetCharacterOffset(normalized, scene);
+            Vector offset = DesktopPetWidget.GetCharacterOffset(normalized, scene, DesktopPet.SceneId);
             SetDesktopPetPosition(characterPosition.X - offset.X, characterPosition.Y - offset.Y, updateLayout: true);
             DesktopPetToggle.IsChecked = visible;
             UpdateDesktopPetDescription();
@@ -102,10 +103,10 @@ namespace DesktopOrganizer
             if (_appLayout.DesktopPet.ShowScene == enabled) return;
             CompleteDesktopPetDrag(commit: false);
             Point characterPosition = GetDesktopPetPosition() +
-                DesktopPetWidget.GetCharacterOffset(DesktopPet.CharacterId, DesktopPet.SceneEnabled);
+                DesktopPetWidget.GetCharacterOffset(DesktopPet.CharacterId, DesktopPet.SceneEnabled, DesktopPet.SceneId);
             _appLayout.DesktopPet.ShowScene = enabled;
             DesktopPet.SetSceneEnabled(enabled);
-            Vector offset = DesktopPetWidget.GetCharacterOffset(DesktopPet.CharacterId, enabled);
+            Vector offset = DesktopPetWidget.GetCharacterOffset(DesktopPet.CharacterId, enabled, DesktopPet.SceneId);
             SetDesktopPetPosition(characterPosition.X - offset.X, characterPosition.Y - offset.Y, updateLayout: true);
             UpdateDesktopPetDescription();
             SaveLayout();
@@ -203,9 +204,8 @@ namespace DesktopOrganizer
             ShowPetSpeech(CurrentPetPersonality.Wake());
         }
 
-        private Rect GetPetCharacterOnDesktop()
+        private Rect GetPetCharacterOnDesktop(Rect bounds)
         {
-            var bounds = DesktopPet.CharacterBounds;
             var position = GetDesktopPetPosition();
             bounds.Offset(position.X, position.Y);
             return bounds;
@@ -215,7 +215,7 @@ namespace DesktopOrganizer
         {
             if (_isClosing || !DesktopPet.IsVisible || _isDesktopPetDragging ||
                 _studyChat is { IsBubbleMode: true, IsVisible: true }) return;
-            var character = GetPetCharacterOnDesktop();
+            var character = GetPetCharacterOnDesktop(DesktopPet.SpeechAnchorBounds);
             PetSpeech.Present(text, character, _desktopGeometry.FindMonitorForRect(character).WorkArea);
         }
 
@@ -226,7 +226,7 @@ namespace DesktopOrganizer
             if (_studyChat is { IsBubbleMode: true, IsVisible: true } chat)
                 PlacePetChatBubble(chat);
             if (PetSpeech?.Visibility != Visibility.Visible) return;
-            var character = GetPetCharacterOnDesktop();
+            var character = GetPetCharacterOnDesktop(DesktopPet.SpeechAnchorBounds);
             PetSpeech.Reposition(character, _desktopGeometry.FindMonitorForRect(character).WorkArea);
         }
 

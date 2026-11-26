@@ -45,6 +45,7 @@ namespace DesktopOrganizer
         internal bool AnimationRunning => _timer.IsEnabled;
         internal bool SceneEnabled { get; private set; }
         private string? _sceneId;
+        private ImageBrush? _groundMask;
         private double _characterScale = 1, _shiftX, _shiftY;
         internal string SceneId => DesktopPetScene.ResolveId(_sceneId, _characterId);
         internal void SetComposition(string? sceneId, double scale = 1, double x = 0, double y = 0)
@@ -53,6 +54,7 @@ namespace DesktopOrganizer
             _characterScale = double.IsFinite(scale) ? Math.Clamp(scale, .5, 1.6) : 1;
             _shiftX = double.IsFinite(x) ? Math.Clamp(x, -240, 240) : 0;
             _shiftY = double.IsFinite(y) ? Math.Clamp(y, -240, 240) : 0;
+            SendRealtimePose();
             InvalidateVisual();
         }
         internal VPetAnimation.Frame CurrentVPetFrame => _fallFrame ?? VPetAnimation.GetClip(_characterId, _clipName).Frames[_step];
@@ -68,7 +70,9 @@ namespace DesktopOrganizer
                     motion.ScaleAt(1, 1 - .06 * NodDepth[_nodStep], body.X + body.Width / 2, body.Bottom);
                     return motion;
                 }
-                if (_fallFrame is null) return motion;
+                // The live rig already lowers its feet when released. The extra
+                // downwards translation belongs to the flat sprite animation.
+                if (_fallFrame is null || _renderedFrame is not null) return motion;
                 Rect bounds = CharacterBounds;
                 double progress = (double)_step / (FallMilliseconds.Length - 1);
                 double distance = progress * progress;
@@ -82,13 +86,19 @@ namespace DesktopOrganizer
         internal static double GetCharacterSize(string? id) => NormalizeCharacterId(id) == DesktopPetCatalog.SunsetDuoId
             ? DesktopPetScene.Size : NormalizeCharacterId(id) != CatCharacterId ? 168 : WidgetSize;
         internal static double GetWidgetSize(string? id, bool scene) => scene ? DesktopPetScene.Size : GetCharacterSize(id);
-        internal static Vector GetCharacterOffset(string? id, bool scene) => !scene || NormalizeCharacterId(id) == DesktopPetCatalog.SunsetDuoId ? new Vector()
-            : NormalizeCharacterId(id) != CatCharacterId ? new Vector(168, 137) : new Vector(196, 192);
+        internal static Vector GetCharacterOffset(string? id, bool scene, string? sceneId = null) =>
+            !scene ? default : NormalizeCharacterId(id) switch
+            {
+                DesktopPetCatalog.SunsetDuoId => default,
+                CatCharacterId => new Vector(196, 192),
+                DesktopPetCatalog.RealtimePartnerId when sceneId == "tiananmen" => new Vector(168, 124),
+                _ => new Vector(168, 137)
+            };
         internal Rect CharacterBounds
         {
             get
             {
-                Vector offset = GetCharacterOffset(_characterId, SceneEnabled);
+                Vector offset = GetCharacterOffset(_characterId, SceneEnabled, SceneId);
                 double size = GetCharacterSize(_characterId);
                 if (SceneEnabled)
                 {
@@ -107,6 +117,7 @@ namespace DesktopOrganizer
             if (SceneEnabled == enabled) return;
             SceneEnabled = enabled;
             Width = Height = GetWidgetSize(_characterId, enabled);
+            SendRealtimePose();
             InvalidateVisual();
         }
 
@@ -437,8 +448,20 @@ namespace DesktopOrganizer
             if (!_active) return;
             if (SceneEnabled)
             {
-                drawingContext.DrawImage(DesktopPetScene.GetBackground(SceneId).Image, new Rect(RenderSize));
-                if (!IsSunsetDuo && _sceneId is null && _characterScale == 1 && _shiftX == 0 && _shiftY == 0)
+                var scene = SceneId;
+                var image = DesktopPetScene.GetBackground(scene).Image;
+                var stage = new Rect(RenderSize);
+                drawingContext.DrawImage(image, stage);
+                if (_renderedFrame?.Ground is { } ground && scene is "tiananmen" or "tree-grass" or "sunset")
+                {
+                    if (_groundMask?.ImageSource != image || _groundMask.Viewport != stage)
+                    {
+                        _groundMask = new ImageBrush(image) { ViewportUnits = BrushMappingMode.Absolute, Viewport = stage };
+                        _groundMask.Freeze();
+                    }
+                    ground.Draw(drawingContext, CharacterBounds, RenderSize, scene, _groundMask);
+                }
+                else if (_renderedFrame is null && !IsSunsetDuo && _sceneId is null && _characterScale == 1 && _shiftX == 0 && _shiftY == 0)
                 {
                     double xScale = RenderSize.Width / DesktopPetScene.Size;
                     double yScale = RenderSize.Height / DesktopPetScene.Size;

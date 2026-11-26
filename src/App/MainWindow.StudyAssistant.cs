@@ -201,14 +201,14 @@ public partial class MainWindow
 
     private void PlacePetChatBubble(StudyPetChatWindow chat)
     {
-        var character = GetPetCharacterOnDesktop();
+        var character = GetPetCharacterOnDesktop(DesktopPet.SpeechAnchorBounds);
         _bubbleToolbarBounds = GetBubbleToolbarBounds();
         PetChatBubblePlacement.Place(chat, this, character, _desktopGeometry.FindMonitorForRect(character), _bubbleToolbarBounds);
     }
 
     private void PlaceFullPetChat(StudyPetChatWindow chat)
     {
-        var character = GetPetCharacterOnDesktop();
+        var character = GetPetCharacterOnDesktop(DesktopPet.CharacterBounds);
         var work = _desktopGeometry.FindMonitorForRect(character).WorkArea;
         double right = work.Right - character.Right;
         double left = character.Left - work.Left;

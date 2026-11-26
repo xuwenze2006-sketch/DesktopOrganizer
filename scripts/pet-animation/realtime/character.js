@@ -40,7 +40,7 @@
         const wristX = vec(), wristY = vec(), wristZ = vec(), palmNormal = vec(), fingerDir = vec();
         const handBasis = new T.Matrix4(), desiredRest = new T.Quaternion();
         const desiredRead = new T.Quaternion(), desiredWave = new T.Quaternion();
-        const desiredTurn = new T.Quaternion();
+        const desiredTurn = new T.Quaternion(), desiredCarry = new T.Quaternion();
         const pageEdge = vec(), grip = vec(), padOffset = vec(), outsideCover = vec();
         const identity = new T.Quaternion();
         function bodyPoint(node, out) {
@@ -217,13 +217,20 @@
                 // A napping companion rests both hands on her lap. While carried
                 // she balances herself, then brings both arms overhead to stretch.
                 target.lerp(hint.set(s*.085,restHip.y+.011,.155),resting);
-                target.lerp(hint.set(s*.305,restHip.y+.115,.091),carried);
+                // A lifted partner draws her elbows in and steadies herself with
+                // one forearm. Keep the wrists in line with the lifted forearms.
+                target.lerp(hint.set(s*(s>0 ? .24 : .215),restHip.y+(s>0 ? .115 : .048),
+                    s>0 ? .164 : .108),carried);
                 target.lerp(hint.set(s*.235,headCenter.y+.093,.091),stretch);
                 const elbowWidth = mix(.25,.62,Math.max(reading,wave)) + (s > 0 ? .52*prepare+.30*recoil : 0);
                 pointChain(arm,target,hint.set(s*elbowWidth,-.91,-.35));
                 handOrientation(s,fingerDir.set(s*(.035+.22*recoil),1,-.03-.35*recoil),
                     palmNormal.set(.25-.28*recoil,.025+.26*recoil,1),desiredWave);
                 rotation.copy(desiredRest).slerp(desiredRead,reading).slerp(desiredWave,wave);
+                if (carried > 0) {
+                    handOrientation(s,fingerDir.set(s*.06,-.76,.65),palmNormal.set(-s,-.16,.22),desiredCarry);
+                    rotation.slerp(desiredCarry,carried);
+                }
                 if (stretch > 0) rotation.slerp(desiredWave,stretch);
                 setWorldRotation(arm.end,rotation);
             }

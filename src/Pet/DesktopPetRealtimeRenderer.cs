@@ -3,7 +3,11 @@ using Microsoft.Web.WebView2.Core;
 
 namespace DesktopOrganizer;
 
-internal sealed record RealtimePetFrame(BitmapSource Image, byte[] Pixels, double PalmX, double PalmY, string Clip);
+internal sealed record RealtimePetFrame(BitmapSource Image, byte[] Pixels, double PalmX, double PalmY, string Clip)
+{
+    internal Point? Crown { get; init; }
+    internal RealtimePetGround? Ground { get; init; }
+}
 
 // The browser draws offscreen. WPF composites its transparent frames with the desktop
 // scene and uses those same pixels for hit testing, so the browser never takes input.
@@ -19,8 +23,8 @@ internal sealed class DesktopPetRealtimeRenderer : IDisposable
     private CoreWebView2Controller? _controller;
     private CoreWebView2? _browser;
     private bool _ready, _decoding, _disposed;
-    private Pose _pose = new("idle", false, 0, 0, 0, "idle");
-    private sealed record Pose(string Clip, bool ReducedMotion, double LookX, double LookY, int DurationMs, string Study);
+    private Pose _pose = new("idle", false, 0, 0, 0, "idle", "none");
+    private sealed record Pose(string Clip, bool ReducedMotion, double LookX, double LookY, int DurationMs, string Study, string Scene);
 
     internal DesktopPetRealtimeRenderer(IntPtr parentWindow, Action<RealtimePetFrame> onFrame, Action onFailure)
     {
@@ -87,11 +91,12 @@ internal sealed class DesktopPetRealtimeRenderer : IDisposable
         catch (Exception e) { Fail(e.Message); }
     }
 
-    internal void SetPose(string clip, bool reducedMotion, double lookX, double lookY, int durationMs = 0, string study = "idle")
+    internal void SetPose(string clip, bool reducedMotion, double lookX, double lookY, int durationMs = 0,
+        string study = "idle", string scene = "none")
     {
         if (_disposed) return;
         static double Look(double value) => double.IsFinite(value) ? Math.Round(Math.Clamp(value, -1, 1), 2) : 0;
-        var next = new Pose(clip, reducedMotion, Look(lookX), Look(lookY), Math.Max(0, durationMs), study);
+        var next = new Pose(clip, reducedMotion, Look(lookX), Look(lookY), Math.Max(0, durationMs), study, scene);
         if (_pose == next) return;
         _pose = next;
         if (_ready) SendPose();
@@ -104,7 +109,7 @@ internal sealed class DesktopPetRealtimeRenderer : IDisposable
             _browser?.PostWebMessageAsJson(JsonSerializer.Serialize(new
             {
                 clip = _pose.Clip, reducedMotion = _pose.ReducedMotion, lookX = _pose.LookX, lookY = _pose.LookY,
-                durationMs = _pose.DurationMs, study = _pose.Study, active = true
+                durationMs = _pose.DurationMs, study = _pose.Study, scene = _pose.Scene, active = true
             }));
         }
         catch (Exception e) { Fail(e.Message); }
@@ -137,7 +142,9 @@ internal sealed class DesktopPetRealtimeRenderer : IDisposable
                 _decoding = true;
                 var image = root.GetProperty("image").GetString() ?? "";
                 double palmX = root.GetProperty("palmX").GetDouble(), palmY = root.GetProperty("palmY").GetDouble();
-                var frame = await Task.Run(() => DecodeFrame(image, palmX, palmY, clip)).ConfigureAwait(false);
+                var crown = new Point(root.GetProperty("crownX").GetDouble(), root.GetProperty("crownY").GetDouble());
+                var ground = RealtimePetGround.Read(root);
+                var frame = await Task.Run(() => DecodeFrame(image, palmX, palmY, clip, crown, ground)).ConfigureAwait(false);
                 await _dispatcher.InvokeAsync(() =>
                 {
                     _decoding = false;
@@ -156,9 +163,11 @@ internal sealed class DesktopPetRealtimeRenderer : IDisposable
         catch (Exception error) { Fail(error.Message); }
     }
 
-    private static RealtimePetFrame DecodeFrame(string encoded, double palmX, double palmY, string clip)
+    private static RealtimePetFrame DecodeFrame(string encoded, double palmX, double palmY, string clip,
+        Point crown, RealtimePetGround? ground)
     {
-        if (encoded.Length > 2 * 1024 * 1024 || !double.IsFinite(palmX) || !double.IsFinite(palmY))
+        if (encoded.Length > 2 * 1024 * 1024 || !double.IsFinite(palmX) || !double.IsFinite(palmY) ||
+            !(crown.X >= 0 && crown.X <= 1 && crown.Y >= 0 && crown.Y <= 1))
             throw new InvalidDataException("无效的桌宠帧");
         byte[] png = Convert.FromBase64String(encoded);
         if (png.Length < 24 || BinaryPrimitives.ReadUInt64BigEndian(png) != 0x89504E470D0A1A0AUL ||
@@ -173,7 +182,7 @@ internal sealed class DesktopPetRealtimeRenderer : IDisposable
         int stride = bitmap.PixelWidth * 4;
         var pixels = new byte[stride * bitmap.PixelHeight];
         bitmap.CopyPixels(pixels, stride, 0);
-        return new(bitmap, pixels, palmX, palmY, clip);
+        return new(bitmap, pixels, palmX, palmY, clip) { Crown = crown, Ground = ground };
     }
 
     private void Fail(string reason)
