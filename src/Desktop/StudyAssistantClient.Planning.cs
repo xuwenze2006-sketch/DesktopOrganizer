@@ -49,7 +49,7 @@ internal sealed partial class StudyAssistantClient
 
     private sealed record DraftPlan(StudyWindow[]? Windows = null, DraftBlock[]? Blocks = null,
         string[]? Unscheduled = null, string? Question = null, string? Assumption = null, DraftSegment[]? Segments = null,
-        StudyTimeChange? TimeChange = null);
+        StudyTimeChange? TimeChange = null, JsonElement Cue = default);
     private sealed record DraftBlock(string Title, int StartMinute, int Minutes, bool IsBreak,
         string? TaskId = null, string? Id = null);
     private sealed record PlanningInput(string Context, FocusTaskItem[] Candidates, FocusTaskItem[] Omitted,
@@ -72,7 +72,7 @@ internal sealed partial class StudyAssistantClient
             thinking = new { type = "disabled" }, max_tokens = 8192
         }, ReadCompletionAsync, token).ConfigureAwait(false);
         token.ThrowIfCancellationRequested();
-        return ReadDraft(result, current, locked, input, out _);
+        return ReadDraft(result, current, locked, input, out _, out _);
     }
 
     private PlanningInput PreparePlanning(string request, DailyStudyPlan current, IReadOnlyList<FocusTaskItem> tasks,
@@ -146,13 +146,14 @@ internal sealed partial class StudyAssistantClient
     }
 
     private static DailyStudyPlan ReadDraft(string result, DailyStudyPlan current, IReadOnlyList<StudyBlock> locked,
-        PlanningInput input, out bool compressed)
+        PlanningInput input, out bool compressed, out string? cue)
     {
         compressed = false;
         try
         {
             var draft = JsonSerializer.Deserialize<DraftPlan>(result, DraftFormat);
             if (draft is null) throw new JsonException();
+            cue = draft.Cue.ValueKind == JsonValueKind.String ? AllowedCue(draft.Cue.GetString()) : null;
             bool hasPlan = draft.Windows is not null || draft.Blocks is not null || draft.Segments is not null ||
                 draft.Unscheduled is not null || draft.Assumption is not null;
             if (draft.Question is { } question)
@@ -160,7 +161,7 @@ internal sealed partial class StudyAssistantClient
                 if (string.IsNullOrWhiteSpace(question) || question.Length > 240 || question.Any(char.IsControl) ||
                     hasPlan || draft.TimeChange is not null)
                     throw new InvalidDataException("学习助手返回的追问格式无效，请重新生成。");
-                throw new StudyPlanQuestionException(question.Trim());
+                throw new StudyPlanQuestionException(question.Trim(), cue);
             }
             if (draft.TimeChange is { } change)
             {

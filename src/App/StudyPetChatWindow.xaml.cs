@@ -355,16 +355,20 @@ public partial class StudyPetChatWindow : Window
                 }
                 if (string.IsNullOrWhiteSpace(answer)) throw new InvalidDataException("没有收到回复，请重试。");
                 RememberTurn(input, answer);
-                ShowReply(answer, reply, reaction);
+                ShowReply(answer, reply, reaction ?? result.Cue
+                    ?? (result.Draft is not null ? "think" : null));
             }
             else
             {
-                var reaction = StudyPetIntent.Reaction(input);
+                var reaction = StudyPetIntent.Reaction(input) ?? StudyPetIntent.EverydayCue(input);
                 var answer = reaction switch
                 {
                     "wave" => personality.Greeting(),
                     "rest" => personality.Goodnight(),
                     "touch" => personality.Encourage(),
+                    "listen" => personality.Listen(),
+                    "encourage" => personality.Encourage(),
+                    "celebrate" => personality.Celebrate(),
                     _ => throw new InvalidOperationException(personality.OfflineHelp())
                 };
                 ShowReply(answer, reaction: reaction);
@@ -383,7 +387,7 @@ public partial class StudyPetChatWindow : Window
             _awaitedQuestion = _study.PendingQuestion;
             string question = ex.Message + "\n可以直接补充，或发送「取消追问」继续聊天。";
             RememberTurn(input, question);
-            ShowReply(question, reply);
+            ShowReply(question, reply, ex.Cue ?? "think");
             if (MessageBoxInput.Text.Trim() == input) MessageBoxInput.Clear();
         }
         catch (Exception ex) when (IsExpected(ex))
@@ -520,4 +524,14 @@ internal static class StudyPetIntent
         if (text is "休息一下" or "去休息吧" or "晚安") return "rest";
         return text is "鼓励我" or "给我打气" or "摸摸头" or "夸夸我" ? "touch" : null;
     }
+
+    // Narrow offline replies for common statements. Longer or ambiguous messages
+    // stay in the normal conversation, and requests for an action keep priority.
+    internal static string? EverydayCue(string input) => input.Trim().TrimEnd('。', '！', '!') switch
+    {
+        "有点累" or "我有点累" or "今天有点累" or "我今天有点累" or "今天有点累了" or "我想歇会儿" => "listen",
+        "我学不进去" or "学不进去" or "我卡住了" or "这题好难" or "我想放弃了" => "encourage",
+        "我学会了" or "我终于学会了" or "我做到了" or "我写完作业了" or "我做出来了" => "celebrate",
+        _ => null
+    };
 }

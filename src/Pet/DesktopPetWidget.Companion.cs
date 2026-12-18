@@ -51,9 +51,11 @@ public sealed partial class DesktopPetWidget
                 break;
             case FocusCountdownState.Paused:
                 RequestClip("readPaused");
+                if (UsesRealtime) ShowExpression("listen");
                 break;
             default:
                 if (hadBook) RequestClip(animate ? "readClose" : "idle");
+                if (UsesRealtime && hadBook && next == FocusCountdownState.Completed) ShowExpression("celebrate");
                 break;
         }
     }
@@ -62,6 +64,7 @@ public sealed partial class DesktopPetWidget
     {
         if (!SupportsStudyCompanion || !_active || !IsVisible || _dragging || _fallFrame is not null) return false;
         if (_highFiveInvited) return true;
+        _pendingExpression = null;
         _highFiveInvited = true;
         _highFiveTemperament = temperament;
         if (CompanionMotionEnabled) RequestClip(temperament == PetTemperament.Playful ? "highFivePlayfulRaise" : "highFiveRaise");

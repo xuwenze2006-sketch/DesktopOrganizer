@@ -141,6 +141,7 @@ namespace DesktopOrganizer
             Unloaded += (_, _) => ReleaseRenderer();
             IsVisibleChanged += (_, _) =>
             {
+                if (!IsVisible) _pendingExpression = null;
                 if (!IsVisible && (_highFiveInvited || IsCompanionClip(_clipName))) ResetIdle();
                 else if (IsVisible && _active && _clipName == "idle" && StudyRestPose != "idle") StartClip(StudyRestPose);
                 else UpdateTimer();
@@ -157,6 +158,7 @@ namespace DesktopOrganizer
 
         private void ResetIdle()
         {
+            _pendingExpression = null;
             DismissHighFive();
             _stretchAfterClose = false;
             _fallFrame = null;
@@ -179,6 +181,7 @@ namespace DesktopOrganizer
         {
             if (_dragging == dragging) return;
             _dragging = dragging;
+            _pendingExpression = null;
             DismissHighFive();
             _stretchAfterClose = false;
             ResetInteractionPacing();
@@ -369,6 +372,7 @@ namespace DesktopOrganizer
 
         private void RequestClip(string name)
         {
+            _pendingExpression = null;
             if (!IsHighFiveClip(name)) DismissHighFive();
             ResetInteractionPacing();
             bool custom = _characterId.StartsWith("user-", StringComparison.Ordinal);
@@ -429,6 +433,12 @@ namespace DesktopOrganizer
             _clipName = name;
             _step = 0;
             if (name == "idle") _idleMilliseconds = 0;
+            if (_pendingExpression is { } cue && AllowsExpression)
+            {
+                _pendingExpression = null;
+                _expression = cue;
+                _expressionSequence++;
+            }
             InvalidateVisual();
             UpdateTimer();
         }

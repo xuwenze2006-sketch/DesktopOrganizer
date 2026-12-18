@@ -69,7 +69,8 @@ public partial class MainWindow
             case "wave": DesktopPet.Wave(); break;
             case "touch": DesktopPet.ReactToTouch(); break;
             case "rest": DesktopPet.Rest(); break;
-            case "reply": DesktopPet.Reply(); break;
+            case "reply" when DesktopPet.CharacterId != DesktopPetCatalog.RealtimePartnerId: DesktopPet.Reply(); break;
+            case "listen" or "encourage" or "celebrate" or "think": DesktopPet.ShowExpression(action); break;
         }
     }
 

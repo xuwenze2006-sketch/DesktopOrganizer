@@ -24,7 +24,8 @@ internal sealed class DesktopPetRealtimeRenderer : IDisposable
     private CoreWebView2? _browser;
     private bool _ready, _decoding, _disposed;
     private Pose _pose = new("idle", false, 0, 0, 0, "idle", "none");
-    private sealed record Pose(string Clip, bool ReducedMotion, double LookX, double LookY, int DurationMs, string Study, string Scene);
+    private sealed record Pose(string Clip, bool ReducedMotion, double LookX, double LookY, int DurationMs,
+        string Study, string Scene, string? Cue = null, long CueSequence = 0);
 
     internal DesktopPetRealtimeRenderer(IntPtr parentWindow, Action<RealtimePetFrame> onFrame, Action onFailure)
     {
@@ -92,11 +93,11 @@ internal sealed class DesktopPetRealtimeRenderer : IDisposable
     }
 
     internal void SetPose(string clip, bool reducedMotion, double lookX, double lookY, int durationMs = 0,
-        string study = "idle", string scene = "none")
+        string study = "idle", string scene = "none", string? cue = null, long cueSequence = 0)
     {
         if (_disposed) return;
         static double Look(double value) => double.IsFinite(value) ? Math.Round(Math.Clamp(value, -1, 1), 2) : 0;
-        var next = new Pose(clip, reducedMotion, Look(lookX), Look(lookY), Math.Max(0, durationMs), study, scene);
+        var next = new Pose(clip, reducedMotion, Look(lookX), Look(lookY), Math.Max(0, durationMs), study, scene, cue, cueSequence);
         if (_pose == next) return;
         _pose = next;
         if (_ready) SendPose();
@@ -109,7 +110,8 @@ internal sealed class DesktopPetRealtimeRenderer : IDisposable
             _browser?.PostWebMessageAsJson(JsonSerializer.Serialize(new
             {
                 clip = _pose.Clip, reducedMotion = _pose.ReducedMotion, lookX = _pose.LookX, lookY = _pose.LookY,
-                durationMs = _pose.DurationMs, study = _pose.Study, scene = _pose.Scene, active = true
+                durationMs = _pose.DurationMs, study = _pose.Study, scene = _pose.Scene, active = true,
+                cue = _pose.Cue, cueSequence = _pose.CueSequence
             }));
         }
         catch (Exception e) { Fail(e.Message); }

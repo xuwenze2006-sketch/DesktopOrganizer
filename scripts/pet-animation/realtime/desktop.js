@@ -177,10 +177,12 @@
         const lighting = createDesktopLighting(T,scene,rig);
         const anchors = createFrameAnchors(T,rig,stool,camera);
 
+        const cueSeconds = new Map([["listen",1.9],["think",2.2],["encourage",2.25],["celebrate",2.05]]);
         const pose = {
             time:0, sit:0, reading:0, pause:0, highFive:0, contact:0, prepare:0, recoil:0,
             palmOpen:0, lookX:0, lookY:0, reachX:0, reachY:0, page:0, reducedMotion:false,
-            resting:0, carried:0, stretch:0, petted:0
+            resting:0, carried:0, stretch:0, petted:0,
+            listen:0, think:0, encourage:0, celebrate:0, nod:0
         };
         const palm = new T.Vector3();
         const {smoothstep, lerp, damp, clamp} = T.MathUtils;
@@ -190,6 +192,7 @@
         let active = false, failed = false, waitingForHost = false;
         let showCast = false;
         let timer = null, lastFrame = null, nextFrame = 0;
+        let cue = null, cueSequence = 0, cueBegan = 0;
 
         function updatePose(now, dt) {
             const age = Math.max(0,(now-began)/1000);
@@ -244,6 +247,15 @@
             const following = !holdingBook || greeting || clip === "readPaused";
             aim("lookX",following ? pointerX : 0,5);
             aim("lookY",following ? pointerY : 0,5);
+            // A single reply may span many host poses. Shape one attack and release
+            // from the cue timestamp, independent of reading loops and head tracking.
+            const cueAge = Math.max(0,(now-cueBegan)/1000);
+            const duration = cueSeconds.get(cue) || 0;
+            if (cueAge >= duration) cue = null;
+            const envelope = smoothstep(cueAge,0,.3)*(1-smoothstep(cueAge,duration-.55,duration));
+            for (const key of cueSeconds.keys()) aim(key,key === cue ? envelope : 0,12);
+            const nod = cue === "listen" || cue === "encourage";
+            aim("nod",!reduced && nod ? smoothstep(cueAge,.30,.58)*(1-smoothstep(cueAge,.58,.97)) : 0,20);
             // Freeze the offered target at impact even if the pointer moves away.
             if (!hit) {
                 aim("reachX",wave && !reduced ? Math.sin(age*13)*.8 : greeting ? pointerX : 0,9);
@@ -285,7 +297,7 @@
                 const image = frameCanvas.toDataURL("image/png");
                 const still = clip === "idle" || clip === "readLoop" || clip === "readPaused" ||
                     clip === "sleepLoop" || clip === "highFiveHold";
-                const transitioning = pose.time < .8 || now-began < 850 || pageTurning || settling !== 0 || shifting;
+                const transitioning = cue !== null || pose.time < .8 || now-began < 850 || pageTurning || settling !== 0 || shifting;
                 nextFrame = now + 1000/(pose.reducedMotion || (still && !transitioning) ? 8 : 24);
                 waitingForHost = true;
                 bridge.postMessage({type:"frame",clip,...anchors(lighting.key.position,showCast),image:image.slice("data:image/png;base64,".length),
@@ -320,6 +332,17 @@
                 cancelFrame();
             }
             if (["reading","paused","idle"].includes(message.study)) study = message.study;
+            // A new explicit gesture owns the body, even if the host sends another
+            // pointer update carrying the same chat cue a frame later.
+            const allowsCue = clip === "idle" || clip === "stretch" || clip.startsWith("read");
+            if (!allowsCue || message.active === false) cue = null;
+            if (Number.isSafeInteger(message.cueSequence) && message.cueSequence > cueSequence) {
+                cueSequence = message.cueSequence;
+                cue = allowsCue && message.active !== false && cueSeconds.has(message.cue) ? message.cue : null;
+                cueBegan = performance.now();
+                nextFrame = 0;
+                cancelFrame();
+            }
             if ((pose.reducedMotion || !["readLoop","readTurn","readPaused"].includes(clip)) && pageTurning) {
                 pageTurning = false;
                 if (pose.page > 0) settling = pose.page < .5 ? -1 : 1;

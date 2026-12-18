@@ -2,7 +2,10 @@ namespace DesktopOrganizer;
 
 internal sealed record StudyPlanClarification(string Request, string Question);
 
-internal sealed class StudyPlanQuestionException(string question) : InvalidOperationException(question);
+internal sealed class StudyPlanQuestionException(string question, string? cue = null) : InvalidOperationException(question)
+{
+    internal string? Cue { get; } = cue;
+}
 
 internal sealed record StudyRecommendation(DateOnly Date, StudyBlock? Block, int Minutes, bool IsCurrent, int MissedStudyCount)
 {

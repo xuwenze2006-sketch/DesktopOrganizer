@@ -15,6 +15,8 @@ internal sealed record PetPersonality(PetTemperament Temperament, string Descrip
 
     internal string Greeting() => Say("你来啦，坐我旁边吧。", "哎，刚好！我这儿空着一个搭子位。", "我在。今天想从哪件事开始？");
     internal string Goodnight() => Say("去休息吧，回来再聊。", "我也收工啦，梦里见！", "今天先收工。好好休息。");
+    internal string Listen() => Say("嗯，我听着。先把书放一放，歇口气吧。", "那咱们先松松肩，喘口气再说。", "先休息一会儿。准备好了，再选一件小事开始。");
+    internal string Celebrate() => Say("真替你高兴。刚才是哪一步让你一下想明白了？", "耶，拿下！刚才哪一步最漂亮？", "做到了。记住刚才奏效的那一步，下次还能用。");
     internal string Encourage() => Say("挑个最容易下手的地方吧，我陪你开个头。",
         "要不先写第一行？空白页就算被我们攻下了。", "把眼前这件事拆小一点。先做第一步就好。");
     internal string OfflineHelp() => Say("我在呢。现在可以陪你「抽休息签」或「猜拳」。",

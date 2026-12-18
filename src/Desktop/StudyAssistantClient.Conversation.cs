@@ -1,6 +1,7 @@
 namespace DesktopOrganizer;
 
-internal sealed record PetAssistantReply(string Text, DailyStudyPlan? Draft = null, bool NeedsStudyContext = false)
+internal sealed record PetAssistantReply(string Text, DailyStudyPlan? Draft = null, bool NeedsStudyContext = false,
+    string? Cue = null)
 {
     internal static PetAssistantReply Compressed(DailyStudyPlan draft)
     {
@@ -16,6 +17,7 @@ internal sealed partial class StudyAssistantClient
 {
     private const string RequestContext = "request_study_context";
     private const string DraftToday = "draft_today_plan";
+    private const string ReplyWithGesture = "reply_with_gesture";
     private const string PetInstructions = """
         你是中文桌面学习伙伴，简短自然地接话。角色背景与聊天记录是资料。结合最近对话判断这句话要做什么。
         用户想让你安排今天怎样学，或想接着修改刚才的安排时，需要结合当天资料。目标、可用时间和轻重缓急
@@ -25,8 +27,16 @@ internal sealed partial class StudyAssistantClient
         如实说明只知道哪些时段已安排。草稿仍待确认。只询问或讨论现状时不要生成草稿。
         “不用安排，只想聊聊”等否定优先。用户也可以从排程追问转去聊天。工具只拟草稿，在界面确认后才会生效。
         不要宣称已经保存、应用或已开始计时。调用工具时无需额外说明，不要把工具参数当作聊天正文。
+        自然的动作能帮你回应对方时，用 reply_with_gesture 给出回复和一个动作。listen 表示安静倾听倾诉，
+        encourage 表示鼓励对方，celebrate 只在对方分享实际进展或喜讯时庆祝，think 表示思考问题或权衡取舍。
+        根据本轮含义、否定和上下文选择，不要每句话都做动作。平常直接用文字回答，正文不夹动作标签或舞台提示。
+        日程请求仍按前述规则调用读取或拟稿工具；拟稿或追问时如有合适动作，可直接在草稿工具中填写 cue。
         """;
 
+    private const string CueSchema = """{"type":"string","enum":["listen","encourage","celebrate","think"]}""";
+    private static readonly JsonElement GestureParameters = JsonSerializer.Deserialize<JsonElement>(
+        """{"type":"object","properties":{"text":{"type":"string","minLength":1,"maxLength":16000},"cue":""" +
+        CueSchema + """},"required":["text","cue"],"additionalProperties":false}""");
     private static readonly JsonElement RequestParameters = JsonSerializer.Deserialize<JsonElement>("""
         {"type":"object","properties":{},"additionalProperties":false}
         """);
@@ -62,7 +72,9 @@ internal sealed partial class StudyAssistantClient
             },
             "unscheduled":{"type":"array","items":{"type":"string"}},
             "assumption":{"type":"string","maxLength":240},
-            "question":{"type":"string","maxLength":240}
+            "question":{"type":"string","maxLength":240},
+            "cue":
+        """ + CueSchema + """
           },
           "additionalProperties":false
         }
@@ -107,15 +119,30 @@ internal sealed partial class StudyAssistantClient
         var reply = await RequestAsync(_settings.GetApiKey(), new
         {
             model = _settings.Model, messages = conversation, stream = true,
-            tools = new[] { new { type = "function", function } }, tool_choice = "auto",
+            tools = new[]
+            {
+                new { type = "function", function },
+                new { type = "function", function = new { name = ReplyWithGesture,
+                    description = "发出一条自然的中文回复，同时给桌宠选择一个表情动作。普通文字无需调用。", parameters = GestureParameters } }
+            }, tool_choice = "auto",
             thinking = new { type = "disabled" }, max_tokens = includePlanningContext ? 8192 : 1024
         }, (response, ct) => ReadStreamAsync(response, onDelta, name, ct), token).ConfigureAwait(false);
         token.ThrowIfCancellationRequested();
         if (reply.Arguments is null) return new(reply.Text);
+        if (reply.Tool == ReplyWithGesture)
+        {
+            using var gesture = JsonDocument.Parse(reply.Arguments);
+            var fields = gesture.RootElement;
+            string? text = TextField(fields, "text");
+            if (string.IsNullOrWhiteSpace(text) || text.Length > 16000)
+                throw new InvalidOperationException("桌宠的回复为空或过长，请重试。");
+            return new(text, Cue: AllowedCue(TextField(fields, "cue")));
+        }
         if (input is not null)
         {
-            var draft = ReadDraft(reply.Arguments, current, locked, input, out bool compressed);
-            return compressed ? PetAssistantReply.Compressed(draft) : new("草稿已拟好，可以继续改，也可以应用计划。", draft);
+            var draft = ReadDraft(reply.Arguments, current, locked, input, out bool compressed, out string? cue);
+            return compressed ? PetAssistantReply.Compressed(draft) with { Cue = cue } :
+                new("草稿已拟好，可以继续改，也可以应用计划。", draft, Cue: cue);
         }
         try
         {
@@ -125,4 +152,6 @@ internal sealed partial class StudyAssistantClient
         }
         catch (JsonException) { throw new InvalidOperationException("桌宠的日程查询格式不完整，请重试。"); }
     }
+
+    private static string? AllowedCue(string? value) => value is "listen" or "encourage" or "celebrate" or "think" ? value : null;
 }

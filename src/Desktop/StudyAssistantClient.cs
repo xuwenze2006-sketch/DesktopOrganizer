@@ -108,7 +108,7 @@ internal sealed partial class StudyAssistantClient
         return content;
     }
 
-    private sealed record StreamReply(string Text, string? Arguments);
+    private sealed record StreamReply(string Text, string? Arguments = null, string? Tool = null);
 
     private static async Task<StreamReply> ReadStreamAsync(HttpResponseMessage response, Action<string> onDelta,
         string offeredTool, CancellationToken ct)
@@ -125,8 +125,9 @@ internal sealed partial class StudyAssistantClient
             if (data == "[DONE]")
             {
                 string result = answer.ToString();
-                if (finish == "stop" && toolName is null && !string.IsNullOrWhiteSpace(result)) return new(result, null);
-                if (finish == "tool_calls" && toolName is not null && arguments.Length > 0) return new(result, arguments.ToString());
+                if (finish == "stop" && toolName is null && !string.IsNullOrWhiteSpace(result)) return new(result);
+                if (finish == "tool_calls" && toolName is not null && arguments.Length > 0)
+                    return new(result, arguments.ToString(), toolName);
                 break;
             }
             using var json = JsonDocument.Parse(data);
@@ -154,7 +155,7 @@ internal sealed partial class StudyAssistantClient
                         throw new InvalidOperationException("桌宠返回了无法识别的排程操作，请重试。");
                     if (TextField(function, "name") is { Length: > 0 } name)
                     {
-                        if (toolName is not null || name != offeredTool)
+                        if (toolName is not null || (name != offeredTool && name != ReplyWithGesture))
                             throw new InvalidOperationException("桌宠返回了未提供的排程操作，请重试。");
                         toolName = name;
                     }

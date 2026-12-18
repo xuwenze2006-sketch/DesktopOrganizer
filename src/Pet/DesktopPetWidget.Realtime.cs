@@ -7,9 +7,39 @@ public sealed partial class DesktopPetWidget
     private bool _rendererFailed;
     private bool _firstFrameDrawn;
     private double _lookX, _lookY;
+    private string? _expression;
+    private string? _pendingExpression;
+    private long _expressionSequence;
     private Point? _lastNotifiedCrown;
 
     private bool UsesRealtime => _characterId == DesktopPetCatalog.RealtimePartnerId;
+
+    internal void ShowExpression(string cue)
+    {
+        if (!_active || !IsVisible || _dragging || _fallFrame is not null || IsHighFiveInProgress) return;
+        if (!UsesRealtime || _rendererFailed)
+        {
+            Reply(CompanionMotionEnabled);
+            return;
+        }
+        if (!AllowsExpression)
+        {
+            if (_clipName.StartsWith("sleep", StringComparison.Ordinal))
+                RequestClip(StudyRestPose);
+            else if (_clipName is not ("touchStart" or "touchLoop" or "touchEnd" or "wave" or "look" or "sway"))
+                return;
+            // The touch that opened the bubble can still be finishing when its reply arrives.
+            _pendingExpression = cue;
+            return;
+        }
+        ResetInteractionPacing();
+        _expression = cue;
+        _expressionSequence++;
+        SendRealtimePose();
+    }
+
+    private bool AllowsExpression => _clipName is "idle" or "stretch" || _clipName.StartsWith("read", StringComparison.Ordinal);
+
     internal event Action? RealtimePalmPresented;
     internal event Action<string>? RealtimeStatus;
     internal event Action? SpeechAnchorChanged;
@@ -35,6 +65,9 @@ public sealed partial class DesktopPetWidget
         _renderer = null;
         _renderedFrame = null;
         _lookX = _lookY = 0;
+        _expression = null;
+        _pendingExpression = null;
+        _expressionSequence = 0;
         _rendererFailed = false;
         _firstFrameDrawn = false;
         if (_lastNotifiedCrown.HasValue)
@@ -104,7 +137,7 @@ public sealed partial class DesktopPetWidget
             _ => "idle"
         };
         _renderer.SetPose(_clipName, !CompanionMotionEnabled, _lookX, _lookY, RealtimeClipDuration, study,
-            SceneEnabled ? SceneId : "none");
+            SceneEnabled ? SceneId : "none", _expression, _expressionSequence);
     }
 
     protected override void OnMouseMove(MouseEventArgs e)

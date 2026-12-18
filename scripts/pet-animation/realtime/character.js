@@ -40,7 +40,7 @@
         const wristX = vec(), wristY = vec(), wristZ = vec(), palmNormal = vec(), fingerDir = vec();
         const handBasis = new T.Matrix4(), desiredRest = new T.Quaternion();
         const desiredRead = new T.Quaternion(), desiredWave = new T.Quaternion();
-        const desiredTurn = new T.Quaternion(), desiredCarry = new T.Quaternion();
+        const desiredTurn = new T.Quaternion(), desiredCarry = new T.Quaternion(), desiredCue = new T.Quaternion();
         const pageEdge = vec(), grip = vec(), padOffset = vec(), outsideCover = vec();
         const identity = new T.Quaternion();
         const up = vec(0,1,0), shoeRotation = new T.Quaternion();
@@ -148,6 +148,7 @@
             const {time,sit,reading,pause,highFive,contact,lookX,lookY,reachX,reachY,page,reducedMotion} = state;
             const {prepare = 0, palmOpen = highFive, recoil = contact} = state;
             const {resting = 0, carried = 0, stretch = 0, petted = 0} = state;
+            const {listen = 0, think = 0, encourage = 0, celebrate = 0, nod = 0} = state;
             const study = reading * (1 - pause);
             const breath = reducedMotion ? 0 : Math.sin(time * 1.65);
             const stance = 1 - Math.max(sit,carried,stretch);
@@ -179,7 +180,13 @@
             book.open(reading,page);
             const gripWeight = book.turnContact(pageEdge) * reading;
             // She sees the corner before reaching, then follows it across the spine.
-            const gazeAtPage = reducedMotion ? 0 : study * T.MathUtils.smoothstep(page, 0, .10)
+            // Finish tracking a page under the fingertips. A reply can lift her
+            // eyes and free one hand only once the book is steady.
+            const cueMotion = (reducedMotion ? .24 : 1) * (1-gripWeight) *
+                (1-Math.max(highFive,resting,carried,petted));
+            const attention = Math.min(1,listen+think+encourage+celebrate)*cueMotion;
+            const readingGaze = study*(1-attention);
+            const gazeAtPage = reducedMotion ? 0 : readingGaze * T.MathUtils.smoothstep(page, 0, .10)
                 * (1 - T.MathUtils.smoothstep(page, .80, 1));
             const pageSide = pageEdge.x / .157;
             const crossBody = gripWeight * T.MathUtils.smoothstep(-pageSide, 0, .8);
@@ -190,14 +197,15 @@
             hips.position.z += hipZ;
             hips.position.y -= (.014+.008*4*leftLoad*(1-leftLoad))*stance;
             hips.rotation.set(0,-.085*atEase*side,(-.085-.040*leftLoad-.012*shift)*atEase*side);
-            spine.rotation.set(.085*study+.008*breath-.030*recoil+.09*resting-.055*stretch,
+            spine.rotation.set(.085*study+.008*breath-.030*recoil+.09*resting-.055*stretch+cueMotion*(.042*listen-.06*celebrate),
                 .055*lookX+.067*atEase*side, -.027*highFive+.032*prepare+.083*atEase*side);
             chest.rotation.set(.055*study+.04*gripWeight+.013*atEase*breath,.035*lookX-.075*gripWeight-.055*crossBody+.075*atEase*side,
                 -.046*highFive+.045*prepare+.038*recoil+.045*atEase*side);
-            neck.rotation.set(.13*study-.06*lookY+.105*resting,.14*lookX,0);
-            head.rotation.set(.20*study-.10*lookY+.006*breath-.034*recoil+.15*resting-.09*petted-.07*stretch+.023*atEase,
-                .29*lookX+.085*pageSide*gazeAtPage+.065*glanceAtHand+(-.076+.023*shift)*atEase*side,
-                .034*lookX-.035*highFive+.115*resting-.10*petted-.020*atEase*side);
+            neck.rotation.set(.13*readingGaze-.06*lookY+.105*resting,.14*lookX+.06*think*cueMotion,0);
+            head.rotation.set(.20*readingGaze-.10*lookY+.006*breath-.034*recoil+.15*resting-.09*petted-.07*stretch+.023*atEase+
+                cueMotion*(.11*nod-.065*think-.055*celebrate),
+                .29*lookX+.085*pageSide*gazeAtPage+.065*glanceAtHand+(-.076+.023*shift)*atEase*side+.135*think*cueMotion,
+                .034*lookX-.035*highFive+.115*resting-.10*petted-.020*atEase*side+cueMotion*(.10*listen-.08*think-.06*encourage));
             bodyPoint(chest,relativeBook);
             // Bring the far corner within reach as the index crosses the spine.
             book.root.position.set(relativeBook.x,relativeBook.y+.023+.019*pause,relativeBook.z+.212-.026*crossBody);
@@ -237,6 +245,17 @@
                     palmNormal.set(-s,-.08,.13+.18*pocket+.29*adjust),desiredRest);
                 handOrientation(s,fingerDir.set(-s*.88,-.22,.49),palmNormal.set(0,.96,.25),desiredRead);
                 poseFingers(limb,reading,pinch*(1-wave),opened,s > 0 ? recoil : 0,adjust);
+                // The right hand keeps supporting the book. Offer the left palm
+                // beside its rim, or draw the fingers into a small victory fist.
+                const offer = s > 0 ? encourage*cueMotion*(1-stretch) : 0;
+                const cheer = s > 0 ? celebrate*cueMotion*(1-stretch) : 0;
+                if (offer+cheer > .001) {
+                    for (const digit of limb.digits) {
+                        for (const joint of digit) {
+                            if (joint) joint.rotation.z = mix(joint.rotation.z,-s*.09,offer) - s*.76*cheer;
+                        }
+                    }
+                }
                 if (pinch > 0 && indexPad) {
                     // Take the hand out from underneath before turning it palm-down.
                     // The same three waypoints in reverse clear the cover on the return.
@@ -269,12 +288,22 @@
                 // one forearm. Keep the wrists in line with the lifted forearms.
                 target.lerp(hint.set(s*(s>0 ? .24 : .215),restHip.y+(s>0 ? .115 : .048),
                     s>0 ? .164 : .108),carried);
+                target.lerp(hint.set(.263,relativeBook.y+.018,relativeBook.z+.252),offer);
+                target.lerp(hint.set(.217,relativeBook.y+.122,relativeBook.z+.142),cheer);
                 target.lerp(hint.set(s*.235,headCenter.y+.093,.091),stretch);
                 const elbowWidth = mix(.25,.62,Math.max(reading,wave)) + (s > 0 ? .52*prepare+.30*recoil : 0);
                 pointChain(arm,target,hint.set(s*elbowWidth,-.91,-.35));
                 handOrientation(s,fingerDir.set(s*(.035+.22*recoil),1,-.03-.35*recoil),
                     palmNormal.set(.25-.28*recoil,.025+.26*recoil,1),desiredWave);
                 rotation.copy(desiredRest).slerp(desiredRead,reading).slerp(desiredWave,wave);
+                if (offer > .001) {
+                    handOrientation(s,fingerDir.set(-.24,.17,.96),palmNormal.set(.14,.93,-.18),desiredCue);
+                    rotation.slerp(desiredCue,offer);
+                }
+                if (cheer > .001) {
+                    handOrientation(s,fingerDir.set(-.32,.89,.20),palmNormal.set(-.42,.12,-.84),desiredCue);
+                    rotation.slerp(desiredCue,cheer);
+                }
                 if (carried > 0) {
                     handOrientation(s,fingerDir.set(s*.06,-.76,.65),palmNormal.set(-s,-.16,.22),desiredCarry);
                     rotation.slerp(desiredCarry,carried);
@@ -285,13 +314,14 @@
 
             if (vrm.lookAt) {
                 vrm.lookAt.autoUpdate = false;
-                vrm.lookAt.yaw = lookX*12 + pageSide*gazeAtPage*8 + glanceAtHand*7;
-                vrm.lookAt.pitch = lookY*8 - study*8;
+                vrm.lookAt.yaw = lookX*12 + pageSide*gazeAtPage*8 + glanceAtHand*7 + 8*think*cueMotion;
+                vrm.lookAt.pitch = lookY*8 - readingGaze*8 + 4*think*cueMotion;
             }
             const blink = reducedMotion ? 0 : Math.max(0,1-Math.abs((time % 4.61)-3.72)/.125);
             vrm.expressionManager?.setValue("blink",Math.max(blink,resting));
-            vrm.expressionManager?.setValue("happy",contact*.68 + highFive*.15 + petted*.55);
-            vrm.expressionManager?.setValue("relaxed",pause*.18);
+            vrm.expressionManager?.setValue("happy",Math.max(contact*.68 + highFive*.15 + petted*.55,encourage*.37,celebrate*.75));
+            vrm.expressionManager?.setValue("relaxed",Math.max(pause*.18,listen*.34,encourage*.14));
+            vrm.expressionManager?.setValue("surprised",think*.19);
             // Clamp the first frame and the first tick after returning from a
             // background tab, so the hair simulation resumes without a jump.
             if (previousTime === null) {

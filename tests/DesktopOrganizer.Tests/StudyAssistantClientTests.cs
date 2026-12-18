@@ -415,7 +415,7 @@ public sealed class StudyAssistantClientTests
     private static string OfferedTool(JsonDocument body) =>
         body.RootElement.GetProperty("tools")[0].GetProperty("function").GetProperty("name").GetString()!;
 
-    private static HttpResponseMessage ToolStream(string name, string arguments, int index = 0, string finish = "tool_calls")
+    internal static HttpResponseMessage ToolStream(string name, string arguments, int index = 0, string finish = "tool_calls")
     {
         int split = arguments.Length / 2;
         var first = new { index, id = "call_1", type = "function", function = new { name, arguments = arguments[..split] } };
