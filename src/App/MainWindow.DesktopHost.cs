@@ -121,7 +121,9 @@ namespace DesktopOrganizer
 
         private async void MainWindow_Loaded(object sender, RoutedEventArgs e)
         {
-            RecoverNativeIconsAfterPreviousCrash();
+            Task previousIconRecovery = File.Exists(_sessionMarkerPath)
+                ? _nativeIconGuard.RestoreAsync(recoverPreviousSession: true)
+                : Task.CompletedTask;
             LoadLayout();
             InitializeFileOperationJournal();
             SnapToGridToggle.IsChecked = _appLayout.SnapToGrid;
@@ -142,6 +144,7 @@ namespace DesktopOrganizer
             InitializeDesktopPet();
             InitializeDesktopAgenda();
             await RefreshDesktopSnapshotAsync(clearIconCache: false, statusMessage: null);
+            await previousIconRecovery;
             if (_isClosing || _lifetimeCts.IsCancellationRequested || Dispatcher.HasShutdownStarted)
             {
                 return;
@@ -172,11 +175,10 @@ namespace DesktopOrganizer
                 }
             }
 
-            _nativeIconsWereVisible = _desktopSnapshotInitialized &&
-                _isAttachedToDesktop && NativeMethods.HideNativeDesktopIcons();
-            if (_nativeIconsWereVisible)
+            if (_desktopSnapshotInitialized && _isAttachedToDesktop && !_organizerPaused)
             {
-                WriteSessionMarker();
+                await _nativeIconGuard.EnsureHiddenAsync();
+                if (_isClosing) return;
             }
 
             if (_isAttachedToDesktop)
@@ -195,12 +197,7 @@ namespace DesktopOrganizer
                 {
                     // 只有本程序实际隐藏过系统图标时才恢复，避免改变用户原本的
                     // “显示桌面图标”设置。
-                    if (_nativeIconsWereVisible)
-                    {
-                        NativeMethods.RestoreNativeDesktopIcons();
-                        _nativeIconsWereVisible = false;
-                        TryDeleteSessionMarker();
-                    }
+                    _ = _nativeIconGuard.RestoreAsync();
                     StatusText.Text = "桌面层定位失败，已保留系统桌面状态";
                 }
             }
@@ -716,6 +713,9 @@ namespace DesktopOrganizer
         private void MainWindow_Closing(object? sender, System.ComponentModel.CancelEventArgs e)
         {
             _isClosing = true;
+            _desktopKeyboardMonitor?.Dispose();
+            _desktopKeyboardMonitor = null;
+            _ = _nativeIconGuard.StopAsync();
             UpdateDesktopPetVisibility();
             StopGroupPeek();
             CancelAllPortalReads();
@@ -761,9 +761,6 @@ namespace DesktopOrganizer
             _externalWindowMonitor?.Dispose();
             _externalWindowMonitor = null;
 
-            _desktopKeyboardMonitor?.Dispose();
-            _desktopKeyboardMonitor = null;
-
             _trayIcon?.Dispose();
             _trayIcon = null;
 
@@ -786,12 +783,10 @@ namespace DesktopOrganizer
                 return;
             }
 
-            if (_nativeIconsWereVisible)
-            {
-                NativeMethods.RestoreNativeDesktopIcons();
-            }
-
-            TryDeleteSessionMarker();
+            // On exit, allow a normal restore to finish. If Explorer is stuck, the
+            // marker survives and the next launch will retry on its own Shell STA.
+            if (!_nativeIconGuard.StopAsync().Wait(TimeSpan.FromSeconds(2)))
+                _diagnostics.Log("WARN desktop-icon-guard exit timed out; pending recovery retained");
         }
 
         private async Task ProcessDisplayGeometryUpdateAsync()

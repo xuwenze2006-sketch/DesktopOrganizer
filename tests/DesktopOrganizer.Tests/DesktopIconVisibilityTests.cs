@@ -73,4 +73,32 @@ public sealed class DesktopIconVisibilityTests
             (_, _) => false, out bool changed));
         Assert.IsFalse(changed);
     }
+
+    [TestMethod]
+    public void PermissionRevokedWhileReading_DoesNotWrite()
+    {
+        var calls = new List<string>();
+        bool result = DesktopIconVisibility.TrySet(false, () =>
+        {
+            calls.Add("read");
+            return 0x621u;
+        }, (_, _) => throw new AssertFailedException("已撤回的请求不能写入 Shell。"),
+            out bool changed, () =>
+            {
+                calls.Add("check");
+                return false;
+            });
+        CollectionAssert.AreEqual(new[] { "read", "check" }, calls);
+        Assert.IsFalse(result);
+        Assert.IsFalse(changed);
+    }
+
+    [TestMethod]
+    public void AlreadyHidden_DoesNotRequestWritePermission()
+    {
+        Assert.IsTrue(DesktopIconVisibility.TrySet(false, () => 0x1621u,
+            (_, _) => throw new AssertFailedException("图标已隐藏。"), out bool changed,
+            () => throw new AssertFailedException("不需要接管恢复责任。")));
+        Assert.IsFalse(changed);
+    }
 }

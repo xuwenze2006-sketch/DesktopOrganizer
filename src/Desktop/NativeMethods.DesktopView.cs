@@ -3,13 +3,14 @@ namespace DesktopOrganizer;
 
 internal static partial class NativeMethods
 {
-    private static bool TrySetShellDesktopIconsVisible(bool visible, out bool changed)
+    private static bool TrySetShellDesktopIconsVisible(bool visible, out bool changed, Func<bool>? beforeChange = null)
     {
         changed = false;
         object? shellWindows = null;
         object? desktop = null;
         IShellBrowser? browser = null;
         object? view = null;
+        bool writeStarted = false;
         try
         {
             // SWC_DESKTOP + SWFO_NEEDDISPATCH：只取系统桌面，不取前台资源管理器窗口。
@@ -34,11 +35,18 @@ internal static partial class NativeMethods
             return DesktopIconVisibility.TrySet(
                 visible,
                 () => folderView.GetCurrentFolderFlags(out uint flags) >= 0 ? flags : null,
-                (mask, flags) => folderView.SetCurrentFolderFlags(mask, flags) >= 0,
-                out changed);
+                (mask, flags) =>
+                {
+                    writeStarted = true;
+                    // A lost RPC reply does not prove the Shell left the icons alone.
+                    // Keep the recovery marker until a subsequent restore succeeds.
+                    Marshal.ThrowExceptionForHR(folderView.SetCurrentFolderFlags(mask, flags));
+                    return true;
+                },
+                out changed, beforeChange);
         }
-        catch (Exception exception) when (exception is COMException or InvalidCastException or
-            Microsoft.CSharp.RuntimeBinder.RuntimeBinderException)
+        catch (Exception exception) when (!writeStarted && exception is
+            (COMException or InvalidCastException or Microsoft.CSharp.RuntimeBinder.RuntimeBinderException))
         {
             // Explorer 尚未就绪或刚刚重启：保留图标，让现有低频巡检重试。
             // 不能回退到 ShowWindow(SW_HIDE)，否则会重新破坏桌面菜单上下文。

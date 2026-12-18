@@ -1379,31 +1379,32 @@ namespace DesktopOrganizer
                 // Shell 的 Z 序查询可能在 Explorer/Spotlight 切换窗口时短暂失败。
                 // 单次失败就显示原生图标、下一轮又隐藏，会让整桌面图标交替闪现。
                 // 连续三次（约 45 秒）确认失败后才执行安全回退。
-                if (failures >= 3 && _nativeIconsWereVisible)
+                if (failures >= 3)
                 {
-                    NativeMethods.RestoreNativeDesktopIcons();
-                    NativeMethods.SendWindowToBottom(hwnd);
-                    _nativeIconsWereVisible = false;
-                    TryDeleteSessionMarker();
-                    _diagnostics.Log("DESKTOP_LAYER guard failed repeatedly; native icons restored");
+                    bool hadRecoveryMarker = _nativeIconGuard.HasRecoveryMarker;
+                    _ = _nativeIconGuard.RestoreAsync();
+                    if (failures == 3 && hadRecoveryMarker)
+                    {
+                        NativeMethods.SendWindowToBottom(hwnd);
+                        _diagnostics.Log("DESKTOP_LAYER guard failed repeatedly; requested native icon recovery");
+                    }
                 }
                 return;
             }
 
             Interlocked.Exchange(ref _desktopLayerGuardFailures, 0);
 
-            if (_organizerPaused || !_desktopSnapshotInitialized)
+            if (_organizerPaused)
+            {
+                _ = _nativeIconGuard.RestoreAsync();
+                return;
+            }
+            if (!_desktopSnapshotInitialized)
             {
                 return;
             }
 
-            bool newlyHidden = NativeMethods.EnsureNativeDesktopIconsHidden();
-            if (newlyHidden && !_nativeIconsWereVisible)
-            {
-                // Explorer 可能在启动时尚未准备好；稍后第一次成功隐藏时补记恢复状态。
-                _nativeIconsWereVisible = true;
-                WriteSessionMarker();
-            }
+            _ = _nativeIconGuard.EnsureHiddenAsync();
         }
 
         // ==================== 图标与分组可视化 ====================

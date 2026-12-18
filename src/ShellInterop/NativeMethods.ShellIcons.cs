@@ -6,14 +6,13 @@ namespace DesktopOrganizer
     {
         private static IntPtr FindDesktopListView()
         {
-            // SysListView32 在 Explorer 生命周期内保持稳定。缓存句柄可避免每 15 秒
-            // 在 UI 线程上重复 EnumWindows；Explorer 重启后 IsWindow 会使缓存自动失效。
-            if (_cachedDesktopListView != IntPtr.Zero && IsWindow(_cachedDesktopListView))
+            // 桌面输入判断和图标恢复可能在不同线程上使用同一句柄。
+            IntPtr cached = Volatile.Read(ref _cachedDesktopListView);
+            if (cached != IntPtr.Zero && IsWindow(cached))
             {
-                return _cachedDesktopListView;
+                return cached;
             }
 
-            _cachedDesktopListView = IntPtr.Zero;
             IntPtr result = IntPtr.Zero;
 
             IntPtr progman = FindWindow("Progman", null);
@@ -28,7 +27,7 @@ namespace DesktopOrganizer
 
             if (result != IntPtr.Zero)
             {
-                _cachedDesktopListView = result;
+                Volatile.Write(ref _cachedDesktopListView, result);
                 return result;
             }
 
@@ -50,7 +49,7 @@ namespace DesktopOrganizer
                 return false;
             }, IntPtr.Zero);
 
-            _cachedDesktopListView = result;
+            Volatile.Write(ref _cachedDesktopListView, result);
             return result;
         }
 
@@ -64,28 +63,31 @@ namespace DesktopOrganizer
         }
 
         /// <summary>通过 Shell 隐藏原生图标；仅本次成功隐藏时返回 true。</summary>
-        public static bool HideNativeDesktopIcons()
+        public static bool HideNativeDesktopIcons(Func<bool> beforeHide)
         {
-            return TrySetShellDesktopIconsVisible(visible: false, out bool changed) && changed;
+            return TrySetShellDesktopIconsVisible(visible: false, out bool changed, beforeHide) && changed;
         }
 
-        public static bool EnsureNativeDesktopIconsHidden()
-        {
-            return HideNativeDesktopIcons();
-        }
-
-        public static void RestoreNativeDesktopIcons()
+        public static bool TryRestoreNativeDesktopIcons()
         {
             if (!TrySetShellDesktopIconsVisible(visible: true, out _))
-                return;
+                return false;
 
-            // 兼容旧版本崩溃恢复：旧版只隐藏窗口，没有设置 Shell 的 NOICONS 标志。
+            // 旧版曾直接隐藏列表窗口。只检查列表自己的可见标志，避免把隐藏的父窗口当成旧版遗留。
             IntPtr listView = FindDesktopListView();
-            if (listView != IntPtr.Zero && !IsWindowVisible(listView))
-            {
-                _ = ShowWindow(listView, SW_SHOW);
-            }
+            const long visibleStyle = 0x10000000L; // WS_VISIBLE
+            bool ListHasVisibleStyle() => (GetWindowLongPtr(listView, GWL_STYLE).ToInt64() & visibleStyle) != 0;
+            if (listView == IntPtr.Zero || ListHasVisibleStyle())
+                return true;
+
+            // 向 Explorer 投递显示请求，仅在可见标志已生效后才允许清除恢复标记。
+            return ShowWindowAsync(listView, SW_SHOW) &&
+                SpinWait.SpinUntil(ListHasVisibleStyle, TimeSpan.FromMilliseconds(200));
         }
+
+        [DllImport("user32.dll")]
+        [return: MarshalAs(UnmanagedType.Bool)]
+        private static extern bool ShowWindowAsync(IntPtr hWnd, int nCmdShow);
 
         /// <summary>返回调用方负责 DestroyIcon 的大尺寸 Shell 图标句柄。</summary>
         public static IntPtr GetLargeShellIconHandle(string path, bool useFileAttributes = false)

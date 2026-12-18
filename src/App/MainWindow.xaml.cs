@@ -161,7 +161,7 @@ namespace DesktopOrganizer
         private Point _groupDragMouseDownCanvasPoint;
         private bool _groupDragMoved;
         private bool _isCompletingGroupDrag;
-        private bool _nativeIconsWereVisible;
+        private readonly NativeIconGuard _nativeIconGuard;
         private int _desktopStateRestoreStarted;
         private bool _organizerPaused;
         private volatile bool _isClosing;
@@ -303,6 +303,15 @@ namespace DesktopOrganizer
             _writeClipboardText = writeClipboardText ?? Clipboard.SetText;
             _playFocusSound = playSelectedFocusSound ?? (_ => playFocusSound?.Invoke());
             _backgroundLayoutWriter = backgroundLayoutWriter ?? WriteLayoutJsonAtomically;
+            _nativeIconGuard = new NativeIconGuard(
+                beforeHide =>
+                {
+                    var started = Stopwatch.GetTimestamp();
+                    try { return NativeMethods.HideNativeDesktopIcons(beforeHide); }
+                    finally { _diagnostics.LogSlowOperation("desktop-icon-guard", Stopwatch.GetElapsedTime(started)); }
+                },
+                NativeMethods.TryRestoreNativeDesktopIcons, WriteSessionMarker, DeleteSessionMarker,
+                error => _diagnostics.Log($"WARN desktop-icon-guard: {error.Message}"));
             InitializeComponent();
             InitializeRecycleBinContextMenu();
             DesktopPet.ContextMenu = CreateDesktopPetMenu();

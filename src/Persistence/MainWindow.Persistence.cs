@@ -393,49 +393,12 @@ namespace DesktopOrganizer
 
         // ==================== 崩溃恢复标记 ====================
 
-        private void RecoverNativeIconsAfterPreviousCrash()
-        {
-            try
-            {
-                if (File.Exists(_sessionMarkerPath))
-                {
-                    NativeMethods.RestoreNativeDesktopIcons();
-                    File.Delete(_sessionMarkerPath);
-                }
-            }
-            catch
-            {
-                // 恢复失败时仍继续启动，用户可通过 Windows 桌面右键菜单手动恢复。
-            }
-        }
-
         private void WriteSessionMarker()
         {
-            try
-            {
-                string directory = Path.GetDirectoryName(_sessionMarkerPath)!;
-                Directory.CreateDirectory(directory);
-                File.WriteAllText(_sessionMarkerPath, "restore-native-icons", Encoding.UTF8);
-            }
-            catch
-            {
-                // 标记文件仅用于额外保险，不影响主功能。
-            }
+            Directory.CreateDirectory(Path.GetDirectoryName(_sessionMarkerPath)!);
+            File.WriteAllText(_sessionMarkerPath, "restore-native-icons", Encoding.UTF8);
         }
 
-        private void TryDeleteSessionMarker()
-        {
-            try
-            {
-                if (File.Exists(_sessionMarkerPath))
-                {
-                    File.Delete(_sessionMarkerPath);
-                }
-            }
-            catch
-            {
-                // 退出恢复已执行，标记删除失败不需要阻止退出。
-            }
-        }
+        private void DeleteSessionMarker() => File.Delete(_sessionMarkerPath);
     }
 }

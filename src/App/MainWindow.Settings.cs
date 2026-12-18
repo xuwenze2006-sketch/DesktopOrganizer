@@ -554,10 +554,7 @@ namespace DesktopOrganizer
                 StopGroupPeek();
                 IconCanvas.Visibility = Visibility.Collapsed;
                 UpdateRecycleBinWidgetVisibility();
-                if (_nativeIconsWereVisible)
-                {
-                    NativeMethods.RestoreNativeDesktopIcons();
-                }
+                _ = _nativeIconGuard.RestoreAsync();
 
                 PauseButton.Content = "继续整理";
                 QuickPauseButton.Content = "继续整理";
@@ -569,13 +566,8 @@ namespace DesktopOrganizer
             {
                 IconCanvas.Visibility = Visibility.Visible;
                 UpdateRecycleBinWidgetVisibility();
-                bool newlyHidden = _desktopSnapshotInitialized &&
-                    NativeMethods.EnsureNativeDesktopIconsHidden();
-                if (newlyHidden && !_nativeIconsWereVisible)
-                {
-                    _nativeIconsWereVisible = true;
-                    WriteSessionMarker();
-                }
+                if (_desktopSnapshotInitialized && _isAttachedToDesktop)
+                    _ = _nativeIconGuard.EnsureHiddenAsync();
 
                 RebuildDesktopIcons();
                 PauseButton.Content = "暂停整理";
