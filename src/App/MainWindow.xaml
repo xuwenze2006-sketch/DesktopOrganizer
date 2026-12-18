@@ -22,30 +22,6 @@
             <ResourceDictionary.MergedDictionaries>
                 <ResourceDictionary Source="/DesktopOrganizer;component/src/App/WarmDialogResources.xaml"/>
             </ResourceDictionary.MergedDictionaries>
-        <ContextMenu x:Key="DesktopPetMenu" x:Shared="False" Opened="DesktopPetMenu_Opened">
-            <MenuItem Header="打开今日学习计划" Click="OpenTodayPlanFromPet_Click"/>
-            <MenuItem Header="和我聊聊…" Click="StudyPetChat_Click"/>
-            <MenuItem Header="性格设定…" Click="PetPersonalitySettings_Click"/>
-            <MenuItem Header="选择桌宠…" Click="DesktopPetPicker_Click"/>
-            <Separator/>
-            <MenuItem Header="小黑猫 · PixelPaws" Tag="pixelpaws" IsCheckable="True" Click="DesktopPetCharacter_Click"/>
-            <MenuItem Header="萝莉斯 · VPet" Tag="vpet" IsCheckable="True" Click="DesktopPetCharacter_Click"/>
-            <MenuItem Header="黑发伙伴" Tag="black-haired" IsCheckable="True" Click="DesktopPetCharacter_Click"/>
-            <MenuItem Header="三维黑发伙伴" Tag="black-haired-3d" IsCheckable="True" Click="DesktopPetCharacter_Click"/>
-            <MenuItem Header="粉发伙伴" Tag="pink-haired" IsCheckable="True" Click="DesktopPetCharacter_Click"/>
-            <MenuItem Header="夕阳双人 · 牵手组合" Tag="sunset-duo" IsCheckable="True" Click="DesktopPetCharacter_Click"/>
-            <MenuItem Header="树与草地" Tag="scene" IsCheckable="True" Click="DesktopPetScene_Click"/>
-            <Separator/>
-            <MenuItem Header="摸摸头" Tag="action" Click="DesktopPetTouch_Click"/>
-            <MenuItem Header="打个招呼" Tag="action" Click="DesktopPetWave_Click"/>
-            <MenuItem Header="相视一笑" Tag="duo-action" Visibility="Collapsed" Click="DesktopPetLook_Click"/>
-            <MenuItem Header="牵手轻摆" Tag="duo-action" Visibility="Collapsed" Click="DesktopPetSway_Click"/>
-            <MenuItem Header="休息" Tag="action" Click="DesktopPetRest_Click"/>
-            <MenuItem Header="唤醒" Tag="action" Click="DesktopPetWake_Click"/>
-            <Separator/>
-            <MenuItem Header="VPet 素材来源与授权…" Click="DesktopPetSource_Click"/>
-            <MenuItem Header="隐藏宠物" Click="HideDesktopPet_Click"/>
-        </ContextMenu>
         <!-- 暖白纸面：较高不透明度保证文字不会随壁纸明暗失去对比。 -->
         <SolidColorBrush x:Key="PanelSurfaceBrush" Color="#FAFAF7F0"/>
         <SolidColorBrush x:Key="PanelBorderBrush" Color="#FFD8CFC2"/>
@@ -619,7 +595,6 @@
                                 VerticalAlignment="Top"
                                 Visibility="Collapsed"
                                 Cursor="Hand"
-                                ContextMenu="{StaticResource DesktopPetMenu}"
                                 AutomationProperties.Name="桌面宠物"
                                 SizeChanged="DesktopPet_SizeChanged"
                                 PreviewMouseLeftButtonDown="DesktopPet_MouseDown"
@@ -1168,7 +1143,6 @@
                                                       AutomationProperties.AutomationId="desktop-pet"
                                                       Style="{StaticResource PanelCommandToggleStyle}"
                                                       Click="DesktopPetToggle_Click"
-                                                      ContextMenu="{StaticResource DesktopPetMenu}"
                                                       ToolTip="打开角色预览与选择，可设置桌宠显示和树草场景；右键也可快速切换或隐藏"/>
                                         <Button Content="退出"
                                                 Tag="×"

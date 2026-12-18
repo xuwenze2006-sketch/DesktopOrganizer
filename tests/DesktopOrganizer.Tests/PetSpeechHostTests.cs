@@ -38,7 +38,7 @@ public sealed class PetSpeechHostTests
         using var f = new DesktopPetTests.Fixture();
         f.Enable();
         f.Invoke("SetDesktopPetPosition", 300d, 220d, true);
-        var touch = f.Pet.ContextMenu.Items.OfType<MenuItem>().Single(item => item.Header is "摸摸头");
+        var touch = DesktopPetTests.SubmenuCommands(f.Pet.ContextMenu, "互动动作").Single(item => item.Header is "摸摸头");
         touch.RaiseEvent(new RoutedEventArgs(MenuItem.ClickEvent));
         var bubble = f.Window.PetSpeech;
         Assert.IsTrue(bubble.IsVisible);

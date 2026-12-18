@@ -136,30 +136,72 @@ namespace DesktopOrganizer
                 : "；在“选择桌宠”中勾选“显示在桌面”即可显示");
         }
 
-        private void DesktopPetMenu_Opened(object sender, RoutedEventArgs e)
+        private ContextMenu CreateDesktopPetMenu()
         {
-            if (sender is not ContextMenu menu) return;
-            foreach (MenuItem item in menu.Items.OfType<MenuItem>())
+            var menu = DesktopContextMenuAppearance.CreateMenu();
+            TrackGroupContextMenu(menu);
+
+            menu.Items.Add(Command("打开今日学习计划", "\uE787", OpenTodayPlanFromPet_Click));
+            menu.Items.Add(Command("和我聊聊…", "\uE8BD", StudyPetChat_Click));
+            var actions = DesktopContextMenuAppearance.CreateItem("互动动作", "\uE76E");
+            var touch = Command("摸摸头", "\uE815", DesktopPetTouch_Click, "action");
+            var look = Command("相视一笑", "\uE899", DesktopPetLook_Click, "duo-action");
+            var sway = Command("牵手轻摆", "\uE815", DesktopPetSway_Click, "duo-action");
+            actions.Items.Add(touch);
+            actions.Items.Add(Command("打个招呼", "\uE76E", DesktopPetWave_Click, "action"));
+            actions.Items.Add(look);
+            actions.Items.Add(sway);
+            actions.Items.Add(Command("休息", "\uE708", DesktopPetRest_Click, "action"));
+            actions.Items.Add(Command("唤醒", "\uE706", DesktopPetWake_Click, "action"));
+            menu.Items.Add(actions);
+            menu.Items.Add(new Separator());
+
+            menu.Items.Add(Command("选择桌宠…", "\uE8B9", DesktopPetPicker_Click));
+            var characters = DesktopContextMenuAppearance.CreateItem("角色与场景", "\uE716");
+            var characterChoices = new List<MenuItem>();
+            foreach (var character in DesktopPetCatalog.BuiltInCharacters)
             {
-                if (item.Tag is string id && DesktopPetCatalog.Contains(id))
+                var item = new MenuItem { Header = character.Name, Tag = character.Id, IsCheckable = true };
+                item.Click += DesktopPetCharacter_Click;
+                characterChoices.Add(item);
+                characters.Items.Add(item);
+            }
+            var scene = new MenuItem { Header = "场景", Tag = "scene", IsCheckable = true };
+            scene.Click += DesktopPetScene_Click;
+            characters.Items.Add(new Separator());
+            characters.Items.Add(scene);
+            menu.Items.Add(characters);
+            menu.Items.Add(Command("性格设定…", "\uE713", PetPersonalitySettings_Click));
+            menu.Items.Add(new Separator());
+            menu.Items.Add(Command("VPet 素材来源与授权…", "\uE946", DesktopPetSource_Click));
+            menu.Items.Add(Command("隐藏宠物", "\uE890", HideDesktopPet_Click));
+
+            menu.Opened += (_, _) =>
+            {
+                foreach (var item in characterChoices)
                 {
+                    string id = (string)item.Tag;
                     item.Header = DesktopPetCatalog.Find(id).Name;
                     item.IsChecked = id == _appLayout.DesktopPet.CharacterId;
                     item.Visibility = DesktopPetLibrary.Shared.IsRemoved(id) ? Visibility.Collapsed : Visibility.Visible;
                 }
-                if (item.Tag is "action") item.IsEnabled = DesktopPet.IsVisible && !_isDesktopPetDragging;
-                if (item.Tag is "duo-action")
-                {
-                    item.Visibility = DesktopPet.CharacterId == DesktopPetCatalog.SunsetDuoId ? Visibility.Visible : Visibility.Collapsed;
-                    item.IsEnabled = DesktopPet.IsVisible && !_isDesktopPetDragging;
-                }
-                if (item.Tag is "scene")
-                {
-                    item.IsChecked = _appLayout.DesktopPet.ShowScene;
-                    item.Header = DesktopPetSceneName;
-                }
-                if (item.Header is "摸摸头" or "轻点回应")
-                    item.Header = DesktopPet.CharacterId == DesktopPetCatalog.SunsetDuoId ? "轻点回应" : "摸摸头";
+                scene.Header = DesktopPetSceneName;
+                scene.IsChecked = _appLayout.DesktopPet.ShowScene;
+                bool canInteract = DesktopPet.IsVisible && !_isDesktopPetDragging;
+                actions.IsEnabled = canInteract;
+                foreach (MenuItem item in actions.Items) item.IsEnabled = canInteract;
+                bool duo = DesktopPet.CharacterId == DesktopPetCatalog.SunsetDuoId;
+                touch.Header = duo ? "轻点回应" : "摸摸头";
+                look.Visibility = sway.Visibility = duo ? Visibility.Visible : Visibility.Collapsed;
+            };
+            return menu;
+
+            static MenuItem Command(string title, string glyph, RoutedEventHandler click, string? tag = null)
+            {
+                var item = DesktopContextMenuAppearance.CreateItem(title, glyph);
+                item.Tag = tag;
+                item.Click += click;
+                return item;
             }
         }
 

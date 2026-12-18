@@ -214,12 +214,63 @@ public sealed class DesktopPetTests
     }
 
     [STATestMethod]
+    public void PetAndSettingsMenus_ShareFluentStyleAndRefreshTheirOwnCharacterAndActionItems()
+    {
+        using var f = new Fixture();
+        f.Enable("vpet");
+        var petMenu = f.Pet.ContextMenu;
+        var settingsMenu = f.Window.DesktopPetToggle.ContextMenu;
+        var reference = f.Window.RecycleBinWidget.ContextMenu;
+        var theme = reference.Resources.MergedDictionaries.Single(dictionary =>
+            dictionary.Source?.OriginalString.Contains("PresentationFramework.Fluent;", StringComparison.Ordinal) == true);
+
+        Assert.AreNotSame(petMenu, settingsMenu);
+        foreach (var menu in new[] { petMenu, settingsMenu })
+        {
+            menu.RaiseEvent(new RoutedEventArgs(ContextMenu.OpenedEvent));
+            Assert.IsTrue(menu.Resources.MergedDictionaries.Contains(theme));
+            Assert.IsNotNull(menu.Style);
+            Assert.AreSame(reference.Style, menu.Style);
+            var characters = CharacterChoices(menu).ToArray();
+            Assert.HasCount(6, characters);
+            Assert.AreEqual("vpet", characters.Single(item => item.IsChecked).Tag);
+            Assert.IsTrue(characters.All(item => item.IsCheckable && item.Icon is null));
+            Assert.HasCount(2, menu.Items.OfType<Separator>().ToArray());
+            foreach (var command in menu.Items.OfType<MenuItem>())
+            {
+                Assert.IsFalse(command.IsCheckable);
+                Assert.IsInstanceOfType<TextBlock>(command.Icon, command.Header.ToString());
+            }
+            foreach (var action in SubmenuCommands(menu, "互动动作"))
+                Assert.IsInstanceOfType<TextBlock>(action.Icon, action.Header.ToString());
+            menu.RaiseEvent(new RoutedEventArgs(ContextMenu.ClosedEvent));
+        }
+
+        f.Invoke("SetDesktopPetCharacter", DesktopPetCatalog.SunsetDuoId);
+        settingsMenu.RaiseEvent(new RoutedEventArgs(ContextMenu.OpenedEvent));
+        Assert.AreEqual(DesktopPetCatalog.SunsetDuoId, CharacterChoices(settingsMenu).Single(i => i.IsChecked).Tag);
+        Assert.IsTrue(SceneChoice(settingsMenu).IsChecked);
+        var duoActions = SubmenuCommands(settingsMenu, "互动动作").Where(i => Equals(i.Tag, "duo-action")).ToArray();
+        Assert.HasCount(2, duoActions);
+        Assert.IsTrue(duoActions.All(i => i.Visibility == Visibility.Visible && i.IsEnabled));
+        Assert.AreEqual("vpet", CharacterChoices(petMenu).Single(i => i.IsChecked).Tag);
+        settingsMenu.RaiseEvent(new RoutedEventArgs(ContextMenu.ClosedEvent));
+
+        f.Set("_isDesktopPetDragging", true);
+        petMenu.RaiseEvent(new RoutedEventArgs(ContextMenu.OpenedEvent));
+        Assert.AreEqual(DesktopPetCatalog.SunsetDuoId, CharacterChoices(petMenu).Single(i => i.IsChecked).Tag);
+        Assert.IsTrue(SubmenuCommands(petMenu, "互动动作").All(i => !i.IsEnabled));
+        petMenu.RaiseEvent(new RoutedEventArgs(ContextMenu.ClosedEvent));
+        f.Set("_isDesktopPetDragging", false);
+    }
+
+    [STATestMethod]
     public void CharacterMenu_PreservesHiddenChoice_AndCancelsDragBeforeChangingSize()
     {
         using var f = new Fixture();
         ContextMenu menu = f.Window.DesktopPetToggle.ContextMenu;
         Assert.AreNotSame(menu, f.Pet.ContextMenu, "两个入口不能争用同一个菜单实例。");
-        MenuItem vpet = menu.Items.OfType<MenuItem>().Single(item => Equals(item.Tag, "vpet"));
+        MenuItem vpet = CharacterChoices(menu).Single(item => Equals(item.Tag, "vpet"));
         vpet.RaiseEvent(new RoutedEventArgs(MenuItem.ClickEvent));
         f.Measure(1);
         Assert.AreEqual("vpet", f.Layout.DesktopPet.CharacterId);
@@ -231,9 +282,11 @@ public sealed class DesktopPetTests
         AppLayoutData saved = LayoutJsonSerializer.Deserialize(JsonSerializer.Serialize(f.Layout)).Layout;
         Assert.AreEqual("vpet", saved.DesktopPet.CharacterId);
         Assert.IsFalse(saved.DesktopPet.IsVisible);
-        f.Invoke("DesktopPetMenu_Opened", menu, new RoutedEventArgs());
+        menu.RaiseEvent(new RoutedEventArgs(ContextMenu.OpenedEvent));
         Assert.IsTrue(vpet.IsChecked);
-        Assert.IsTrue(menu.Items.OfType<MenuItem>().Where(item => Equals(item.Tag, "action")).All(item => !item.IsEnabled));
+        var actions = SubmenuCommands(menu, "互动动作").Where(item => Equals(item.Tag, "action")).ToArray();
+        Assert.HasCount(4, actions);
+        Assert.IsTrue(actions.All(item => !item.IsEnabled));
 
         f.Enable("vpet");
         Assert.AreEqual(168, f.Pet.ActualWidth);
@@ -858,7 +911,7 @@ public sealed class DesktopPetTests
         f.Enable("vpet");
         f.Invoke("SetDesktopPetPosition", 400.0, 300.0, true);
         ContextMenu menu = f.Pet.ContextMenu;
-        MenuItem scene = menu.Items.OfType<MenuItem>().Single(item => Equals(item.Tag, "scene"));
+        MenuItem scene = SceneChoice(menu);
         scene.IsChecked = true;
         scene.RaiseEvent(new RoutedEventArgs(MenuItem.ClickEvent));
         f.Measure(1);
@@ -872,9 +925,8 @@ public sealed class DesktopPetTests
         Assert.IsFalse(saved.DesktopPet.IsVisible);
         Assert.IsFalse(f.Pet.AnimationRunning);
         f.Invoke("InitializeDesktopPet");
-        f.Invoke("DesktopPetMenu_Opened", f.Window.DesktopPetToggle.ContextMenu, new RoutedEventArgs());
-        Assert.IsTrue(f.Window.DesktopPetToggle.ContextMenu.Items.OfType<MenuItem>()
-            .Single(item => Equals(item.Tag, "scene")).IsChecked);
+        f.Window.DesktopPetToggle.ContextMenu.RaiseEvent(new RoutedEventArgs(ContextMenu.OpenedEvent));
+        Assert.IsTrue(SceneChoice(f.Window.DesktopPetToggle.ContextMenu).IsChecked);
         f.Invoke("SetDesktopPetScene", false);
         f.Measure(1);
         Assert.AreEqual(new Point(400, 300), f.Invoke("GetDesktopPetPosition"));
@@ -1724,12 +1776,12 @@ public sealed class DesktopPetTests
         f.Invoke("SetDesktopPetCharacter", DesktopPetCatalog.SunsetDuoId);
         Assert.IsTrue(f.Pet.SceneEnabled);
         var menu = f.Pet.ContextMenu;
-        f.Invoke("DesktopPetMenu_Opened", menu, new RoutedEventArgs());
-        Assert.IsTrue(menu.Items.OfType<MenuItem>().Single(i => Equals(i.Tag, DesktopPetCatalog.SunsetDuoId)).IsChecked);
-        Assert.AreEqual("夕阳城楼", menu.Items.OfType<MenuItem>().Single(i => Equals(i.Tag, "scene")).Header);
+        menu.RaiseEvent(new RoutedEventArgs(ContextMenu.OpenedEvent));
+        Assert.IsTrue(CharacterChoices(menu).Single(i => Equals(i.Tag, DesktopPetCatalog.SunsetDuoId)).IsChecked);
+        Assert.AreEqual("夕阳城楼", SceneChoice(menu).Header);
         f.Invoke("SetDesktopPetCharacter", "pink-haired");
-        f.Invoke("DesktopPetMenu_Opened", menu, new RoutedEventArgs());
-        Assert.AreEqual("透明夕阳城楼", menu.Items.OfType<MenuItem>().Single(i => Equals(i.Tag, "scene")).Header);
+        menu.RaiseEvent(new RoutedEventArgs(ContextMenu.OpenedEvent));
+        Assert.AreEqual("透明夕阳城楼", SceneChoice(menu).Header);
     }
 
     [STATestMethod]
@@ -1803,8 +1855,10 @@ public sealed class DesktopPetTests
         f.Enable("pink-haired"); f.Pet.LookAtPartner(); f.Pet.SwayHands();
         Assert.AreEqual("idle", f.Pet.CurrentClip, "组合专用动作不能套用到其他角色。");
         var menu = f.Pet.ContextMenu;
-        f.Invoke("DesktopPetMenu_Opened", menu, new RoutedEventArgs());
-        Assert.IsTrue(menu.Items.OfType<MenuItem>().Where(i => Equals(i.Tag, "duo-action")).All(i => i.Visibility == Visibility.Collapsed));
+        menu.RaiseEvent(new RoutedEventArgs(ContextMenu.OpenedEvent));
+        var duoActions = SubmenuCommands(menu, "互动动作").Where(i => Equals(i.Tag, "duo-action")).ToArray();
+        Assert.HasCount(2, duoActions);
+        Assert.IsTrue(duoActions.All(i => i.Visibility == Visibility.Collapsed));
     }
 
     [STATestMethod]
@@ -1892,11 +1946,11 @@ public sealed class DesktopPetTests
             library.SetDisplayName("vpet", "小萝");
             library.SetDisplayName(f.Pet.SceneId, "小院子");
             f.Invoke("UpdateDesktopPetDescription");
-            f.Invoke("DesktopPetMenu_Opened", f.Pet.ContextMenu, new RoutedEventArgs());
+            f.Pet.ContextMenu.RaiseEvent(new RoutedEventArgs(ContextMenu.OpenedEvent));
             Assert.IsNull(f.Pet.ToolTip);
             Assert.AreEqual("桌面宠物 · 小萝", System.Windows.Automation.AutomationProperties.GetName(f.Pet));
-            Assert.AreEqual("小萝", f.Pet.ContextMenu.Items.OfType<MenuItem>().Single(i => Equals(i.Tag, "vpet")).Header);
-            Assert.AreEqual("小院子", f.Pet.ContextMenu.Items.OfType<MenuItem>().Single(i => Equals(i.Tag, "scene")).Header);
+            Assert.AreEqual("小萝", CharacterChoices(f.Pet.ContextMenu).Single(i => Equals(i.Tag, "vpet")).Header);
+            Assert.AreEqual("小院子", SceneChoice(f.Pet.ContextMenu).Header);
             Assert.AreEqual(before, JsonSerializer.Serialize(f.Layout.DesktopPet));
         }
         finally
@@ -1905,6 +1959,15 @@ public sealed class DesktopPetTests
             library.SetDisplayName(f.Pet.SceneId, names.GetValueOrDefault(f.Pet.SceneId));
         }
     }
+
+    internal static IEnumerable<MenuItem> SubmenuCommands(ContextMenu menu, string header) =>
+        menu.Items.OfType<MenuItem>().Single(i => Equals(i.Header, header)).Items.OfType<MenuItem>();
+
+    private static IEnumerable<MenuItem> CharacterChoices(ContextMenu menu) =>
+        SubmenuCommands(menu, "角色与场景").Where(i => !Equals(i.Tag, "scene"));
+
+    private static MenuItem SceneChoice(ContextMenu menu) =>
+        SubmenuCommands(menu, "角色与场景").Single(i => Equals(i.Tag, "scene"));
 
     internal sealed class Fixture : IDisposable
     {

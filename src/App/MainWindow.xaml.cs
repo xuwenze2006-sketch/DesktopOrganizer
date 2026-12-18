@@ -305,6 +305,8 @@ namespace DesktopOrganizer
             _backgroundLayoutWriter = backgroundLayoutWriter ?? WriteLayoutJsonAtomically;
             InitializeComponent();
             InitializeRecycleBinContextMenu();
+            DesktopPet.ContextMenu = CreateDesktopPetMenu();
+            DesktopPetToggle.ContextMenu = CreateDesktopPetMenu();
             PetSpeech.ReplyRequested += ReplyToPetSpeech;
             _fileOperationService = new FileOperationService();
             _fileOperationJournalStore = new FileOperationJournalStore(
