@@ -648,10 +648,10 @@
                 ToolTip="拖入图标可移到回收站（需确认）；双击打开；拖动标题区域移动组件">
             <Border.ContextMenu>
                 <ContextMenu>
-                    <MenuItem Header="打开回收站" Click="RecycleBinOpenButton_Click"/>
+                    <MenuItem x:Name="RecycleBinContextOpenMenuItem" Header="打开回收站" Click="RecycleBinOpenButton_Click"/>
                     <MenuItem x:Name="RecycleBinContextEmptyMenuItem" Header="清空回收站…" IsEnabled="False" Click="RecycleBinEmptyButton_Click"/>
                     <Separator/>
-                    <MenuItem Header="隐藏回收站组件" Click="HideRecycleBinWidgetMenuItem_Click"/>
+                    <MenuItem x:Name="RecycleBinContextHideMenuItem" Header="隐藏回收站组件" Click="HideRecycleBinWidgetMenuItem_Click"/>
                 </ContextMenu>
             </Border.ContextMenu>
             <Grid Margin="8">

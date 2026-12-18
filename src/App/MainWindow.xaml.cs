@@ -304,6 +304,7 @@ namespace DesktopOrganizer
             _playFocusSound = playSelectedFocusSound ?? (_ => playFocusSound?.Invoke());
             _backgroundLayoutWriter = backgroundLayoutWriter ?? WriteLayoutJsonAtomically;
             InitializeComponent();
+            InitializeRecycleBinContextMenu();
             PetSpeech.ReplyRequested += ReplyToPetSpeech;
             _fileOperationService = new FileOperationService();
             _fileOperationJournalStore = new FileOperationJournalStore(

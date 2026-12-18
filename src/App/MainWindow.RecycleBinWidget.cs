@@ -51,11 +51,19 @@ namespace DesktopOrganizer
             }
         }
 
+        private void InitializeRecycleBinContextMenu()
+        {
+            var menu = RecycleBinWidget.ContextMenu;
+            DesktopContextMenuAppearance.Apply(menu);
+            DesktopContextMenuAppearance.SetIcon(RecycleBinContextOpenMenuItem, "\uE8DA");
+            DesktopContextMenuAppearance.SetIcon(RecycleBinContextEmptyMenuItem, "\uE74D");
+            DesktopContextMenuAppearance.SetIcon(RecycleBinContextHideMenuItem, "\uE890");
+            TrackGroupContextMenu(menu);
+        }
+
         private void RecycleBinMenuButton_Click(object sender, RoutedEventArgs e)
         {
-            RecycleBinWidget.ContextMenu.PlacementTarget = (UIElement)sender;
-            RecycleBinWidget.ContextMenu.Placement = PlacementMode.Bottom;
-            RecycleBinWidget.ContextMenu.IsOpen = true;
+            DesktopContextMenuAppearance.OpenBelow(RecycleBinWidget.ContextMenu, (FrameworkElement)sender);
             e.Handled = true;
         }
 

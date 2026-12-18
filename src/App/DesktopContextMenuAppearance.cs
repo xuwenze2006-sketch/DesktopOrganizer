@@ -13,13 +13,18 @@ internal static class DesktopContextMenuAppearance
     internal static ContextMenu CreateMenu()
     {
         var menu = new ContextMenu();
+        Apply(menu);
+        return menu;
+    }
+
+    internal static void Apply(ContextMenu menu)
+    {
         UpdateTheme(menu);
         menu.SetResourceReference(FrameworkElement.StyleProperty, typeof(ContextMenu));
         menu.UseLayoutRounding = true;
         menu.SetResourceReference(Control.FontFamilyProperty, SystemFonts.MenuFontFamilyKey);
         TextOptions.SetTextFormattingMode(menu, TextFormattingMode.Display);
         menu.Opened += (_, _) => UpdateTheme(menu);
-        return menu;
     }
 
     internal static MenuItem CreateItem(string header, string glyph)
