@@ -550,24 +550,19 @@ namespace DesktopOrganizer
             FolderPortalInfo portal,
             PortalDirectoryEntry entry)
         {
-            var menu = new ContextMenu();
-            var open = new MenuItem { Header = "打开" };
+            var menu = DesktopContextMenuAppearance.CreateMenu();
+            TrackGroupContextMenu(menu);
+            var open = DesktopContextMenuAppearance.CreateItem("打开", entry.IsDirectory ? "\uE8DA" : "\uE8E5");
             open.Click += (_, _) => OpenFolderPortalEntry(portal, entry);
             menu.Items.Add(open);
 
-            var reveal = new MenuItem
-            {
-                Header = "在资源管理器中显示",
-                InputGestureText = "Shift+Enter"
-            };
+            var reveal = DesktopContextMenuAppearance.CreateItem("在资源管理器中显示", "\uE838");
+            reveal.InputGestureText = "Shift+Enter";
             reveal.Click += (_, _) => RevealFolderPortalEntry(portal, entry);
             menu.Items.Add(reveal);
 
-            var copy = new MenuItem
-            {
-                Header = "复制路径",
-                InputGestureText = "Ctrl+C"
-            };
+            var copy = DesktopContextMenuAppearance.CreateItem("复制路径", "\uE8C8");
+            copy.InputGestureText = "Ctrl+C";
             copy.Click += (_, _) => CopyFolderPortalPath(portal, entry.FullPath);
             menu.Items.Add(copy);
             return menu;
@@ -575,17 +570,11 @@ namespace DesktopOrganizer
 
         private ContextMenu CreateFolderPortalContextMenu(FolderPortalInfo portal)
         {
-            var menu = new ContextMenu();
-            var readonlyHeader = new MenuItem
-            {
-                Header = "真实文件夹入口 · 只读",
-                IsEnabled = false,
-                FontWeight = FontWeights.SemiBold
-            };
-            menu.Items.Add(readonlyHeader);
-            menu.Items.Add(new Separator());
-
-            var openRoot = new MenuItem { Header = "在资源管理器中打开根目录" };
+            var menu = DesktopContextMenuAppearance.CreateMenu();
+            TrackGroupContextMenu(menu);
+            System.Windows.Automation.AutomationProperties.SetName(menu, "只读文件夹入口");
+            var openRoot = DesktopContextMenuAppearance.CreateItem("在资源管理器中打开根目录", "\uE8DA");
+            openRoot.ToolTip = portal.RootPath;
             openRoot.Click += (_, _) =>
             {
                 if (CanUseFolderPortalPath(portal, portal.RootPath))
@@ -595,43 +584,36 @@ namespace DesktopOrganizer
             };
             menu.Items.Add(openRoot);
 
-            var refresh = new MenuItem { Header = "手动刷新（失败不自动重试）" };
+            var refresh = DesktopContextMenuAppearance.CreateItem("刷新入口", "\uE72C");
+            refresh.InputGestureText = "F5";
+            refresh.ToolTip = "重新读取当前目录，读取失败时可再次手动刷新";
             refresh.Click += (_, _) => QueueFolderPortalRead(portal, portal.CurrentRelativePath);
             menu.Items.Add(refresh);
             menu.Items.Add(new Separator());
 
-            var rename = new MenuItem
-            {
-                Header = "重命名入口标题（仅修改本地配置）",
-                IsEnabled = _appLayout.IsEditMode
-            };
+            var rename = DesktopContextMenuAppearance.CreateItem("重命名入口标题…", "\uE8AC");
+            rename.IsEnabled = _appLayout.IsEditMode;
+            rename.ToolTip = "修改卡片上显示的名称";
             rename.Click += (_, _) => RenameFolderPortalTitle(portal);
             menu.Items.Add(rename);
 
-            var sizes = new MenuItem
-            {
-                Header = "入口卡片尺寸（仅布局）",
-                IsEnabled = _appLayout.IsEditMode
-            };
+            var sizes = DesktopContextMenuAppearance.CreateItem("入口尺寸", "\uE9A6");
+            sizes.IsEnabled = _appLayout.IsEditMode;
             sizes.Items.Add(CreateFolderPortalSizeMenuItem(portal, "紧凑 300 × 240", 300, 240));
             sizes.Items.Add(CreateFolderPortalSizeMenuItem(portal, "标准 340 × 280", 340, 280));
             sizes.Items.Add(CreateFolderPortalSizeMenuItem(portal, "宽大 480 × 400", 480, 400));
             menu.Items.Add(sizes);
 
-            var collapse = new MenuItem
-            {
-                Header = portal.IsCollapsed ? "展开入口" : "收起入口"
-            };
+            var collapse = portal.IsCollapsed
+                ? DesktopContextMenuAppearance.CreateItem("展开入口", "\uE70D")
+                : DesktopContextMenuAppearance.CreateItem("收起入口", "\uE70E");
             collapse.Click += (_, _) => ToggleFolderPortalCollapsed(portal);
             menu.Items.Add(collapse);
             menu.Items.Add(new Separator());
 
-            var remove = new MenuItem
-            {
-                Header = "移除此入口配置（不会删除文件夹）",
-                IsEnabled = _appLayout.IsEditMode,
-                Foreground = new SolidColorBrush(Color.FromRgb(178, 75, 67))
-            };
+            var remove = DesktopContextMenuAppearance.CreateItem("移除入口…", "\uE8DE");
+            remove.IsEnabled = _appLayout.IsEditMode;
+            remove.ToolTip = "从桌面移除这张卡片，保留文件夹和其中的内容";
             remove.Click += (_, _) => RemoveFolderPortalConfiguration(portal);
             menu.Items.Add(remove);
             return menu;

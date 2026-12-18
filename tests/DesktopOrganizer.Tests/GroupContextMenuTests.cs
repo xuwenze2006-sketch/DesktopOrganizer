@@ -51,12 +51,9 @@ public sealed class GroupContextMenuTests
         Assert.AreSame(groupMenu.Style, iconMenu.Style);
         Assert.IsNotNull(groupMenu.Style);
 
-        var portalMenu = (ContextMenu)Invoke(fixture.Window, "CreateFolderPortalContextMenu", new FolderPortalInfo())!;
-        Assert.IsFalse(portalMenu.Resources.MergedDictionaries.Contains(theme));
-        Assert.AreNotSame(groupMenu.Style, portalMenu.Style);
     }
 
-    private static ContextMenu MenuForRightClick(UIElement source)
+    internal static ContextMenu MenuForRightClick(UIElement source)
     {
         // 让 WPF 自己在真实视觉树中选择弹出菜单的目标，不需要显示窗口或注入鼠标。
         var opening = (ContextMenuEventArgs)Activator.CreateInstance(typeof(ContextMenuEventArgs),

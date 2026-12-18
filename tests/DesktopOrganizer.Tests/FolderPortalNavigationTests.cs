@@ -176,11 +176,71 @@ public sealed class FolderPortalNavigationTests
     }
 
     [STATestMethod]
+    public void PortalCardAndEntryRows_OpenTheirOwnFluentMenusAndKeepLayoutEditsOnTheCard()
+    {
+        using var fixture = new Fixture();
+        var layout = fixture.Field<AppLayoutData>("_appLayout");
+        layout.IsEditMode = false;
+        fixture.Portal.Width = 340;
+        fixture.Portal.Height = 280;
+        fixture.Read("A");
+
+        var reference = fixture.Window.RecycleBinWidget.ContextMenu;
+        var cardMenu = fixture.Visual.ContextMenu;
+        var card = (Border)fixture.Visual;
+        Assert.AreSame(cardMenu, GroupContextMenuTests.MenuForRightClick(((Grid)card.Child).Children[0]));
+        Assert.AreSame(reference.Style, cardMenu.Style);
+        Assert.IsNotNull(cardMenu.Style);
+        var theme = reference.Resources.MergedDictionaries.Single(dictionary =>
+            dictionary.Source?.OriginalString.Contains("PresentationFramework.Fluent;", StringComparison.Ordinal) == true);
+        Assert.IsTrue(cardMenu.Resources.MergedDictionaries.Contains(theme));
+        var commands = cardMenu.Items.OfType<MenuItem>().ToArray();
+        foreach (var item in commands) Assert.IsInstanceOfType<TextBlock>(item.Icon);
+        CollectionAssert.AreEquivalent(new[] { "重命名入口标题…", "入口尺寸", "移除入口…" },
+            commands.Where(item => !item.IsEnabled).Select(item => (string)item.Header).ToArray());
+        Assert.IsTrue(commands.Any(item => Equals(item.Header, "收起入口")));
+        Assert.AreEqual("标准 340 × 280", CheckedSize(cardMenu));
+
+        foreach (var row in fixture.List.Items.Cast<ListBoxItem>())
+        {
+            var rowMenu = GroupContextMenuTests.MenuForRightClick(((Grid)row.Content).Children[1]);
+            Assert.AreSame(row.ContextMenu, rowMenu);
+            Assert.AreNotSame(cardMenu, rowMenu);
+            Assert.AreSame(reference.Style, rowMenu.Style);
+            CollectionAssert.AreEqual(new[] { "打开", "在资源管理器中显示", "复制路径" },
+                rowMenu.Items.Cast<MenuItem>().Select(item => (string)item.Header).ToArray());
+        }
+
+        layout.IsEditMode = true;
+        fixture.Portal.IsCollapsed = true;
+        fixture.Portal.Width = 480;
+        fixture.Portal.Height = 400;
+        fixture.Invoke("EnsureFolderPortalVisuals");
+        var rebuilt = fixture.Visual.ContextMenu;
+        Assert.AreNotSame(cardMenu, rebuilt);
+        Assert.IsTrue(rebuilt.Items.OfType<MenuItem>().All(item => item.IsEnabled));
+        Assert.IsTrue(rebuilt.Items.OfType<MenuItem>().Any(item => Equals(item.Header, "展开入口")));
+        Assert.AreEqual("宽大 480 × 400", CheckedSize(rebuilt));
+
+        static string CheckedSize(ContextMenu cardMenu)
+        {
+            var sizes = cardMenu.Items.OfType<MenuItem>().Single(item => Equals(item.Header, "入口尺寸"));
+            var choices = sizes.Items.Cast<MenuItem>().ToArray();
+            Assert.HasCount(3, choices);
+            Assert.IsTrue(choices.All(choice => choice.IsCheckable && choice.Icon is null));
+            return (string)choices.Single(choice => choice.IsChecked).Header;
+        }
+    }
+
+    [STATestMethod]
     public void AncestorMenu_JumpsDirectlyAndSelectsBranchBeingLeft()
     {
         using var fixture = new Fixture();
         fixture.Read(@"A\Nested");
-        MenuItem[] menu = fixture.Button("FolderPortalBreadcrumbButton").ContextMenu.Items.Cast<MenuItem>().ToArray();
+        ContextMenu breadcrumb = fixture.Button("FolderPortalBreadcrumbButton").ContextMenu;
+        Assert.AreSame(fixture.Visual.ContextMenu.Style, breadcrumb.Style);
+        MenuItem[] menu = breadcrumb.Items.Cast<MenuItem>().ToArray();
+        Assert.IsTrue(menu.All(item => item.Icon is TextBlock));
         CollectionAssert.AreEqual(new[] { "", "A", @"A\Nested" }, menu.Select(item => (string)item.Tag).ToArray());
         Assert.IsFalse(menu[^1].IsEnabled);
         fixture.CompleteRead(() => menu[1].RaiseEvent(new RoutedEventArgs(MenuItem.ClickEvent)));

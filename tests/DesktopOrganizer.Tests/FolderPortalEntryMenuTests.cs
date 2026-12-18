@@ -32,6 +32,7 @@ public sealed class FolderPortalEntryMenuTests
         ContextMenu menu = row.ContextMenu;
         Assert.AreNotSame(placeholder, menu);
         MenuItem[] commands = menu.Items.Cast<MenuItem>().ToArray();
+        Assert.IsTrue(commands.All(item => item.Icon is TextBlock));
         CollectionAssert.AreEqual(new[] { "打开", "在资源管理器中显示", "复制路径" },
             commands.Select(command => (string)command.Header).ToArray());
         CollectionAssert.AreEqual(new[] { "", "Shift+Enter", "Ctrl+C" },

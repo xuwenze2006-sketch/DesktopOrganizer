@@ -54,7 +54,8 @@ public partial class MainWindow
             ToolTip = $"{Path.Combine(portal.RootPath, current)}\n点击路径，直接返回任一上级目录"
         };
         System.Windows.Automation.AutomationProperties.SetName(pathButton, "选择上级目录");
-        var menu = new ContextMenu();
+        var menu = DesktopContextMenuAppearance.CreateMenu();
+        TrackGroupContextMenu(menu);
         foreach (string ancestor in GetFolderPortalAncestorPaths(current))
         {
             var item = new MenuItem
@@ -69,16 +70,12 @@ public partial class MainWindow
                 ToolTip = Path.Combine(portal.RootPath, ancestor),
                 IsEnabled = !string.Equals(ancestor, current, StringComparison.OrdinalIgnoreCase)
             };
+            DesktopContextMenuAppearance.SetIcon(item, ancestor.Length == 0 ? "\uE80F" : "\uE8B7");
             item.Click += (_, _) => NavigateFolderPortalAncestor(portal, ancestor);
             menu.Items.Add(item);
         }
         pathButton.ContextMenu = menu;
-        pathButton.Click += (_, _) =>
-        {
-            menu.PlacementTarget = pathButton;
-            menu.Placement = System.Windows.Controls.Primitives.PlacementMode.Bottom;
-            menu.IsOpen = true;
-        };
+        pathButton.Click += (_, _) => DesktopContextMenuAppearance.OpenBelow(menu, pathButton);
         Grid.SetColumn(pathButton, 1);
         row.Children.Add(pathButton);
         return row;
