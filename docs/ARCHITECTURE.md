@@ -54,7 +54,7 @@
 | `OrganizationRuleEngine.cs` / `UserOrganizationRules.cs` | 无副作用预览、规则生命周期、冲突与动作计划 |
 | `FolderPortalService.cs` | 根身份和路径边界核验、TopDirectoryOnly 只读枚举 |
 | `FileOperationJournal.cs` / `FileOperationJournalStore.cs` | 逐项状态机、写前协调、原子独立存储和只读恢复核验 |
-| `TrayIconService.cs` | 通知区域图标、原生菜单与 Explorer 重启恢复 |
+| `TrayIconService.cs`、`TrayContextMenu.cs` | 通知区域图标、独立窗口承载的 Fluent 菜单与 Explorer 重启恢复 |
 | `AppDiagnostics.cs` | 慢操作和健康状态日志 |
 | `FocusWorkspaceController.cs` | 专注任务、方案、会话结算、检查点恢复与串行后台存储协调 |
 | `FocusWorkspaceStore.cs` | 专注独立文件存储、格式校验、原子替换和按月历史；另有隔离测试用内存实现 |
@@ -69,7 +69,7 @@
 | `NativeMethods.ShellIcons.cs` | 真实文件的 Shell 图标句柄提取（仅由后台服务调用） |
 | `NativeMethods.ShellNamespace.cs` | 桌面命名空间枚举、PIDL 图标及 Shell 动作 |
 | `ShellDesktopItemPolicy.cs` | Shell 桌面项目白名单；当前仅允许回收站 CLSID |
-| `NativeMethods.Tray.cs` | 原生通知区域图标和菜单 |
+| `NativeMethods.Tray.cs` | 注册原生通知区域图标、取得菜单锚点与归还托盘焦点 |
 | `NativeMethods.DesktopInput.cs` | 不激活桌面的键盘命令、鼠标语境与前台切换监听 |
 | `NativeMethods.Display.cs` | 显示器枚举、工作区、DPI 和物理窗口范围 |
 | `NativeMethods.RecycleBin.cs` | 回收站状态查询与清空 Shell API 封装 |

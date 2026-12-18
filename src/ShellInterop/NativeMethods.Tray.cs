@@ -1,11 +1,8 @@
-// 原生通知区域图标与菜单
-// 本文件由 v1.12 Win32 互操作模块拆分；P/Invoke 与行为保持自 v1.11.6 不变。
+// 通知区域图标、屏幕像素定位与键盘焦点。
 namespace DesktopOrganizer
 {
     internal static partial class NativeMethods
     {
-        // ==================== 通知区域图标与原生菜单 ====================
-
         [StructLayout(LayoutKind.Sequential, CharSet = CharSet.Unicode)]
         private struct NotifyIconData
         {
@@ -42,6 +39,21 @@ namespace DesktopOrganizer
             public int Y;
         }
 
+        [StructLayout(LayoutKind.Sequential)]
+        private struct NotifyIconIdentifier
+        {
+            public uint Size;
+            public IntPtr Window;
+            public uint Id;
+            public Guid GuidItem;
+        }
+
+        [DllImport("shell32.dll", ExactSpelling = true)]
+        private static extern int Shell_NotifyIconGetRect(ref NotifyIconIdentifier identifier, out NativeRect bounds);
+
+        [DllImport("user32.dll")]
+        private static extern IntPtr MonitorFromPoint(NativePoint point, uint flags);
+
         [DllImport("shell32.dll", CharSet = CharSet.Unicode, SetLastError = true)]
         [return: MarshalAs(UnmanagedType.Bool)]
         private static extern bool Shell_NotifyIcon(uint dwMessage, ref NotifyIconData lpData);
@@ -56,27 +68,6 @@ namespace DesktopOrganizer
         private static extern IntPtr GetModuleHandle(string? lpModuleName);
 
         [DllImport("user32.dll", SetLastError = true)]
-        private static extern IntPtr CreatePopupMenu();
-
-        [DllImport("user32.dll", CharSet = CharSet.Unicode, SetLastError = true)]
-        [return: MarshalAs(UnmanagedType.Bool)]
-        private static extern bool AppendMenu(IntPtr hMenu, uint uFlags, UIntPtr uIDNewItem, string? lpNewItem);
-
-        [DllImport("user32.dll", SetLastError = true)]
-        [return: MarshalAs(UnmanagedType.Bool)]
-        private static extern bool DestroyMenu(IntPtr hMenu);
-
-        [DllImport("user32.dll", SetLastError = true)]
-        private static extern uint TrackPopupMenu(
-            IntPtr hMenu,
-            uint uFlags,
-            int x,
-            int y,
-            int nReserved,
-            IntPtr hWnd,
-            IntPtr prcRect);
-
-        [DllImport("user32.dll", SetLastError = true)]
         [return: MarshalAs(UnmanagedType.Bool)]
         private static extern bool GetCursorPos(out NativePoint lpPoint);
 
@@ -84,30 +75,14 @@ namespace DesktopOrganizer
         [return: MarshalAs(UnmanagedType.Bool)]
         private static extern bool SetForegroundWindow(IntPtr hWnd);
 
-        [DllImport("user32.dll", SetLastError = true)]
-        [return: MarshalAs(UnmanagedType.Bool)]
-        private static extern bool PostMessage(IntPtr hWnd, uint msg, IntPtr wParam, IntPtr lParam);
-
         private const uint NimAdd = 0x00000000;
         private const uint NimModify = 0x00000001;
         private const uint NimDelete = 0x00000002;
+        private const uint NimSetFocus = 0x00000003;
         private const uint NifMessage = 0x00000001;
         private const uint NifIcon = 0x00000002;
         private const uint NifTip = 0x00000004;
         private const int IdiApplication = 32512;
-
-        private const uint MfString = 0x00000000;
-        private const uint MfSeparator = 0x00000800;
-        private const uint MfChecked = 0x00000008;
-        private const uint TpmRightButton = 0x0002;
-        private const uint TpmReturnCommand = 0x0100;
-        private const uint WmNull = 0x0000;
-
-        internal const int TrayCommandTogglePanel = 1001;
-        internal const int TrayCommandPauseResume = 1002;
-        internal const int TrayCommandRefresh = 1003;
-        internal const int TrayCommandToggleAutoStart = 1004;
-        internal const int TrayCommandExit = 1099;
 
         internal static uint GetTaskbarCreatedMessage()
         {
@@ -127,6 +102,12 @@ namespace DesktopOrganizer
         }
 
         internal static void RemoveTrayIcon(IntPtr windowHandle, uint iconId)
+            => NotifyTrayIcon(NimDelete, windowHandle, iconId);
+
+        internal static void RestoreTrayIconFocus(IntPtr windowHandle, uint iconId)
+            => NotifyTrayIcon(NimSetFocus, windowHandle, iconId);
+
+        private static void NotifyTrayIcon(uint message, IntPtr windowHandle, uint iconId)
         {
             var data = new NotifyIconData
             {
@@ -138,7 +119,7 @@ namespace DesktopOrganizer
                 szInfoTitle = string.Empty
             };
 
-            _ = Shell_NotifyIcon(NimDelete, ref data);
+            _ = Shell_NotifyIcon(message, ref data);
         }
 
         private static NotifyIconData CreateNotifyIconData(
@@ -173,58 +154,52 @@ namespace DesktopOrganizer
                 : LoadIcon(IntPtr.Zero, new IntPtr(IdiApplication));
         }
 
-        internal static int ShowTrayContextMenu(
-            IntPtr ownerWindow,
-            bool controlPanelVisible,
-            bool organizerPaused,
-            bool autoStartEnabled)
+        internal static void ActivateTrayMenuHost(IntPtr host)
         {
-            IntPtr menu = CreatePopupMenu();
-            if (menu == IntPtr.Zero)
+            _ = ShowWindow(host, 4); // SW_SHOWNOACTIVATE; only the temporary menu host may take focus.
+            _ = SetForegroundWindow(host);
+        }
+
+        internal static bool TryGetTrayMenuAnchor(IntPtr window, uint iconId, out Int32Rect anchor, out PlacementMode side)
+        {
+            var identifier = new NotifyIconIdentifier { Size = (uint)Marshal.SizeOf<NotifyIconIdentifier>(), Window = window, Id = iconId };
+            side = PlacementMode.Top;
+            if (Shell_NotifyIconGetRect(ref identifier, out var bounds) == 0 &&
+                bounds.Right > bounds.Left && bounds.Bottom > bounds.Top)
             {
-                return 0;
+                anchor = new Int32Rect(bounds.Left, bounds.Top, bounds.Right - bounds.Left, bounds.Bottom - bounds.Top);
+            }
+            else if (GetCursorPos(out var cursor))
+            {
+                anchor = new Int32Rect(cursor.X, cursor.Y, 1, 1);
+            }
+            else
+            {
+                anchor = default;
+                return false;
             }
 
-            try
+            var center = new NativePoint { X = anchor.X + anchor.Width / 2, Y = anchor.Y + anchor.Height / 2 };
+            var monitor = MonitorFromPoint(center, 2); // MONITOR_DEFAULTTONEAREST
+            var info = new MonitorInfoEx { Size = Marshal.SizeOf<MonitorInfoEx>(), DeviceName = string.Empty };
+            if (GetMonitorInfo(monitor, ref info))
             {
-                string panelText = controlPanelVisible ? "隐藏控制栏" : "显示控制栏";
-                string pauseText = organizerPaused ? "继续整理" : "暂停整理";
-
-                _ = AppendMenu(menu, MfString, new UIntPtr((uint)TrayCommandTogglePanel), panelText);
-                _ = AppendMenu(menu, MfString, new UIntPtr((uint)TrayCommandPauseResume), pauseText);
-                _ = AppendMenu(menu, MfString, new UIntPtr((uint)TrayCommandRefresh), "刷新桌面");
-                _ = AppendMenu(menu, MfSeparator, UIntPtr.Zero, null);
-                _ = AppendMenu(
-                    menu,
-                    MfString | (autoStartEnabled ? MfChecked : 0),
-                    new UIntPtr((uint)TrayCommandToggleAutoStart),
-                    "开机自动启动");
-                _ = AppendMenu(menu, MfSeparator, UIntPtr.Zero, null);
-                _ = AppendMenu(menu, MfString, new UIntPtr((uint)TrayCommandExit), "退出 DesktopOrganizer");
-
-                if (!GetCursorPos(out NativePoint cursor))
-                {
-                    return 0;
-                }
-
-                _ = SetForegroundWindow(ownerWindow);
-                uint command = TrackPopupMenu(
-                    menu,
-                    TpmRightButton | TpmReturnCommand,
-                    cursor.X,
-                    cursor.Y,
-                    0,
-                    ownerWindow,
-                    IntPtr.Zero);
-
-                // 让通知区域正确关闭菜单；这是 TrackPopupMenu 的标准配套处理。
-                _ = PostMessage(ownerWindow, WmNull, IntPtr.Zero, IntPtr.Zero);
-                return unchecked((int)command);
+                var work = info.Work;
+                side = GetTrayMenuSide(anchor, new Int32Rect(work.Left, work.Top, work.Right - work.Left, work.Bottom - work.Top));
             }
-            finally
-            {
-                _ = DestroyMenu(menu);
-            }
+            return true;
+        }
+
+        internal static PlacementMode GetTrayMenuSide(Int32Rect anchor, Int32Rect workArea)
+        {
+            int x = anchor.X + anchor.Width / 2;
+            int y = anchor.Y + anchor.Height / 2;
+            if (y < workArea.Y) return PlacementMode.Bottom;
+            if (y >= workArea.Y + workArea.Height) return PlacementMode.Top;
+            if (x < workArea.X) return PlacementMode.Right;
+            if (x >= workArea.X + workArea.Width) return PlacementMode.Left;
+            // Overflow panels and auto-hidden taskbars can place the icon inside the work area.
+            return y < workArea.Y + workArea.Height / 2 ? PlacementMode.Bottom : PlacementMode.Top;
         }
 
         private static string Truncate(string value, int maxLength)

@@ -16,10 +16,7 @@ namespace DesktopOrganizer
         private readonly Func<bool> _isOrganizerPaused;
         private readonly Func<bool> _isAutoStartEnabled;
         private readonly Action _toggleControlPanel;
-        private readonly Action _togglePause;
-        private readonly Action _refresh;
-        private readonly Action _toggleAutoStart;
-        private readonly Action _exit;
+        private readonly TrayContextMenu _menu;
         private readonly Action _registrationFailed;
         private bool _disposed;
 
@@ -40,10 +37,8 @@ namespace DesktopOrganizer
             _isOrganizerPaused = isOrganizerPaused;
             _isAutoStartEnabled = isAutoStartEnabled;
             _toggleControlPanel = toggleControlPanel;
-            _togglePause = togglePause;
-            _refresh = refresh;
-            _toggleAutoStart = toggleAutoStart;
-            _exit = exit;
+            _menu = new TrayContextMenu(toggleControlPanel, togglePause, refresh, toggleAutoStart, exit,
+                () => NativeMethods.RestoreTrayIconFocus(_windowHandle, IconId));
             _registrationFailed = registrationFailed;
             TaskbarCreatedMessage = NativeMethods.GetTaskbarCreatedMessage();
         }
@@ -104,6 +99,7 @@ namespace DesktopOrganizer
             if ((uint)message == TaskbarCreatedMessage)
             {
                 // Explorer 重启后通知区域会被清空，此时自动重新注册图标。
+                _menu.Close();
                 Initialize(notifyOnFailure: true);
                 return true;
             }
@@ -122,39 +118,14 @@ namespace DesktopOrganizer
 
                 case WmRightButtonUp:
                 case WmContextMenu:
-                    ShowContextMenu();
+                    if (NativeMethods.TryGetTrayMenuAnchor(_windowHandle, IconId, out var anchor, out var side))
+                    {
+                        _menu.Show(anchor, side, _isControlPanelVisible(), _isOrganizerPaused(), _isAutoStartEnabled());
+                    }
                     break;
             }
 
             return true;
-        }
-
-        private void ShowContextMenu()
-        {
-            int command = NativeMethods.ShowTrayContextMenu(
-                _windowHandle,
-                _isControlPanelVisible(),
-                _isOrganizerPaused(),
-                _isAutoStartEnabled());
-
-            switch (command)
-            {
-                case NativeMethods.TrayCommandTogglePanel:
-                    _toggleControlPanel();
-                    break;
-                case NativeMethods.TrayCommandPauseResume:
-                    _togglePause();
-                    break;
-                case NativeMethods.TrayCommandRefresh:
-                    _refresh();
-                    break;
-                case NativeMethods.TrayCommandToggleAutoStart:
-                    _toggleAutoStart();
-                    break;
-                case NativeMethods.TrayCommandExit:
-                    _exit();
-                    break;
-            }
         }
 
         private string BuildToolTip()
@@ -172,6 +143,7 @@ namespace DesktopOrganizer
             }
 
             _disposed = true;
+            _menu.Dispose();
             if (IsRegistered)
             {
                 NativeMethods.RemoveTrayIcon(_windowHandle, IconId);
