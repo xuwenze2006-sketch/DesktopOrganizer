@@ -3,21 +3,47 @@ using System.Windows.Automation.Peers;
 
 namespace DesktopOrganizer;
 
-internal static class IconContextMenuAppearance
+internal static class DesktopContextMenuAppearance
 {
     [ThreadStatic]
     private static Dictionary<string, ResourceDictionary>? _themes;
 
     private static readonly FontFamily IconFont = new("Segoe Fluent Icons, Segoe MDL2 Assets");
 
-    internal static void Apply(ContextMenu menu)
+    internal static ContextMenu CreateMenu()
     {
+        var menu = new ContextMenu();
         UpdateTheme(menu);
         menu.SetResourceReference(FrameworkElement.StyleProperty, typeof(ContextMenu));
         menu.UseLayoutRounding = true;
         menu.SetResourceReference(Control.FontFamilyProperty, SystemFonts.MenuFontFamilyKey);
         TextOptions.SetTextFormattingMode(menu, TextFormattingMode.Display);
         menu.Opened += (_, _) => UpdateTheme(menu);
+        return menu;
+    }
+
+    internal static MenuItem CreateItem(string header, string glyph)
+    {
+        var item = new MenuItem { Header = header };
+        SetIcon(item, glyph);
+        return item;
+    }
+
+    // The same menu can next be opened by a right click on a different part of the desktop.
+    internal static void OpenBelow(ContextMenu menu, FrameworkElement target)
+    {
+        if (menu.IsOpen) return;
+        menu.PlacementTarget = target;
+        menu.Placement = PlacementMode.Bottom;
+        menu.Closed += RestoreMousePlacement;
+        menu.IsOpen = true;
+
+        void RestoreMousePlacement(object sender, RoutedEventArgs e)
+        {
+            menu.Closed -= RestoreMousePlacement;
+            menu.ClearValue(ContextMenu.PlacementProperty);
+            menu.ClearValue(ContextMenu.PlacementTargetProperty);
+        }
     }
 
     internal static void SetIcon(MenuItem item, string glyph)

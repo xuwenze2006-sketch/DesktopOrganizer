@@ -47,18 +47,8 @@ public partial class MainWindow
         _lastIconMenuAnchor = ((IconTag)icon.Tag).DisplayName;
         icon.BringIntoView();
         if (IsActive) icon.Focus();
-        menu.PlacementTarget = icon;
-        menu.Placement = PlacementMode.Bottom;
-        menu.Closed += RestoreMousePlacement;
-        menu.IsOpen = true;
+        DesktopContextMenuAppearance.OpenBelow(menu, icon);
         menu.Items.OfType<MenuItem>().FirstOrDefault(i => i.IsEnabled && i.Visibility == Visibility.Visible)?.Focus();
         return true;
-
-        void RestoreMousePlacement(object sender, RoutedEventArgs e)
-        {
-            menu.Closed -= RestoreMousePlacement;
-            menu.ClearValue(ContextMenu.PlacementProperty);
-            menu.ClearValue(ContextMenu.PlacementTargetProperty);
-        }
     }
 }

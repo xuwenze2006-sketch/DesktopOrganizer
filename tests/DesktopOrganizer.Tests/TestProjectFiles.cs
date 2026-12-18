@@ -15,6 +15,7 @@ internal static class TestProjectFiles
         {
             ["MainWindow.xaml"] = "src/App",
             ["MainWindow.DesktopHost.cs"] = "src/App",
+            ["DesktopContextMenuAppearance.cs"] = "src/App",
             ["InboxWindow.xaml"] = "src/Inbox",
             ["OperationCenterWindow.xaml"] = "src/App",
             ["RuleManagerWindow.xaml"] = "src/App",

@@ -106,12 +106,10 @@ public partial class MainWindow
 
     private MenuItem CreatePasteFilesMenuItem(string? targetFolder = null)
     {
-        var paste = new MenuItem
-        {
-            Header = targetFolder is null ? "粘贴到桌面" : "粘贴到此文件夹",
-            InputGestureText = targetFolder is null ? "Ctrl+V" : "",
-            Tag = "paste-files"
-        };
+        var paste = DesktopContextMenuAppearance.CreateItem(
+            targetFolder is null ? "粘贴到桌面" : "粘贴到此文件夹", "\uE77F");
+        paste.InputGestureText = targetFolder is null ? "Ctrl+V" : "";
+        paste.Tag = "paste-files";
         paste.Click += async (_, _) => await PasteDesktopFilesAsync(targetFolder);
         return paste;
     }

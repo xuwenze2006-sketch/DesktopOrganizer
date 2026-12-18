@@ -27,6 +27,83 @@ public sealed class GroupContextMenuTests
     }
 
     [STATestMethod]
+    public void GroupBackgroundAndNestedIcon_OpenTheirOwnMenusWithTheSameLocalTheme()
+    {
+        using var fixture = new DesktopFileClipboardTests.Fixture();
+        var group = new GroupInfo { Width = 280, Height = 200, ItemNames = ["source.txt"] };
+        fixture.Field<AppLayoutData>("_appLayout").Groups.Add(group);
+        fixture.Items["source.txt"] = fixture.Source;
+        fixture.Rebuild();
+        var container = (Border)fixture.Field<Dictionary<string, FrameworkElement>>("_groupVisuals")[group.Id];
+        var grid = (Grid)container.Child;
+        ContextMenu groupMenu = ((Border)grid.Children[0]).ContextMenu;
+        var body = (Border)grid.Children[1];
+        Assert.AreSame(groupMenu, MenuForRightClick(body.Child));
+
+        var icon = (Border)fixture.Field<Dictionary<string, FrameworkElement>>("_allIconVisuals")["source.txt"];
+        var iconMenu = MenuForRightClick(icon.Child);
+        Assert.AreSame(icon.ContextMenu, iconMenu);
+        Assert.AreNotSame(groupMenu, iconMenu);
+        Assert.IsTrue(iconMenu.Items.OfType<MenuItem>().Any(item => Equals(item.Header, "打开")));
+        var theme = groupMenu.Resources.MergedDictionaries.Single(dictionary =>
+            dictionary.Source?.OriginalString.Contains("PresentationFramework.Fluent;", StringComparison.Ordinal) == true);
+        Assert.IsTrue(iconMenu.Resources.MergedDictionaries.Contains(theme));
+        Assert.AreSame(groupMenu.Style, iconMenu.Style);
+        Assert.IsNotNull(groupMenu.Style);
+
+        var portalMenu = (ContextMenu)Invoke(fixture.Window, "CreateFolderPortalContextMenu", new FolderPortalInfo())!;
+        Assert.IsFalse(portalMenu.Resources.MergedDictionaries.Contains(theme));
+        Assert.AreNotSame(groupMenu.Style, portalMenu.Style);
+    }
+
+    private static ContextMenu MenuForRightClick(UIElement source)
+    {
+        // 让 WPF 自己在真实视觉树中选择弹出菜单的目标，不需要显示窗口或注入鼠标。
+        var opening = (ContextMenuEventArgs)Activator.CreateInstance(typeof(ContextMenuEventArgs),
+            BindingFlags.Instance | BindingFlags.NonPublic, null, [source, true, 5d, 5d], null)!;
+        source.RaiseEvent(opening);
+        Assert.IsFalse(opening.Handled);
+        var owner = (FrameworkElement?)typeof(ContextMenuEventArgs)
+            .GetProperty("TargetElement", BindingFlags.Instance | BindingFlags.NonPublic)!.GetValue(opening);
+        Assert.IsNotNull(owner);
+        Assert.IsNotNull(owner.ContextMenu);
+        return owner.ContextMenu;
+    }
+
+    [STATestMethod]
+    public void FluentGroupMenu_ShowsCommandIconsAndPreservesSortChecksAndUnavailableCommands()
+    {
+        using var fixture = new DesktopFileClipboardTests.Fixture();
+        fixture.Clipboard.HasFiles = false;
+        var group = new GroupInfo { Width = 280, Height = 200, SortMode = GroupSortMode.Type };
+        var container = (Border)Invoke(fixture.Window, "CreateGroupVisual", group, fixture.Items)!;
+        ContextMenu menu = ((Border)((Grid)container.Child).Children[0]).ContextMenu;
+        menu.RaiseEvent(new RoutedEventArgs(ContextMenu.OpenedEvent));
+        var commands = menu.Items.OfType<MenuItem>().ToArray();
+        foreach (var command in commands)
+            Assert.IsInstanceOfType<TextBlock>(command.Icon, command.Header?.ToString());
+        var paste = commands.Single(item => Equals(item.Tag, "paste-files"));
+        Assert.IsFalse(paste.IsEnabled);
+        var copy = commands.Single(item => item.Items.OfType<MenuItem>().Any(child => child.Tag is GroupTextListFormat));
+        Assert.IsFalse(copy.IsEnabled);
+        foreach (var format in copy.Items.OfType<MenuItem>())
+            Assert.IsInstanceOfType<TextBlock>(format.Icon);
+        var sort = commands.Single(item => Equals(item.Header, "排序"));
+        var modes = sort.Items.OfType<MenuItem>().ToArray();
+        Assert.AreEqual(Enum.GetValues<GroupSortMode>().Length, modes.Length);
+        Assert.IsTrue(modes.All(mode => mode.IsCheckable && mode.Icon is null));
+        Assert.AreEqual(GroupSortMode.Type, modes.Single(mode => mode.IsChecked).Tag);
+
+        menu.RaiseEvent(new RoutedEventArgs(ContextMenu.ClosedEvent));
+        group.SortMode = GroupSortMode.Name;
+        fixture.Clipboard.HasFiles = true;
+        menu.RaiseEvent(new RoutedEventArgs(ContextMenu.OpenedEvent));
+        Assert.IsTrue(paste.IsEnabled);
+        Assert.AreEqual(GroupSortMode.Name, modes.Single(mode => mode.IsChecked).Tag);
+        menu.RaiseEvent(new RoutedEventArgs(ContextMenu.ClosedEvent));
+    }
+
+    [STATestMethod]
     [DataRow(10, true)] // 主菜单
     [DataRow(20, true)] // 排序子菜单
     [DataRow(30, true)] // 更深一级子菜单

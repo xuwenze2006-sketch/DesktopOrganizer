@@ -169,22 +169,21 @@ namespace DesktopOrganizer
         internal ContextMenu CreateIconContextMenu(string fullPath, string displayName, GroupInfo? parentGroup)
         {
             bool isShellNamespace = ShellItemLocation.TryDecode(fullPath, out string shellParsingName, out _);
-            var menu = new ContextMenu();
-            IconContextMenuAppearance.Apply(menu);
+            var menu = DesktopContextMenuAppearance.CreateMenu();
 
-            var open = IconMenuItem("打开", "\uE8E5");
+            var open = DesktopContextMenuAppearance.CreateItem("打开", "\uE8E5");
             open.Click += (_, _) => OpenDesktopItem(fullPath);
             menu.Items.Add(open);
 
             if (isShellNamespace)
             {
-                var properties = IconMenuItem("属性", "\uE946");
+                var properties = DesktopContextMenuAppearance.CreateItem("属性", "\uE946");
                 properties.Click += (_, _) => OpenShellItemProperties(shellParsingName, displayName);
                 menu.Items.Add(properties);
             }
             else
             {
-                var reveal = IconMenuItem("在资源管理器中显示", "\uE838");
+                var reveal = DesktopContextMenuAppearance.CreateItem("在资源管理器中显示", "\uE838");
                 reveal.Click += (_, _) => RevealInExplorer(fullPath);
                 menu.Items.Add(reveal);
             }
@@ -194,29 +193,28 @@ namespace DesktopOrganizer
             string? renameIdentity = null;
             if (!isShellNamespace)
             {
-                rename = IconMenuItem("重命名…", "\uE8AC");
+                rename = DesktopContextMenuAppearance.CreateItem("重命名…", "\uE8AC");
                 rename.InputGestureText = "F2";
                 rename.Click += async (_, _) => await RenameDesktopItemAsync(displayName, fullPath, expectedIdentity: renameIdentity);
                 menu.Items.Add(rename);
-                copyFiles = IconMenuItem("复制", "\uE8C8");
+                copyFiles = DesktopContextMenuAppearance.CreateItem("复制", "\uE8C8");
                 copyFiles.InputGestureText = "Ctrl+C";
                 copyFiles.Tag = "copy-files";
                 copyFiles.Click += (_, _) => CopySelectedDesktopFiles();
                 menu.Items.Add(copyFiles);
             }
             var pasteFiles = CreatePasteFilesMenuItem(!isShellNamespace && Directory.Exists(fullPath) ? fullPath : null);
-            IconContextMenuAppearance.SetIcon(pasteFiles, "\uE77F");
             menu.Items.Add(pasteFiles);
             menu.Items.Add(new Separator());
-            var editTags = IconMenuItem("本地标签…", "\uE8EC");
+            var editTags = DesktopContextMenuAppearance.CreateItem("本地标签…", "\uE8EC");
             editTags.Click += (_, _) => EditDesktopItemTags(displayName);
-            var tagMenu = IconMenuItem("本地标签", "\uE8EC");
+            var tagMenu = DesktopContextMenuAppearance.CreateItem("本地标签", "\uE8EC");
             tagMenu.Visibility = Visibility.Collapsed;
-            var editOne = IconMenuItem("编辑此项标签…", "\uE70F");
+            var editOne = DesktopContextMenuAppearance.CreateItem("编辑此项标签…", "\uE70F");
             editOne.Click += (_, _) => EditDesktopItemTags(displayName);
-            var batchAddTags = IconMenuItem("添加标签…", "\uE710");
+            var batchAddTags = DesktopContextMenuAppearance.CreateItem("添加标签…", "\uE710");
             batchAddTags.Click += (_, _) => EditSelectedItemTags(remove: false);
-            var batchRemoveTags = IconMenuItem("移除标签…", "\uE738");
+            var batchRemoveTags = DesktopContextMenuAppearance.CreateItem("移除标签…", "\uE738");
             batchRemoveTags.Click += (_, _) => EditSelectedItemTags(remove: true);
             tagMenu.Items.Add(editOne);
             tagMenu.Items.Add(new Separator());
@@ -225,13 +223,13 @@ namespace DesktopOrganizer
             menu.Items.Add(editTags);
             menu.Items.Add(tagMenu);
 
-            var select = IconMenuItem("取消选择", "\uE8E6");
+            var select = DesktopContextMenuAppearance.CreateItem("取消选择", "\uE8E6");
             select.Click += (_, _) => ToggleItemSelection(displayName);
             menu.Items.Add(select);
 
             if (parentGroup == null && _appLayout.IsEditMode)
             {
-                var align = IconMenuItem("对齐到网格", "\uE80A");
+                var align = DesktopContextMenuAppearance.CreateItem("对齐到网格", "\uE80A");
                 align.Click += (_, _) => AlignSingleIconToGrid(displayName);
                 menu.Items.Add(align);
             }
@@ -239,13 +237,13 @@ namespace DesktopOrganizer
             MenuItem? remove = null;
             if (parentGroup != null)
             {
-                remove = IconMenuItem("移出分类框", "\uE8DE");
+                remove = DesktopContextMenuAppearance.CreateItem("移出分类框", "\uE8DE");
                 remove.ToolTip = "将此项恢复为桌面自由图标";
                 remove.Click += (_, _) => RemoveFromGroup(parentGroup, displayName);
                 menu.Items.Add(remove);
             }
 
-            var batchRemove = IconMenuItem("将所选项目移出分类框", "\uE8DE");
+            var batchRemove = DesktopContextMenuAppearance.CreateItem("将所选项目移出分类框", "\uE8DE");
             batchRemove.ToolTip = "将所选项目恢复为桌面自由图标";
             batchRemove.Visibility = Visibility.Collapsed;
             batchRemove.Click += (_, _) => RemoveSelectedItemsFromGroups();
@@ -256,13 +254,13 @@ namespace DesktopOrganizer
             menu.Items.Add(recycleSeparator);
             if (!isShellNamespace)
             {
-                delete = IconMenuItem("移到回收站…", "\uE74D");
+                delete = DesktopContextMenuAppearance.CreateItem("移到回收站…", "\uE74D");
                 delete.ToolTip = "将真实文件或文件夹移到 Windows 回收站";
                 delete.Click += (_, _) => MoveItemToRecycleBin(fullPath, displayName);
                 menu.Items.Add(delete);
             }
 
-            var batchDelete = IconMenuItem("将所选项目移到回收站…", "\uE74D");
+            var batchDelete = DesktopContextMenuAppearance.CreateItem("将所选项目移到回收站…", "\uE74D");
             batchDelete.Visibility = Visibility.Collapsed;
             batchDelete.Click += (_, _) => MoveSelectedItemsToRecycleBin();
             menu.Items.Add(batchDelete);
@@ -321,13 +319,6 @@ namespace DesktopOrganizer
             };
 
             return menu;
-        }
-
-        private static MenuItem IconMenuItem(string header, string glyph)
-        {
-            var item = new MenuItem { Header = header };
-            IconContextMenuAppearance.SetIcon(item, glyph);
-            return item;
         }
 
         private void UpdateIconTagCaption(MenuItem editor, string displayName)

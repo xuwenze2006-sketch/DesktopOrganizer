@@ -6,24 +6,18 @@ public partial class MainWindow
 
     private MenuItem CreateGroupTextListMenu(string groupId)
     {
-        var menu = new MenuItem
-        {
-            Header = "复制资料清单",
-            ToolTip = "按当前排列复制整个分组的文字清单，包含未滚动到的项目",
-            IsEnabled = false
-        };
+        var menu = DesktopContextMenuAppearance.CreateItem("复制资料清单", "\uE8C8");
+        menu.ToolTip = "按当前排列复制整个分组的文字清单，包含未滚动到的项目";
+        menu.IsEnabled = false;
         foreach (GroupTextListFormat format in Enum.GetValues<GroupTextListFormat>())
         {
-            var item = new MenuItem
+            var item = format switch
             {
-                Header = format switch
-                {
-                    GroupTextListFormat.Checklist => "待办清单（Markdown）",
-                    GroupTextListFormat.Names => "文件名（每行一项）",
-                    _ => "完整路径（每行一项）"
-                },
-                Tag = format
+                GroupTextListFormat.Checklist => DesktopContextMenuAppearance.CreateItem("待办清单（Markdown）", "\uE9D5"),
+                GroupTextListFormat.Names => DesktopContextMenuAppearance.CreateItem("文件名（每行一项）", "\uE8A5"),
+                _ => DesktopContextMenuAppearance.CreateItem("完整路径（每行一项）", "\uE71B")
             };
+            item.Tag = format;
             item.Click += (_, _) => CopyGroupTextList(groupId, format);
             menu.Items.Add(item);
         }
