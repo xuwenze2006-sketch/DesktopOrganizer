@@ -80,6 +80,7 @@ namespace DesktopOrganizer
                 Cursor = fileOperationPending ? Cursors.Wait : Cursors.Hand,
                 Opacity = fileOperationPending ? 0.52 : 1.0,
                 IsHitTestVisible = !fileOperationPending,
+                Focusable = !fileOperationPending,
                 Tag = new IconTag
                 {
                     DisplayName = displayName,
@@ -110,23 +111,10 @@ namespace DesktopOrganizer
                 ApplyIconSelectionVisual(displayName, hitTarget, isMouseOver: true);
             hitTarget.MouseLeave += (_, _) =>
                 ApplyIconSelectionVisual(displayName, hitTarget, isMouseOver: false);
-            // 非空占位让首次打开沿用 WPF 的定位流程，完整菜单只在需要时创建。
-            ContextMenu? iconMenu = null;
-            hitTarget.ContextMenu = new ContextMenu { Items = { new Separator() } };
-            hitTarget.ContextMenuOpening += (_, _) =>
-            {
-                if (iconMenu != null)
-                {
-                    return;
-                }
-                iconMenu = CreateIconContextMenu(fullPath, displayName, parentGroup);
-                if (parentGroup != null)
-                {
-                    iconMenu.Opened += (_, _) => NotifyGroupPeekChildMenuOpened(parentGroup.Id);
-                    iconMenu.Closed += (_, _) => NotifyGroupPeekChildMenuClosed(parentGroup.Id);
-                }
-                hitTarget.ContextMenu = iconMenu;
-            };
+            System.Windows.Automation.AutomationProperties.SetName(hitTarget, label.Text);
+            hitTarget.ContextMenu = new DeferredIconMenu { Items = { new Separator() } };
+            hitTarget.ContextMenuOpening += (_, _) => EnsureIconContextMenu(hitTarget);
+            hitTarget.PreviewMouseDown += (_, _) => _lastIconMenuAnchor = displayName;
 
             if (Directory.Exists(fullPath) && !fileOperationPending)
             {
@@ -182,20 +170,21 @@ namespace DesktopOrganizer
         {
             bool isShellNamespace = ShellItemLocation.TryDecode(fullPath, out string shellParsingName, out _);
             var menu = new ContextMenu();
+            IconContextMenuAppearance.Apply(menu);
 
-            var open = new MenuItem { Header = "打开" };
+            var open = IconMenuItem("打开", "\uE8E5");
             open.Click += (_, _) => OpenDesktopItem(fullPath);
             menu.Items.Add(open);
 
             if (isShellNamespace)
             {
-                var properties = new MenuItem { Header = "属性" };
+                var properties = IconMenuItem("属性", "\uE946");
                 properties.Click += (_, _) => OpenShellItemProperties(shellParsingName, displayName);
                 menu.Items.Add(properties);
             }
             else
             {
-                var reveal = new MenuItem { Header = "在资源管理器中显示" };
+                var reveal = IconMenuItem("在资源管理器中显示", "\uE838");
                 reveal.Click += (_, _) => RevealInExplorer(fullPath);
                 menu.Items.Add(reveal);
             }
@@ -205,88 +194,76 @@ namespace DesktopOrganizer
             string? renameIdentity = null;
             if (!isShellNamespace)
             {
-                rename = new MenuItem { Header = "重命名…", InputGestureText = "F2" };
+                rename = IconMenuItem("重命名…", "\uE8AC");
+                rename.InputGestureText = "F2";
                 rename.Click += async (_, _) => await RenameDesktopItemAsync(displayName, fullPath, expectedIdentity: renameIdentity);
                 menu.Items.Add(rename);
-                copyFiles = new MenuItem { Header = "复制", InputGestureText = "Ctrl+C", Tag = "copy-files" };
+                copyFiles = IconMenuItem("复制", "\uE8C8");
+                copyFiles.InputGestureText = "Ctrl+C";
+                copyFiles.Tag = "copy-files";
                 copyFiles.Click += (_, _) => CopySelectedDesktopFiles();
                 menu.Items.Add(copyFiles);
             }
             var pasteFiles = CreatePasteFilesMenuItem(!isShellNamespace && Directory.Exists(fullPath) ? fullPath : null);
+            IconContextMenuAppearance.SetIcon(pasteFiles, "\uE77F");
             menu.Items.Add(pasteFiles);
             menu.Items.Add(new Separator());
-            var tagSummary = new MenuItem
-            {
-                Header = FormatDesktopItemTagSummary(displayName),
-                IsEnabled = false
-            };
-            var editTags = new MenuItem { Header = "编辑此项目的本地标签…" };
+            var editTags = IconMenuItem("本地标签…", "\uE8EC");
             editTags.Click += (_, _) => EditDesktopItemTags(displayName);
-            var batchAddTags = new MenuItem
-            {
-                Header = "为所选项目添加本地标签…",
-                Visibility = Visibility.Collapsed
-            };
+            var tagMenu = IconMenuItem("本地标签", "\uE8EC");
+            tagMenu.Visibility = Visibility.Collapsed;
+            var editOne = IconMenuItem("编辑此项标签…", "\uE70F");
+            editOne.Click += (_, _) => EditDesktopItemTags(displayName);
+            var batchAddTags = IconMenuItem("添加标签…", "\uE710");
             batchAddTags.Click += (_, _) => EditSelectedItemTags(remove: false);
-            var batchRemoveTags = new MenuItem
-            {
-                Header = "从所选项目移除本地标签…",
-                Visibility = Visibility.Collapsed
-            };
+            var batchRemoveTags = IconMenuItem("移除标签…", "\uE738");
             batchRemoveTags.Click += (_, _) => EditSelectedItemTags(remove: true);
-            menu.Items.Add(tagSummary);
+            tagMenu.Items.Add(editOne);
+            tagMenu.Items.Add(new Separator());
+            tagMenu.Items.Add(batchAddTags);
+            tagMenu.Items.Add(batchRemoveTags);
             menu.Items.Add(editTags);
-            menu.Items.Add(batchAddTags);
-            menu.Items.Add(batchRemoveTags);
-            menu.Items.Add(new Separator());
+            menu.Items.Add(tagMenu);
 
-            var select = new MenuItem();
+            var select = IconMenuItem("取消选择", "\uE8E6");
             select.Click += (_, _) => ToggleItemSelection(displayName);
             menu.Items.Add(select);
 
             if (parentGroup == null && _appLayout.IsEditMode)
             {
-                var align = new MenuItem { Header = "对齐到网格" };
+                var align = IconMenuItem("对齐到网格", "\uE80A");
                 align.Click += (_, _) => AlignSingleIconToGrid(displayName);
                 menu.Items.Add(align);
             }
 
+            MenuItem? remove = null;
             if (parentGroup != null)
             {
-                var remove = new MenuItem
-                {
-                    Header = "移出分类框（不删除项目）",
-                    ToolTip = "把项目变为桌面自由图标，不会移动或删除真实文件，也不会修改系统项目"
-                };
+                remove = IconMenuItem("移出分类框", "\uE8DE");
+                remove.ToolTip = "将此项恢复为桌面自由图标";
                 remove.Click += (_, _) => RemoveFromGroup(parentGroup, displayName);
                 menu.Items.Add(remove);
             }
 
-            var batchRemove = new MenuItem
-            {
-                Header = "将所选项目移出分类框",
-                ToolTip = "只解除虚拟分类，不移动真实文件或修改系统项目"
-            };
+            var batchRemove = IconMenuItem("将所选项目移出分类框", "\uE8DE");
+            batchRemove.ToolTip = "将所选项目恢复为桌面自由图标";
+            batchRemove.Visibility = Visibility.Collapsed;
             batchRemove.Click += (_, _) => RemoveSelectedItemsFromGroups();
             menu.Items.Add(batchRemove);
 
             MenuItem? delete = null;
+            var recycleSeparator = new Separator { Visibility = isShellNamespace ? Visibility.Collapsed : Visibility.Visible };
+            menu.Items.Add(recycleSeparator);
             if (!isShellNamespace)
             {
-                menu.Items.Add(new Separator());
-                delete = new MenuItem
-                {
-                    Header = "删除到回收站…",
-                    ToolTip = "删除真实桌面文件或文件夹，可从 Windows 回收站恢复"
-                };
+                delete = IconMenuItem("移到回收站…", "\uE74D");
+                delete.ToolTip = "将真实文件或文件夹移到 Windows 回收站";
                 delete.Click += (_, _) => MoveItemToRecycleBin(fullPath, displayName);
                 menu.Items.Add(delete);
             }
 
-            var batchDelete = new MenuItem
-            {
-                Header = "将所选真实项目删除到回收站…"
-            };
+            var batchDelete = IconMenuItem("将所选项目移到回收站…", "\uE74D");
+            batchDelete.Visibility = Visibility.Collapsed;
             batchDelete.Click += (_, _) => MoveSelectedItemsToRecycleBin();
             menu.Items.Add(batchDelete);
 
@@ -302,7 +279,7 @@ namespace DesktopOrganizer
                     RefreshItemSelectionVisuals();
                 }
 
-                tagSummary.Header = FormatDesktopItemTagSummary(displayName);
+                UpdateIconTagCaption(editTags, displayName);
                 if (rename != null)
                 {
                     renameIdentity = _appLayout.ItemIdentities.GetValueOrDefault(displayName)?.FileId;
@@ -319,8 +296,11 @@ namespace DesktopOrganizer
                     _desktopItems.TryGetValue(name, out string? location) &&
                     !ShellItemLocation.TryDecode(location, out _, out _) &&
                     IsFileOperationPending(location));
-                batchAddTags.Visibility = selectedCount > 1 ? Visibility.Visible : Visibility.Collapsed;
-                batchRemoveTags.Visibility = selectedCount > 1 ? Visibility.Visible : Visibility.Collapsed;
+                bool multi = selectedCount > 1;
+                editTags.Visibility = multi ? Visibility.Collapsed : Visibility.Visible;
+                tagMenu.Visibility = multi ? Visibility.Visible : Visibility.Collapsed;
+                editOne.ToolTip = editTags.ToolTip;
+                if (remove != null) remove.Header = multi ? "将此项移出分类框" : "移出分类框";
                 batchRemove.Visibility = selectedCount > 1 ? Visibility.Visible : Visibility.Collapsed;
                 batchDelete.Visibility = selectedPhysicalCount > 1 ? Visibility.Visible : Visibility.Collapsed;
                 batchAddTags.IsEnabled = !selectedHasPendingFileOperation;
@@ -330,9 +310,11 @@ namespace DesktopOrganizer
                 batchAddTags.Header = $"为所选 {selectedCount} 项添加本地标签…";
                 batchRemoveTags.Header = $"从所选 {selectedCount} 项移除本地标签…";
                 batchRemove.Header = $"将所选 {selectedCount} 项移出分类框";
-                batchDelete.Header = $"将所选 {selectedPhysicalCount} 个真实项目删除到回收站…";
+                batchDelete.Header = $"将所选 {selectedPhysicalCount} 个文件项目移到回收站…";
+                recycleSeparator.Visibility = delete != null || selectedPhysicalCount > 1 ? Visibility.Visible : Visibility.Collapsed;
                 if (delete != null)
                 {
+                    delete.Header = multi ? "将此项移到回收站…" : "移到回收站…";
                     delete.IsEnabled = !IsFileOperationPending(fullPath) &&
                         (File.Exists(fullPath) || Directory.Exists(fullPath));
                 }
@@ -341,15 +323,23 @@ namespace DesktopOrganizer
             return menu;
         }
 
-        private string FormatDesktopItemTagSummary(string displayName)
+        private static MenuItem IconMenuItem(string header, string glyph)
+        {
+            var item = new MenuItem { Header = header };
+            IconContextMenuAppearance.SetIcon(item, glyph);
+            return item;
+        }
+
+        private void UpdateIconTagCaption(MenuItem editor, string displayName)
         {
             string formatted = ItemTagPolicy.FormatEditorText(
                 _appLayout.ItemTags.TryGetValue(displayName, out List<string>? tags)
                     ? tags
                     : null);
-            return string.IsNullOrWhiteSpace(formatted)
-                ? "本地标签：无"
-                : $"本地标签：{formatted}";
+            var text = new System.Globalization.StringInfo(formatted);
+            var preview = text.LengthInTextElements > 12 ? text.SubstringByTextElements(0, 12) + "…" : formatted;
+            editor.Header = preview.Length == 0 ? "本地标签…" : "本地标签 · " + preview.Replace("_", "__");
+            editor.ToolTip = formatted.Length == 0 ? "编辑此项的本地标签" : formatted;
         }
 
         internal void EditDesktopItemTags(string displayName, Func<SimpleInputDialog, bool?>? confirm = null)

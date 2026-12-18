@@ -92,7 +92,7 @@ public sealed class DesktopFileClipboardTests
         Assert.AreNotSame(placeholder, menu);
         MenuItem Paste() => menu.Items.OfType<MenuItem>().Single(item => Equals(item.Tag, "paste-files"));
         MenuItem Summary() => menu.Items.OfType<MenuItem>().Single(item =>
-            item.Header is string header && header.StartsWith("本地标签：", StringComparison.Ordinal));
+            item.Header is string header && header.StartsWith("本地标签 · ", StringComparison.Ordinal));
         menu.RaiseEvent(new RoutedEventArgs(ContextMenu.OpenedEvent));
         Assert.IsTrue(f.Selected.SetEquals([name]));
         Assert.AreEqual(group?.Id, f.Field<GroupRangeSelectionAnchor?>("_groupRangeSelectionAnchor")?.GroupId);
@@ -117,7 +117,11 @@ public sealed class DesktopFileClipboardTests
         StringAssert.Contains((string)Summary().Header, "更新");
         Assert.IsTrue(f.Selected.SetEquals([name, other]));
         Assert.IsTrue(Paste().IsEnabled);
-        MenuItem batchTags = menu.Items.OfType<MenuItem>().Single(item =>
+        Assert.AreEqual(Visibility.Collapsed, originalSummary.Visibility);
+        var tagMenu = menu.Items.OfType<MenuItem>().Single(i => Equals(i.Header, "本地标签"));
+        Assert.AreEqual(Visibility.Visible, tagMenu.Visibility);
+        Assert.AreEqual("更新", tagMenu.Items.OfType<MenuItem>().First().ToolTip);
+        MenuItem batchTags = tagMenu.Items.OfType<MenuItem>().Single(item =>
             Equals(item.Header, "为所选 2 项添加本地标签…"));
         Assert.AreEqual(Visibility.Visible, batchTags.Visibility);
         Assert.IsFalse(batchTags.IsEnabled, "缓存菜单每次打开仍须更新忙碌状态。");

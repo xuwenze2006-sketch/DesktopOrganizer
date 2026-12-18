@@ -235,6 +235,12 @@ namespace DesktopOrganizer
                 Keyboard.Modifiers,
                 e.IsRepeat);
 
+            if (command == NativeMethods.DesktopKeyboardCommand.OpenIconMenu &&
+                e.OriginalSource is FrameworkElement { Tag: IconTag })
+            {
+                // A focused icon already participates in WPF's keyboard context-menu service.
+                return;
+            }
             if (command != null &&
                 CanExecuteDesktopKeyboardCommand(command.Value) &&
                 ExecuteDesktopKeyboardCommand(command.Value))
@@ -246,7 +252,7 @@ namespace DesktopOrganizer
         private bool DesktopKeyboardCommandReceived(
             NativeMethods.DesktopKeyboardCommand command)
         {
-            if (_isClosing ||
+            if (_isClosing || _openGroupContextMenu is not null ||
                 Dispatcher.HasShutdownStarted)
             {
                 return false;
@@ -311,9 +317,10 @@ namespace DesktopOrganizer
             NativeMethods.DesktopKeyboardCommand command)
         {
             // 下拉框优先处理自己的 Esc 等按键，避免清空保留的桌面选区。
-            if (_isChoosingFocusSound) return false;
+            if (_isChoosingFocusSound || _openGroupContextMenu is not null) return false;
             return command switch
             {
+                NativeMethods.DesktopKeyboardCommand.OpenIconMenu => GetKeyboardMenuAnchor() is not null,
                 NativeMethods.DesktopKeyboardCommand.CopyFiles =>
                     CanRouteFileClipboardShortcut() && CanCopySelectedFiles(),
                 NativeMethods.DesktopKeyboardCommand.PasteFiles =>
@@ -343,6 +350,7 @@ namespace DesktopOrganizer
         {
             return command switch
             {
+                NativeMethods.DesktopKeyboardCommand.OpenIconMenu => OpenIconMenuFromKeyboard(),
                 NativeMethods.DesktopKeyboardCommand.CopyFiles when CanRouteFileClipboardShortcut() => CopySelectedDesktopFiles(),
                 NativeMethods.DesktopKeyboardCommand.PasteFiles when CanRouteFileClipboardShortcut() => PasteFilesFromKeyboard(),
                 NativeMethods.DesktopKeyboardCommand.RenameItem => RenameDesktopItemFromKeyboard(renameTarget),
@@ -391,6 +399,7 @@ namespace DesktopOrganizer
                 (Key.F, ModifierKeys.Control) => NativeMethods.DesktopKeyboardCommand.OpenDesktopSearch,
                 (Key.Escape, ModifierKeys.None) => NativeMethods.DesktopKeyboardCommand.ClearSelection,
                 (Key.F2, ModifierKeys.None) => NativeMethods.DesktopKeyboardCommand.RenameItem,
+                (Key.F10, ModifierKeys.Shift) or (Key.Apps, ModifierKeys.None) => NativeMethods.DesktopKeyboardCommand.OpenIconMenu,
                 (Key.F5, ModifierKeys.None) => NativeMethods.DesktopKeyboardCommand.RefreshDesktop,
                 _ => null
             };

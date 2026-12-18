@@ -12,7 +12,8 @@ namespace DesktopOrganizer
             RefreshDesktop,
             CopyFiles,
             PasteFiles,
-            RenameItem
+            RenameItem,
+            OpenIconMenu
         }
 
         /// <summary>
@@ -92,6 +93,11 @@ namespace DesktopOrganizer
             bool altDown,
             bool windowsDown)
         {
+            if (!controlDown && !altDown && !windowsDown &&
+                ((virtualKey == VK_F10 && shiftDown) || (virtualKey == VK_APPS && !shiftDown)))
+            {
+                return DesktopKeyboardCommand.OpenIconMenu;
+            }
             if (shiftDown || altDown || windowsDown)
             {
                 return null;
@@ -276,7 +282,9 @@ namespace DesktopOrganizer
                     altDown,
                     windowsDown);
 
-                if (command == null)
+                // If the user clicked the native desktop or another app, its context menu takes precedence.
+                if (command == null || (command == DesktopKeyboardCommand.OpenIconMenu &&
+                    Volatile.Read(ref _organizerPointerContext) == 0))
                 {
                     return false;
                 }
@@ -496,6 +504,8 @@ namespace DesktopOrganizer
         private const int VK_F = 0x46;
         private const int VK_F2 = 0x71;
         private const int VK_F5 = 0x74;
+        private const int VK_F10 = 0x79;
+        private const int VK_APPS = 0x5D;
         private const int VK_Z = 0x5A;
         private const int VK_LWIN = 0x5B;
         private const int VK_RWIN = 0x5C;

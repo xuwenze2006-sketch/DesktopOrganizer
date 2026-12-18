@@ -102,10 +102,16 @@ public sealed class IconTagMenuContractTests
         var originalAnchor = new GroupRangeSelectionAnchor(group.Id, "B.txt");
         SetField(window, "_groupRangeSelectionAnchor", originalAnchor);
 
-        RaiseOpened(window.CreateIconContextMenu(
+        var menu = window.CreateIconContextMenu(
             @"C:\Desktop\C.txt",
             "C.txt",
-            group));
+            group);
+        RaiseOpened(menu);
+
+        var tags = menu.Items.OfType<MenuItem>().Single(i => Equals(i.Header, "本地标签"));
+        Assert.AreEqual(Visibility.Visible, tags.Visibility);
+        var commands = tags.Items.OfType<MenuItem>().Select(i => i.Header).ToArray();
+        CollectionAssert.AreEqual(new object[] { "编辑此项标签…", "为所选 2 项添加本地标签…", "从所选 2 项移除本地标签…" }, commands);
 
         Assert.IsTrue(selectedItemNames.SetEquals(["B.txt", "C.txt"]));
         Assert.AreSame(
@@ -115,20 +121,28 @@ public sealed class IconTagMenuContractTests
 
     private static void AssertTagCommands(ContextMenu menu)
     {
-        List<MenuItem> items = menu.Items.OfType<MenuItem>().ToList();
-        MenuItem summary = items.Single(item =>
-            string.Equals(item.Header as string, "本地标签：无", StringComparison.Ordinal));
-        MenuItem editor = items.Single(item =>
-            string.Equals(item.Header as string, "编辑此项目的本地标签…", StringComparison.Ordinal));
-        MenuItem batchAdd = items.Single(item =>
-            string.Equals(item.Header as string, "为所选项目添加本地标签…", StringComparison.Ordinal));
-        MenuItem batchRemove = items.Single(item =>
-            string.Equals(item.Header as string, "从所选项目移除本地标签…", StringComparison.Ordinal));
-
-        Assert.IsFalse(summary.IsEnabled);
+        RaiseOpened(menu);
+        var items = menu.Items.OfType<MenuItem>().Where(i => i.Visibility == Visibility.Visible).ToArray();
+        var editor = items.Single(item => Equals(item.Header, "本地标签…"));
         Assert.IsTrue(editor.IsEnabled);
-        Assert.AreEqual(System.Windows.Visibility.Collapsed, batchAdd.Visibility);
-        Assert.AreEqual(System.Windows.Visibility.Collapsed, batchRemove.Visibility);
+        Assert.IsFalse(editor.HasItems);
+        Assert.IsTrue(items.All(i => i.Icon is not null));
+        Assert.AreEqual("移到回收站…", items[^1].Header);
+    }
+
+    [STATestMethod]
+    public void ReopeningCachedMenuShowsCurrentTagsWithoutWideningTheMenu()
+    {
+        var window = new MainWindow(startQuietly: false);
+        var menu = window.CreateIconContextMenu(@"C:\Desktop\item.txt", "item.txt", null);
+        AssertTagCommands(menu);
+        var editor = menu.Items.OfType<MenuItem>().Single(i => Equals(i.Header, "本地标签…"));
+        const string fullTag = "课程资料和实验记录以及所有参考图片";
+        GetField<AppLayoutData>(window, "_appLayout").ItemTags["item.txt"] = [fullTag];
+        RaiseOpened(menu);
+        StringAssert.StartsWith((string)editor.Header, "本地标签 · 课程资料");
+        StringAssert.EndsWith((string)editor.Header, "…");
+        Assert.AreEqual(fullTag, editor.ToolTip);
     }
 
     private static void RaiseOpened(ContextMenu menu) =>
