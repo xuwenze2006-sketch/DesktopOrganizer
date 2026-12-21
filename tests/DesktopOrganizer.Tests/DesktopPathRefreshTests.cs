@@ -29,7 +29,8 @@ public sealed class DesktopPathRefreshTests
         var content = (StackPanel)tile.Child;
         var label = (TextBlock)((Border)content.Children[1]).Child;
         Assert.AreEqual(name, label.Text, "快照中的文件夹即使以 .lnk 结尾，也不应裁剪名称。");
-        StringAssert.Contains((string)tile.ToolTip, "真实文件夹");
+        ToolTip hint = IconToolTipTests.OpenHint(tile);
+        Assert.IsTrue(IconToolTipTests.Lines(hint).Any(line => line.Text.Contains("真实文件夹")));
         Assert.IsFalse(fixture.Field<Dictionary<string, System.Windows.FrameworkElement>>("_physicalFolderDropTargets")
             .ContainsKey(path), "真实文件操作的目标登记仍需确认目录存在。");
     }

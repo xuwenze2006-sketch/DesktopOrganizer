@@ -89,21 +89,40 @@ namespace DesktopOrganizer
                     Group = parentGroup
                 },
                 Child = content,
-                ToolTip = isShellNamespace
-                    ? parentGroup == null
-                        ? $"Windows Shell 系统项目；单击选择；双击打开，可拖入虚拟分类\nCtrl+单击可多选\n{shellParsingName}"
-                        : $"Windows Shell 系统项目；单击选择；双击打开，拖到分类框外可变为自由图标\nCtrl+单击可多选；Shift+单击可连续选择\n{shellParsingName}"
-                    : isPhysicalFolder
-                        ? parentGroup == null
-                            ? $"真实文件夹：拖入此处会移动真实文件\n单击选择；双击打开；Ctrl+单击可多选\n{fullPath}"
-                            : $"真实文件夹：拖到中央会移入真实文件；左右边缘用于插入排序\n单击选择；双击打开；Ctrl+单击可多选；Shift+单击可连续选择\n{fullPath}"
-                        : parentGroup == null
-                            ? (_appLayout.IsEditMode
-                                ? $"单击选择；双击打开；拖动可调整位置或移入真实文件夹/虚拟分类\nCtrl+单击可多选\n{fullPath}"
-                                : $"单击选择；双击打开；可拖入真实文件夹或虚拟分类\nCtrl+单击可多选\n{fullPath}")
-                            : $"单击选择；双击打开；拖到分类框外可变为自由图标\nCtrl+单击可多选；Shift+单击可连续选择；右键可批量操作\n{fullPath}",
                 SnapsToDevicePixels = true
             };
+
+            string location = isShellNamespace ? shellParsingName : fullPath;
+            string guidance = (isPhysicalFolder, isShellNamespace, isGroupedIcon) switch
+            {
+                (true, _, true) => "真实文件夹：拖到中央会移入真实文件，拖到左右边缘可排序。",
+                (true, _, false) => "真实文件夹：拖入此处会移动真实文件。",
+                (_, true, true) => "Windows Shell 系统项目，拖出分类框可变为自由图标。",
+                (_, true, false) => "Windows Shell 系统项目，可拖入虚拟分类。",
+                (_, _, true) => "拖出分类框可变为自由图标，右键可批量操作。",
+                _ when _appLayout.IsEditMode => "拖动可调整位置，或移入真实文件夹、虚拟分类。",
+                _ => "可拖入真实文件夹或虚拟分类。"
+            };
+            string selection = isGroupedIcon
+                ? "单击选择，双击打开。Ctrl+单击多选，Shift+单击连续选择。"
+                : "单击选择，双击打开。Ctrl+单击多选。";
+            string help = $"{guidance}\n{selection}";
+            System.Windows.Automation.AutomationProperties.SetHelpText(hitTarget, $"{help}\n{location}");
+            hitTarget.ToolTip = label.Text;
+            hitTarget.ToolTipOpening += OpenToolTip;
+
+            // Most tiles are never hovered. Build the popup on first use, without looking up the file again.
+            void OpenToolTip(object sender, ToolTipEventArgs e)
+            {
+                var hint = new StackPanel();
+                hint.Children.Add(new TextBlock { Text = label.Text, FontWeight = FontWeights.SemiBold, TextWrapping = TextWrapping.Wrap });
+                var path = new TextBlock { Text = location, TextWrapping = TextWrapping.Wrap, Margin = new Thickness(0, 2, 0, 0) };
+                path.SetResourceReference(TextBlock.ForegroundProperty, "TextFillColorSecondaryBrush");
+                hint.Children.Add(path);
+                hint.Children.Add(new TextBlock { Text = help, TextWrapping = TextWrapping.Wrap, Margin = new Thickness(0, 6, 0, 0) });
+                hitTarget.ToolTip = DesktopContextMenuAppearance.CreateToolTip(hint);
+                hitTarget.ToolTipOpening -= OpenToolTip;
+            }
 
             _allIconVisuals[displayName] = hitTarget;
             ApplyIconSelectionVisual(displayName, hitTarget, isMouseOver: false);
