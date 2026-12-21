@@ -11,7 +11,7 @@ using System.Windows.Threading;
 namespace DesktopOrganizer.Tests;
 
 [TestClass]
-public sealed class LightDesktopLayoutTests
+public sealed partial class LightDesktopLayoutTests
 {
     public TestContext TestContext { get; set; } = null!;
 

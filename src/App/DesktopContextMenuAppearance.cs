@@ -19,12 +19,29 @@ internal static class DesktopContextMenuAppearance
 
     internal static void Apply(ContextMenu menu)
     {
-        UpdateTheme(menu);
-        menu.SetResourceReference(FrameworkElement.StyleProperty, typeof(ContextMenu));
-        menu.UseLayoutRounding = true;
-        menu.SetResourceReference(Control.FontFamilyProperty, SystemFonts.MenuFontFamilyKey);
-        TextOptions.SetTextFormattingMode(menu, TextFormattingMode.Display);
+        ApplyPopupStyle(menu, typeof(ContextMenu), SystemFonts.MenuFontFamilyKey);
         menu.Opened += (_, _) => UpdateTheme(menu);
+    }
+
+    internal static ToolTip CreateToolTip(object content)
+    {
+        var tip = new ToolTip
+        {
+            Content = content, Placement = PlacementMode.Bottom, VerticalOffset = 4,
+            MaxWidth = 320, Padding = new Thickness(12, 8, 12, 8)
+        };
+        ApplyPopupStyle(tip, typeof(ToolTip), SystemFonts.MessageFontFamilyKey);
+        tip.Opened += (_, _) => UpdateTheme(tip);
+        return tip;
+    }
+
+    private static void ApplyPopupStyle(Control popup, Type styleKey, ResourceKey font)
+    {
+        UpdateTheme(popup);
+        popup.SetResourceReference(FrameworkElement.StyleProperty, styleKey);
+        popup.SetResourceReference(Control.FontFamilyProperty, font);
+        popup.UseLayoutRounding = true;
+        TextOptions.SetTextFormattingMode(popup, TextFormattingMode.Display);
     }
 
     internal static MenuItem CreateItem(string header, string glyph)
@@ -71,7 +88,7 @@ internal static class DesktopContextMenuAppearance
         protected override AutomationPeer? OnCreateAutomationPeer() => null;
     }
 
-    private static void UpdateTheme(ContextMenu menu)
+    private static void UpdateTheme(Control popup)
     {
         string name = SystemParameters.HighContrast ? "HC" : UsesDarkApps() ? "Dark" : "Light";
         _themes ??= new();
@@ -83,13 +100,13 @@ internal static class DesktopContextMenuAppearance
             };
             _themes.Add(name, theme);
         }
-        var merged = menu.Resources.MergedDictionaries;
+        var merged = popup.Resources.MergedDictionaries;
         if (!merged.Contains(theme))
         {
             foreach (var previous in _themes.Values) merged.Remove(previous);
             merged.Add(theme);
         }
-        menu.FontSize = Math.Max(14, SystemFonts.MenuFontSize);
+        popup.FontSize = popup is ToolTip ? Math.Max(13, SystemFonts.MessageFontSize) : Math.Max(14, SystemFonts.MenuFontSize);
     }
 
     private static bool UsesDarkApps()

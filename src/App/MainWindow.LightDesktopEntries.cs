@@ -76,30 +76,56 @@ namespace DesktopOrganizer
                     HorizontalContentAlignment = HorizontalAlignment.Stretch, Cursor = Cursors.Hand,
                     IsChecked = _lightDesktopDrawerId == group.Id };
                 button.Template = _lightDesktopEntryButtonTemplate ??= CreateLightDesktopEntryButtonTemplate();
+                var hintHeader = new Grid();
+                hintHeader.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
+                hintHeader.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
+                var hintTitle = new TextBlock { TextWrapping = TextWrapping.Wrap, FontWeight = FontWeights.SemiBold };
+                var hintCount = new TextBlock { Margin = new Thickness(12, 0, 0, 0) };
+                hintCount.SetResourceReference(TextBlock.ForegroundProperty, "TextFillColorSecondaryBrush");
+                Grid.SetColumn(hintCount, 1);
+                hintHeader.Children.Add(hintTitle);
+                hintHeader.Children.Add(hintCount);
+                var hintAction = new TextBlock { TextWrapping = TextWrapping.Wrap, Margin = new Thickness(0, 4, 0, 0) };
+                hintAction.SetResourceReference(TextBlock.ForegroundProperty, "TextFillColorSecondaryBrush");
+                var hint = new StackPanel();
+                hint.Children.Add(hintHeader);
+                hint.Children.Add(hintAction);
+                button.ToolTip = DesktopContextMenuAppearance.CreateToolTip(hint);
+                void UpdateEntryHint()
+                {
+                    bool open = button.IsChecked == true;
+                    hintTitle.Text = group.Name;
+                    hintCount.Text = $"{group.ItemNames.Count} 项";
+                    hintAction.Text = open ? "单击收起，也可按 Esc；右键打开分组菜单" : "单击展开；右键打开分组菜单";
+                    System.Windows.Automation.AutomationProperties.SetName(button,
+                        $"{group.Name}，{group.ItemNames.Count} 项，{(open ? "已展开" : "已收起")}");
+                    System.Windows.Automation.AutomationProperties.SetHelpText(button, hintAction.Text);
+                }
                 void UpdateEntryAppearance()
                 {
                     bool open = button.IsChecked == true;
                     button.Background = open ? WarmPaperTheme.SageSoftBrush :
                         button.IsMouseOver || button.IsKeyboardFocused ? WarmPaperTheme.WarmHoverBrush : MediaBrushes.Transparent;
                     arrow.Text = open ? "‹" : "›";
-                    button.ToolTip = $"{group.Name} · {group.ItemNames.Count} 项\n{(open ? "点击收起或按 Esc 关闭" : "点击展开")}；右键打开分组菜单";
-                    System.Windows.Automation.AutomationProperties.SetName(button,
-                        $"{group.Name}，{group.ItemNames.Count} 项，{(open ? "已展开" : "已收起")}");
                 }
                 button.Checked += (_, _) =>
                 {
                     if (_lightDesktopDrawerId != group.Id) OpenLightDesktopDrawer(group);
                     button.IsChecked = _lightDesktopDrawerId == group.Id;
+                    UpdateEntryHint();
                     UpdateEntryAppearance();
                 };
                 button.Unchecked += (_, _) =>
                 {
                     if (_lightDesktopDrawerId == group.Id) StopGroupPeek();
+                    UpdateEntryHint();
                     UpdateEntryAppearance();
                 };
                 button.MouseEnter += (_, _) => UpdateEntryAppearance();
                 button.MouseLeave += (_, _) => UpdateEntryAppearance();
                 button.IsKeyboardFocusedChanged += (_, _) => UpdateEntryAppearance();
+                button.ToolTipOpening += (_, _) => UpdateEntryHint();
+                UpdateEntryHint();
                 UpdateEntryAppearance();
                 var anchor = new Border { Width = GetGroupDisplayWidth(group), Height = GroupHeaderHeight,
                     Child = button, Tag = group, BorderThickness = new Thickness(1), CornerRadius = new CornerRadius(7),
@@ -111,7 +137,8 @@ namespace DesktopOrganizer
                     editGrid.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(16) });
                     editGrid.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
                     var handle = new Border { Name = "LightDesktopEntryDragHandle", Tag = group,
-                        Background = MediaBrushes.Transparent, Cursor = Cursors.SizeAll, ToolTip = "拖出其他分类可恢复独立分组",
+                        Background = MediaBrushes.Transparent, Cursor = Cursors.SizeAll,
+                        ToolTip = DesktopContextMenuAppearance.CreateToolTip("拖出其他分类可恢复独立分组"),
                         Child = new TextBlock { Text = "⠿", VerticalAlignment = VerticalAlignment.Center,
                             Foreground = WarmPaperTheme.SecondaryTextBrush } };
                     handle.PreviewMouseLeftButtonDown += GroupHeader_MouseLeftButtonDown;
