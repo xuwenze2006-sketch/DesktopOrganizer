@@ -245,8 +245,10 @@ namespace DesktopOrganizer
             Brush normalBorderBrush = CreateFrozenBrush(WithAlpha(WarmPaperTheme.BorderColor, normalBorderAlpha));
             Brush hoverBorderBrush = CreateFrozenBrush(WithAlpha(accentColor, 112));
             Style? headerButtonStyle = TryFindResource("GroupHeaderIconButtonStyle") as Style;
-            string headerInteractionToolTip =
-                GetGroupHeaderInteractionToolTip(_appLayout.IsEditMode);
+            bool isDrawer = IsLightDesktopEntry(group);
+            string headerInteractionToolTip = GetGroupHeaderInteractionToolTip(_appLayout.IsEditMode, isDrawer);
+            string? categoryDescription = group.IsAutoCategory ? "自动识别分类；手工拖动和重命名会被保留" :
+                !string.IsNullOrWhiteSpace(group.UserRuleId) ? "用户规则创建的虚拟分组；真实文件未移动" : null;
 
             var header = new Border
             {
@@ -255,10 +257,13 @@ namespace DesktopOrganizer
                 CornerRadius = group.IsCollapsed
                     ? new CornerRadius(11)
                     : new CornerRadius(11, 11, 0, 0),
-                Cursor = _appLayout.IsEditMode ? Cursors.SizeAll : Cursors.Arrow,
-                ToolTip = headerInteractionToolTip,
+                Cursor = _appLayout.IsEditMode && !isDrawer ? Cursors.SizeAll : Cursors.Arrow,
+                ToolTip = DesktopContextMenuAppearance.CreateDetailToolTip(group.Name, categoryDescription, headerInteractionToolTip),
                 Tag = group
             };
+            System.Windows.Automation.AutomationProperties.SetName(header, group.Name);
+            System.Windows.Automation.AutomationProperties.SetHelpText(header, categoryDescription is null
+                ? headerInteractionToolTip : $"{categoryDescription}\n{headerInteractionToolTip}");
 
             var headerLayer = new Grid();
             headerLayer.Children.Add(new Border
@@ -288,13 +293,15 @@ namespace DesktopOrganizer
             headerGrid.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
             headerGrid.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
 
+            string collapseAction = isDrawer ? "关闭内容，保留入口" : group.IsCollapsed ? "展开分组" : "收起分组";
             var collapseButton = new Button
             {
                 Content = group.IsCollapsed && !IsLightDesktopEntry(group) ? "▸" : "▾",
-                ToolTip = IsLightDesktopEntry(group) ? "关闭内容，保留入口" : group.IsCollapsed ? "展开分组" : "收起分组",
+                ToolTip = DesktopContextMenuAppearance.CreateToolTip(collapseAction),
                 Tag = group,
                 Style = headerButtonStyle
             };
+            System.Windows.Automation.AutomationProperties.SetName(collapseButton, collapseAction);
             collapseButton.Click += (_, _) => ToggleGroupCollapsed(group);
             Grid.SetColumn(collapseButton, 5);
 
@@ -319,11 +326,6 @@ namespace DesktopOrganizer
             var titleText = new TextBlock
             {
                 Text = group.Name,
-                ToolTip = $"{(group.IsAutoCategory
-                    ? "自动识别分类；手工拖动和重命名会被保留"
-                    : !string.IsNullOrWhiteSpace(group.UserRuleId)
-                        ? "用户规则创建的虚拟分组；真实文件未移动"
-                        : group.Name)}\n{headerInteractionToolTip}",
                 Foreground = WarmPaperTheme.PrimaryTextBrush,
                 FontWeight = FontWeights.SemiBold,
                 FontSize = 13,
@@ -359,8 +361,12 @@ namespace DesktopOrganizer
             Border? autoBadge = null;
             if (group.Width >= 250)
             {
+                string badgeHelp = group.IsAutoCategory ? "虚拟自动分类：拖入只改变分类，不移动真实文件" :
+                    !string.IsNullOrWhiteSpace(group.UserRuleId) ? "用户规则虚拟分组：规则只改变本地布局，不移动真实文件" :
+                    "虚拟分类：拖入只改变分类，不移动真实文件";
                 autoBadge = new Border
                 {
+                    ToolTip = DesktopContextMenuAppearance.CreateToolTip(new TextBlock { Text = badgeHelp, TextWrapping = TextWrapping.Wrap }),
                     Height = 22,
                     Padding = new Thickness(7, 0, 7, 0),
                     Margin = new Thickness(0, 0, 3, 0),
@@ -378,11 +384,6 @@ namespace DesktopOrganizer
                             : !string.IsNullOrWhiteSpace(group.UserRuleId)
                                 ? "用户规则"
                                 : "分类",
-                        ToolTip = group.IsAutoCategory
-                            ? "虚拟自动分类：拖入只改变分类，不移动真实文件"
-                            : !string.IsNullOrWhiteSpace(group.UserRuleId)
-                                ? "用户规则虚拟分组：规则只改变本地布局，不移动真实文件"
-                                : "虚拟分类：拖入只改变分类，不移动真实文件",
                         Foreground = WarmPaperTheme.PrimaryTextBrush,
                         FontSize = 10.5,
                         FontWeight = FontWeights.SemiBold,
@@ -390,17 +391,19 @@ namespace DesktopOrganizer
                         HorizontalAlignment = HorizontalAlignment.Center
                     }
                 };
+                System.Windows.Automation.AutomationProperties.SetHelpText(autoBadge.Child, badgeHelp);
                 Grid.SetColumn(autoBadge, 3);
             }
 
             var menuButton = new Button
             {
                 Content = "⋯",
-                ToolTip = "分组菜单",
+                ToolTip = DesktopContextMenuAppearance.CreateToolTip("分组菜单"),
                 Tag = group,
                 Style = headerButtonStyle,
                 Opacity = _appLayout.IsEditMode ? 1 : 0
             };
+            System.Windows.Automation.AutomationProperties.SetName(menuButton, "分组菜单");
             var groupMenu = DesktopContextMenuAppearance.CreateMenu();
             TrackGroupContextMenu(groupMenu);
             var pasteFiles = CreatePasteFilesMenuItem();
@@ -506,11 +509,12 @@ namespace DesktopOrganizer
             var closeButton = new Button
             {
                 Content = "×",
-                ToolTip = "删除分组",
+                ToolTip = DesktopContextMenuAppearance.CreateToolTip("删除分组"),
                 Tag = group,
                 Style = headerButtonStyle,
                 Visibility = Visibility.Collapsed
             };
+            System.Windows.Automation.AutomationProperties.SetName(closeButton, "删除分组");
             closeButton.Click += DeleteGroup_Click;
             Grid.SetColumn(closeButton, 0);
 

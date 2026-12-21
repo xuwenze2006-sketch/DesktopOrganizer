@@ -115,10 +115,17 @@ namespace DesktopOrganizer
             clickCount == 2 &&
             modifiers == ModifierKeys.None;
 
-        internal static string GetGroupHeaderInteractionToolTip(bool isEditMode) =>
-            isEditMode
-                ? "双击标题非按钮区域可自动适应尺寸；Ctrl+单击可选择或取消选择整组项目"
-                : "双击标题非按钮区域可收起或展开；Ctrl+单击可选择或取消选择整组项目";
+        internal static string GetGroupHeaderInteractionToolTip(bool isEditMode, bool isDrawer = false)
+        {
+            string action = (isEditMode, isDrawer) switch
+            {
+                (true, true) => "拖动「其他分类」入口的手柄可移动分组",
+                (false, true) => "双击标题非按钮区域可关闭内容，保留入口",
+                (true, false) => "拖动标题可移动分组；双击标题非按钮区域可自动适应尺寸",
+                _ => "双击标题非按钮区域可收起或展开"
+            };
+            return $"{action}。\nCtrl+单击可选择或取消选择整组项目。";
+        }
 
         private void GroupHeader_MouseMove(object sender, MouseEventArgs e)
         {

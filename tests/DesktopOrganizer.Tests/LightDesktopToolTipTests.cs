@@ -9,6 +9,28 @@ namespace DesktopOrganizer.Tests;
 public sealed partial class LightDesktopLayoutTests
 {
     [STATestMethod]
+    [DataRow(false)]
+    [DataRow(true)]
+    public void OpenDrawerHeaderExplainsTheOperationsAvailableInThisMode(bool editing)
+    {
+        using var f = new Fixture();
+        var group = f.Group("文档");
+        f.Layout.IsEditMode = editing;
+        f.Invoke("RebuildDesktopIcons");
+        f.Invoke("OpenLightDesktopDrawer", group);
+        f.Measure();
+        var header = (Border)((Grid)((Border)f.Visual(group)).Child).Children[0];
+        var tip = (ToolTip)header.ToolTip;
+        string hint = string.Join("\n", HintTextBlocks(tip).Select(text => text.Text));
+        StringAssert.Contains(hint, group.Name);
+        StringAssert.Contains(hint, editing ? "入口的手柄" : "关闭内容");
+        StringAssert.Contains(hint, "Ctrl");
+        Assert.IsFalse(hint.Contains("自动适应尺寸"));
+        var close = FindChildren<Button>(header).Single(button => Equals(button.Content, "▾"));
+        Assert.AreEqual("关闭内容，保留入口", ((ToolTip)close.ToolTip).Content);
+    }
+
+    [STATestMethod]
     public void CategoryHintShowsCurrentActionAndPreservesTheFullNameAfterRefresh()
     {
         using var f = new Fixture();

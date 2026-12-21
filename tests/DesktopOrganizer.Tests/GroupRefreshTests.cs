@@ -227,6 +227,64 @@ public sealed class GroupRefreshTests
     }
 
     [STATestMethod]
+    [DataRow("manual", false)]
+    [DataRow("auto", true)]
+    [DataRow("rule", false)]
+    public void GroupTitleHint_ShowsFullNameOriginAndCurrentHeaderActions(string origin, bool editing)
+    {
+        using var fixture = new Fixture();
+        var group = fixture.Group;
+        group.Name = string.Concat(Enumerable.Repeat("专业课程讲义与课堂笔记", 8));
+        group.IsAutoCategory = origin == "auto";
+        fixture.AddItem("笔记.txt", Path.Combine(fixture.Root, "笔记.txt"));
+        if (origin == "rule")
+        {
+            var rule = new UserOrganizationRuleInfo { Id = "header-rule", Name = "课程笔记", Extensions = [".txt"] };
+            fixture.Layout.UserRules.Add(rule);
+            group.UserRuleId = rule.Id;
+        }
+        fixture.Layout.IsEditMode = editing;
+        fixture.Rebuild();
+
+        var header = (Border)((Grid)((Border)fixture.Visual).Child).Children[0];
+        var label = TextBlocks(header).Single(text => text.Text == group.Name);
+        var tip = (ToolTip)header.ToolTip;
+        Assert.IsNull(label.ToolTip, "标题应与标题栏空白处共用同一提示。");
+        var reference = DesktopContextMenuAppearance.CreateToolTip("对照");
+        Assert.IsNotNull(tip.Style);
+        Assert.AreSame(reference.Style, tip.Style);
+        var content = (FrameworkElement)tip.Content;
+        content.Measure(new Size(tip.MaxWidth - tip.Padding.Left - tip.Padding.Right, double.PositiveInfinity));
+        var lines = TextBlocks(content).ToArray();
+        var fullName = lines.Single(text => text.Text == group.Name);
+        Assert.AreEqual(TextWrapping.Wrap, fullName.TextWrapping);
+        Assert.AreEqual(TextTrimming.None, fullName.TextTrimming);
+        Assert.IsTrue(fullName.DesiredSize.Height > fullName.FontSize * 2, "完整名称在提示宽度内应实际换行。");
+        string help = string.Join("\n", lines.Select(line => line.Text));
+        StringAssert.Contains(help, editing ? "自动适应尺寸" : "收起或展开");
+        StringAssert.Contains(help, "Ctrl");
+        if (origin == "auto")
+        {
+            StringAssert.Contains(help, "自动");
+            StringAssert.Contains(help, "重命名");
+        }
+        if (origin == "rule")
+        {
+            StringAssert.Contains(help, "用户规则");
+            StringAssert.Contains(help, "真实文件");
+        }
+
+        var buttons = ((Grid)header.Child).Children.OfType<Grid>().Single().Children.OfType<Button>();
+        foreach (var (symbol, expected) in new[] { ("▸", "展开分组"), ("⋯", "分组菜单"), ("×", "删除分组") })
+        {
+            var button = buttons.Single(button => Equals(symbol, button.Content));
+            var buttonHint = (ToolTip)button.ToolTip;
+            Assert.AreSame(tip.Style, buttonHint.Style);
+            Assert.AreEqual(expected, buttonHint.Content);
+        }
+    }
+
+    [STATestMethod]
     public void DeleteRule_RefreshesGroupBadgeAndTooltipWithoutRemovingItems()
     {
         using var fixture = new Fixture();
@@ -244,9 +302,13 @@ public sealed class GroupRefreshTests
         TextBlock[] labels = TextBlocks(fixture.Visual).ToArray();
         CollectionAssert.Contains(labels.Select(text => text.Text).ToArray(), "分类");
         TextBlock badge = labels.Single(text => text.Text == "分类");
-        StringAssert.Contains((string)badge.ToolTip, "虚拟分类");
-        Assert.IsFalse(TextBlocks(fixture.Visual).Any(text =>
-            text.Text == "用户规则" || ((string?)text.ToolTip)?.Contains("用户规则") == true));
+        var badgeHint = (ToolTip)((Border)badge.Parent).ToolTip;
+        StringAssert.Contains(((TextBlock)badgeHint.Content).Text, "虚拟分类");
+        var header = (Border)((Grid)((Border)fixture.Visual).Child).Children[0];
+        var headerHint = (ToolTip)header.ToolTip;
+        Assert.AreSame(headerHint.Style, badgeHint.Style);
+        Assert.IsFalse(labels.Any(text => text.Text == "用户规则"));
+        Assert.IsFalse(TextBlocks((FrameworkElement)headerHint.Content).Any(text => text.Text.Contains("用户规则")));
         Assert.IsNull(fixture.Group.UserRuleId);
         CollectionAssert.AreEqual(new[] { "notes.txt" }, fixture.Panel.GetItemNamesSnapshot().ToArray());
         FrameworkElement visual = fixture.Visual;

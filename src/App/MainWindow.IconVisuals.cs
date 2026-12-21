@@ -114,13 +114,7 @@ namespace DesktopOrganizer
             // Most tiles are never hovered. Build the popup on first use, without looking up the file again.
             void OpenToolTip(object sender, ToolTipEventArgs e)
             {
-                var hint = new StackPanel();
-                hint.Children.Add(new TextBlock { Text = label.Text, FontWeight = FontWeights.SemiBold, TextWrapping = TextWrapping.Wrap });
-                var path = new TextBlock { Text = location, TextWrapping = TextWrapping.Wrap, Margin = new Thickness(0, 2, 0, 0) };
-                path.SetResourceReference(TextBlock.ForegroundProperty, "TextFillColorSecondaryBrush");
-                hint.Children.Add(path);
-                hint.Children.Add(new TextBlock { Text = help, TextWrapping = TextWrapping.Wrap, Margin = new Thickness(0, 6, 0, 0) });
-                hitTarget.ToolTip = DesktopContextMenuAppearance.CreateToolTip(hint);
+                hitTarget.ToolTip = DesktopContextMenuAppearance.CreateDetailToolTip(label.Text, location, help);
                 hitTarget.ToolTipOpening -= OpenToolTip;
             }
 

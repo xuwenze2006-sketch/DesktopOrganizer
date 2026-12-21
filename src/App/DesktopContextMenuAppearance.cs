@@ -35,6 +35,20 @@ internal static class DesktopContextMenuAppearance
         return tip;
     }
 
+    internal static ToolTip CreateDetailToolTip(string title, string? description, string help)
+    {
+        var content = new StackPanel();
+        content.Children.Add(new TextBlock { Text = title, FontWeight = FontWeights.SemiBold, TextWrapping = TextWrapping.Wrap });
+        if (!string.IsNullOrWhiteSpace(description))
+        {
+            var detail = new TextBlock { Text = description, TextWrapping = TextWrapping.Wrap, Margin = new Thickness(0, 2, 0, 0) };
+            detail.SetResourceReference(TextBlock.ForegroundProperty, "TextFillColorSecondaryBrush");
+            content.Children.Add(detail);
+        }
+        content.Children.Add(new TextBlock { Text = help, TextWrapping = TextWrapping.Wrap, Margin = new Thickness(0, 6, 0, 0) });
+        return CreateToolTip(content);
+    }
+
     private static void ApplyPopupStyle(Control popup, Type styleKey, ResourceKey font)
     {
         UpdateTheme(popup);
