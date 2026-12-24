@@ -19,7 +19,8 @@
 | `MainWindow.RecycleBinWidget.cs` | 独立回收站组件的状态、拖动、打开、清空和布局持久化 |
 | `MainWindow.ControlPanelInteraction.cs` | 面板拖动、命中与异常输入恢复 |
 | `MainWindow.AutoClassification.cs` | 本地识别分类与自动归类 |
-| `MainWindow.DesktopRefresh.cs` | 桌面扫描、FileSystemWatcher、防抖刷新、视觉差异协调与缓存回收 |
+| `MainWindow.DesktopRefresh.cs` | 桌面扫描、监听接线、刷新队列、视觉差异协调与缓存回收 |
+| `src/Desktop/DesktopRefreshDebouncer.cs` | 合并桌面监听事件，取消或替换延迟请求后拦截旧回调 |
 | `MainWindow.DesktopIdentity.cs` | 真实文件 ID 与 Shell parsing name 身份迁移 |
 | `MainWindow.IconVisuals.cs` | 图标视觉、菜单、多选 |
 | `MainWindow.AsyncIcons.cs` | 占位图、异步等待者、缓存代次与 Dispatcher 回填 |
@@ -35,6 +36,7 @@
 | `MainWindow.FocusWorkspace.cs` | 任务目标、今日摘要、偏好防抖保存、专注工作台与退出接线 |
 | `MainWindow.Rules.cs` | 用户规则、标签、预览、执行门禁和 JSON 导入导出 |
 | `MainWindow.FolderPortals.cs` | 只读入口卡片、运行状态归属、结果提交与监听接线 |
+| `src/App/FolderPortalListView.cs` | 更新入口列表、提示和计数，同目录刷新时保留未变的行、选择与浏览位置 |
 | `MainWindow.FolderPortalNavigation.cs` | 面包屑、前进后退与访问时的选择恢复 |
 | `MainWindow.OperationJournal.cs` | 写前账本接线、启动恢复、跨会话撤销历史和操作中心入口 |
 | `MainWindow.PushReflow.cs` | 挤压排列预览、回滚与提交 |

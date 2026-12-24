@@ -314,6 +314,8 @@ Issue 和附件公开可见。请隐藏截图与日志片段中的用户名、�
 
 ## 项目文档
 
+- [程序维护指南](docs/MAINTENANCE.md) 按功能列出源码、数据和对应测试，提供分组回归命令。
+- [工作区维护](docs/WORKSPACE.md#只读检查项目) 说明如何查看目录占用、重复产物、长文件和失效链接。
 - [`docs/ARCHITECTURE.md`](docs/ARCHITECTURE.md)：模块职责和兼容边界。
 - [`docs/CHANGELOG.md`](docs/CHANGELOG.md)：版本历史。
 - [`docs/TEST_CHECKLIST.md`](docs/TEST_CHECKLIST.md)：Windows 实机回归清单。
