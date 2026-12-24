@@ -187,6 +187,8 @@ aside button[aria-pressed=true]:not([data-bg]) { border-color: #eac3bc; color: #
 @media (max-width: 390px) {
   #save span { display: none; }
   .tools button { padding-inline: 7px; }
+  .frame button { padding-inline: 7px; }
+  .zoom button { width: 29px; }
 }
 
 /* A clean, deterministic view for checking model silhouettes at fixed sizes. */

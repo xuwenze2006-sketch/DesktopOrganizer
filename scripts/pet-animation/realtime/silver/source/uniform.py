@@ -1,0 +1,190 @@
+"""Silver companion's knit uniform. Dimensions here are millimetres.
+
+All trims are part of the cloth surface or a turned edge of it. The colouring
+uses the same seam coordinates as the folds, so the lines follow the fabric.
+"""
+import numpy as np
+
+from sculpt import bell, grid, mix, spline, tint, xyz
+
+
+def _cloth(add, name, bone, points, colors, reverse=False):
+    """Join closed sections, with a shared seam and a separate normal for each cap."""
+    rows, cols = points.shape[:2]
+    colors = np.broadcast_to(colors, points.shape).reshape(-1, 3)
+    indices = np.arange(rows*cols).reshape(rows, cols)
+    a = indices[:-1].ravel()
+    b = np.roll(indices[:-1], -1, axis=1).ravel()
+    triangles = [xyz(a,b,a+cols), xyz(b,b+cols,a+cols)]
+    vertices = [points.reshape(-1,3)]
+    swatches = [colors]
+    for i, ring in enumerate((indices[0,::-1],indices[-1])):
+        start = len(colors)+i*(cols+1)
+        rim = start+np.arange(cols)
+        triangles.append(xyz(rim,np.roll(rim,-1),start+cols))
+        cap = vertices[0][ring]
+        vertices.extend([cap,cap.mean(axis=0,keepdims=True)])
+        swatches.extend([colors[ring]*.91,colors[ring].mean(axis=0,keepdims=True)*.84])
+    faces = np.vstack(triangles)
+    add(name, np.vstack(vertices)*.001, faces[:,::-1] if reverse else faces,
+        '#ffffff', colors=np.vstack(swatches), bone=bone)
+
+
+def _knit(add, name, bone, controls, stripes, side=0):
+    """Rings run from the turned hem to the shoulder. Keep extra samples
+    either side of each inlaid rose thread without tessellating the flats."""
+    phase = np.array([-.5,-.29,-.12,-.032,-.014,.014,.032,.12,.29])
+    theta = (np.arange(stripes)[:,None]+phase).reshape(1,-1)*2*np.pi/stripes
+    thread = np.tile([0,0,0,0,.92,.92,0,0,0],stripes)[None,:]
+    v = np.linspace(0,1,57)[:,None]
+    y, cx, cz, w, d = np.moveaxis(spline(controls,v),-1,0)
+    if side:
+        # Sleeves turn slightly inwards at the wrist. Let the long folds
+        # spiral towards a compressed gathering above the cuff.
+        a = theta + side*(.20*v-.13+.043*np.sin(8*v))
+        h = y-controls[0][0]
+        gather = bell((h-23)/33)
+        fold = np.cos(6*a+.024*h+side)+.46*np.sin(9*a-.015*h)
+        seam = 133+14*np.sin(a+.7*side)
+        pinch = bell((h-seam)/9)*(.5+.5*np.cos(a-1.8*side))
+        radius = (2.12*gather+.87*bell((h-105)/102))*fold-2.65*pinch
+        radius *= np.minimum(1,w/34)
+        drape = 2.3*gather*np.sin(5*a)+3.7*np.sin(a*side+.4)*bell((h-39)/65)
+        shadow = .22*bell((h-1.5)/6)+.118*pinch+.049*gather*(1-fold)
+        shadow += .17*bell((y-994)/80)*np.maximum(-side*np.sin(a),0)**3
+        shadow += .16*bell((y-1037)/35)
+    else:
+        # Several folds meet the waistband at different heights. The centre
+        # stays quiet while the two sides turn under the loose knit.
+        h = y-763
+        a = theta+.024*np.sin(h/41+theta*3)+.036*bell((h-66)/48)*np.sin(4*theta+.4)
+        front = np.maximum(np.cos(a),0)
+        flank = np.sin(a)**2
+        gather = bell((h-44)/37)
+        fold = np.sin(7*a+.007*h)+.48*np.cos(11*a-.018*h)
+        tuck = h-39-10*np.sin(3*a+.9)-3*fold
+        radius = (1.0+.70*flank)*fold*bell((h-96)/83)+2.48*gather*fold
+        radius += (3.2*bell((tuck-14)/13)-3.1*bell(tuck/6))*flank
+        drape = gather*(3*fold+3*np.sin(3*a)) - 2*np.cos(2*a)+1.7*np.sin(a)
+        shadow = .18*bell((h-38)/5)+.1*bell(tuck/7)*flank+.075*gather*(1-fold)*.5
+        shadow += .15*bell((h-2)/3)+.11*flank*bell((h-140)/100)
+        x = w*np.sin(a)
+        # Contact under the collar, pressed loops and the two loose tails.
+        shadow += front*(.20*bell((y-994-.49*np.abs(x))/16)+
+                         .24*bell((y-960)/26)*bell(x/76)+
+                         .18*bell((np.abs(x)-34)/22)*bell((y-920)/36))
+        shadow += .24*front*bell((np.abs(x)-95)/22)*bell((y-968)/67)
+        shadow += .13*flank*bell((h-145)/92)
+    x = cx+(w+radius)*np.sin(a)
+    z = cz+(d+radius)*np.cos(a)
+    colors = mix([255,243,235],[222,151,139],thread)
+    colors = mix(colors,[155,95,88],np.clip(shadow,0,.68))
+    _cloth(add,name,bone,xyz(x,y+drape,z),colors)
+
+
+def _collar(add):
+    # Each row travels around the neck. The front tapers to a V while
+    # the back fans out to a folded sailor flap across the shoulder blades.
+    a = np.linspace(-np.pi,np.pi,112,endpoint=False)[None,:]
+    s,c = np.sin(a),np.cos(a)
+    front,back = np.maximum(c,0),np.maximum(-c,0)
+    v = np.array([1.03,1.015,1,.98,.951,.94,.86,.85,.785,.775,.708,.697,.59,.44,.27,.13,.04,0])[:,None]
+    f = np.minimum(v,1)
+    turn = np.maximum(0,v-1)
+    x = (54+79*f)*s*(1+.49*f*back**2)
+    tip = (1-np.abs(s)) * front
+    y = 1090-31*f-(72-16*f)*tip-(13+64*f)*back**1.5
+    y += 3.6*np.sin(np.pi*f)-196*turn+2*s
+    z = (52+17*f)*c+(28+6*f)*front**4-(5+22*f)*back
+    z += (4.6*np.sin(np.pi*f)-94*turn)*c
+    red = tint(v,(0,[114,45,51]),(.13,[158,55,61]),(.48,[167,64,68]),
+               (.95,[155,52,61]),(1,[122,42,53]),(1.03,[68,26,37]))
+    trim = ((v>=.86)&(v<=.94))|((v>=.708)&(v<=.775))
+    colors = mix(red,[255,233,214],trim.astype(float))
+    colors = mix(colors,[96,42,48],.24*tip**8+.14*bell((np.abs(x)-96)/19)*front)
+    # Continue the facing into a warm neckline and a shaded throat.
+    neck,skin = [],[]
+    for t in np.linspace(.01,1,10):
+        neck.append(xyz((54-15*t)*s,1090+20*t-(1-t)*(72*tip+13*back-2*s),
+                        (52-13*t)*c+(1-t)*(28*front**4-5*back)))
+        skin.append(mix([255,213,190],[174,88,79],.04+.26*bell(t/.16)+.48*t**2))
+    for height, tone in [(1130,[225,153,136]),(1160,[211,137,122]),(1176,[205,124,111])]:
+        neck.append(xyz(39*s,height,40*c))
+        skin.append(tone)
+    rings = np.concatenate([xyz(x,y,z),np.vstack(neck)])
+    throat = np.broadcast_to(np.array(skin)[:,None,:],(len(skin),s.size,3))
+    _cloth(add,'Sailor collar and neck','chest',rings,np.concatenate([colors,throat]))
+
+
+def _bow(add):
+    # Swept loops. Press each fold into the knot and roll it under at the
+    # broad end, with a dark lip visible from the side.
+    u,v = grid(40,24)
+    a = 2*np.pi*u[:,:-1]
+    v = v[:,:-1]
+    c,s = np.cos(a),np.sin(a)
+    t = v
+    for side in (-1,1):
+        h = 9+18*t+5.4*np.sin(np.pi*t)
+        crease = bell((s-.14*side-.19*t)/.19)*bell((t-.19)/.38)
+        depth = 5+10*np.sin(np.pi*(.14+.86*t))
+        x = 4+65*t+5.1*s*t-5.4*t**6*s**2
+        y = 968+(6+2*side)*t+h*s+2.1*t*np.sin(3*a+.3*side)
+        lip = bell((s+.73)/.13)*t
+        z = 111-.0028*x*x+c*(depth-3.9*crease-2.4*lip+1.25*np.sin(3*a+side*t))
+        z -= 4*bell(t/.18) + 2.8*(1-c)*bell(t/.28)
+        colors = tint(t,(0,[103,32,47]),(.21,[159,53,65]),(.62,[185,71,78]),
+                         (.92,[166,55,62]),(1,[108,36,51]))
+        colors = mix(colors,[85,27,44],.56*crease+.76*lip+.13*(1-c)+.38*np.abs(s)**14)
+        _cloth(add,'Bow loop '+str(side),'chest',xyz(side*x,y,z),colors,reverse=side>0)
+
+        # A flattened section with an oblique cut, falling against the sweater.
+        w = 11+12*np.sin(t*1.67)
+        x = 12+30*t+3*np.sin(4*t)+w*s
+        y = 966-(77+3*side)*t+13*s*t**2
+        z = 105-14*t-.0024*x*x+2.8*np.sin(t*np.pi)+2.3*c+2.5*s*s-1.9*np.sin(4*s+t)
+        z -= 9*bell(t/.17)
+        colors = tint(t,(0,[109,35,53]),(.36,[130,40,54]),(.57,[162,52,62]),
+                         (.94,[176,65,70]),(1,[138,44,57]))
+        colors = mix(colors,[91,31,42],.22*bell((s-.16)/.32)+.50*np.abs(s)**13+.31*t**20)
+        _cloth(add,'Ribbon '+str(side),'chest',xyz(side*x,y,z),colors,reverse=side>0)
+
+    y,w,d = np.moveaxis(spline([(955,9,7),(957,13,12),(962,13.7,14),(971,12.7,14),
+                                (979,13,13),(982,12,11),(983,8,7)],v),-1,0)
+    colors = tint(y,(953,[100,29,42]),(960,[151,47,56]),(978,[197,83,83]),(985,[137,45,53]))
+    colors = mix(colors,[103,31,39],.24*np.abs(s)**3)
+    _cloth(add,'Ribbon knot','chest',xyz(w*s+.07*(y-967),y,115+d*c-10*np.maximum(-c,0)**2),colors)
+
+
+def sweater(add):
+    _knit(add,'Knit pullover','chest',[
+        (763,7,1,131,90),(765,7,1,140,96),(770,7,1,141,96),
+        (788,6,1,138,93),(798,6,1,135,91),(801,6,1,135,91),
+        (807,5,1,145,96),(819,4,1,145,97),(843,2,1,134,92),
+        (884,1,1,122,83),(925,0,3,123,88),(960,0,4,128,92),
+        (993,0,3,131,85),(1020,0,1,136,74),(1041,0,0,127,60),
+        (1055,0,0,114,51),(1064,0,0,79,44),(1069,0,0,44,33)
+    ],16)
+    _collar(add)
+    _bow(add)
+
+
+def sleeve(add,side,s,wrist):
+    cx,cy,cz = np.array(wrist)*1000
+    _knit(add,side+' sleeve',side+'UpperArm',[
+        (cy+35,cx,cz,31,30),(cy+40,cx,cz,37,36),
+        (cy+47,cx-s,cz-4,44,43),(cy+63,cx-4*s,cz-10,47,46),
+        (cy+89,cx-10*s,cz-20,44,44),(840,164*s,(cz-20)*.53,42,42),
+        (878,157*s,6,40,43),(909,153*s,1,42,45),
+        (961,139*s,2,43,50),(997,127*s,0,45,53),
+        (1024,120*s,0,42,49),(1040,116*s,0,33,38),
+        (1050,112*s,0,17,21),(1052,109*s,0,4,5)
+    ],8,s)
+    a = np.arange(48)[None,:]*np.pi/24
+    h = np.array([-5,-3,0,4,23,24,30,31,37,40,42])[:,None]
+    w = np.interp(h,[-5,-3,0,22,38,42],[29,34,35,34,36,31])
+    y = cy+h+4.6*s*np.sin(a)-2.3*np.cos(a)
+    colors = tint(h,(-5,[141,83,77]),(-3,[215,172,154]),(0,[255,238,225]),
+                  (23,[255,240,230]),(24,[171,64,69]),(30,[165,53,62]),
+                  (31,[255,234,222]),(37,[239,211,202]),(42,[180,121,113]))
+    _cloth(add,side+' cuff',side+'LowerArm',xyz(cx+w*np.sin(a),y,cz+1.04*w*np.cos(a)),colors)

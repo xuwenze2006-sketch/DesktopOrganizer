@@ -37,6 +37,50 @@ def check_pose(doc, data):
             assert np.all(bone[:, 0] == head) and np.all(weights[:, 0] == 255)
 
 
+def check_outfit(parts, read):
+    """Measure the rest mesh, independently of the authoring control points."""
+    def surface(name):
+        mesh = parts[name]["primitives"][0]
+        attrs = mesh["attributes"]
+        points = read(attrs["POSITION"], "<f4", 3)
+        colors = read(attrs["COLOR_0"], "<f4", 3)
+        assert np.isfinite(points).all() and np.isfinite(colors).all(), name
+        assert len(points) == len(colors) and np.all((colors >= 0) & (colors <= 1)), name
+        return points, colors
+
+    def height(name):
+        y = surface(name)[0][:,1]
+        return y.min(), y.max()
+
+    chin, crown = height("Porcelain")
+    assert abs(crown/(crown-chin)-4.5) < .01
+    hem, shoulders = height("Knit pullover")
+    collar, throat = height("Sailor collar and neck")
+    skirt, waist = height("Skirt folds")
+    assert .48 < skirt < .53 and .74 < hem < waist < .81
+    assert collar < shoulders < chin < throat
+    knot, top = height("Ribbon knot")
+    assert knot < top < chin and top < shoulders
+    for part, sign in (("left",1), ("right",-1)):
+        sleeve, shoulder = height(part+" sleeve")
+        cuff, seam = height(part+" cuff")
+        palm, wrist = height(part+" palm")
+        tip = min(height(f"{part} finger {i}")[0] for i in range(4))
+        assert skirt < tip < palm < cuff < wrist < sleeve < seam < shoulder < shoulders
+        assert abs(shoulders-shoulder) < .04 and height(part+" shoe")[0] == 0
+        assert height(part+" tights")[1] > skirt
+        for piece in ("Bow loop ", "Ribbon "):
+            points = surface(piece+str(sign))[0]
+            assert (points[:,0]*sign > 0).all()
+            assert points[:,1].min() < knot < points[:,1].max()
+            assert points[:,2].min() > .07
+        # Contrasting yarn runs down the front and sides, including the cuffs.
+        for name in (part+" sleeve",part+" cuff","Knit pullover"):
+            _, rgb = surface(name)
+            red = rgb[:,0]-rgb[:,1] > .26
+            assert .015 < red.mean() < .5, name
+
+
 def check_details(doc, data):
     def read(index, dtype, width):
         acc = doc["accessors"][index]
@@ -140,6 +184,7 @@ def check_details(doc, data):
     assert FRINGE | {"Crown tuft","Cheek curl","Hair crown"} <= locks
 
     parts = {m["name"]:m for m in doc["meshes"]}
+    check_outfit(parts, read)
     # Catchlights shrink around the same centre as their respective iris.
     irises = [m for m in doc["meshes"] if m["name"] == "Honey iris"]
     for iris in irises:

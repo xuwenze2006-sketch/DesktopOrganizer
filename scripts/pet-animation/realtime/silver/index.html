@@ -21,7 +21,7 @@
       <h1>银发伙伴</h1><span>三维展示台</span>
     </div>
     <div class="tools">
-      <button id="tilt" aria-pressed="true" title="在概念图的倾听姿势和端正站姿之间切换">
+      <button id="tilt" aria-pressed="false" title="在概念图的倾听姿势和端正站姿之间切换">
         <svg viewBox="0 0 24 24" aria-hidden="true" transform="rotate(-14)"><circle cx="12" cy="12" r="9"/><path d="M9 10v1m6-1v1m-6 4q3 3 6 0"/></svg>轻歪头
       </button>
       <button id="reset" title="恢复初始视角、表情与灯光" aria-label="重置">
@@ -37,8 +37,9 @@
     <section class="stage" aria-label="模型视图">
       <div class="stage-tools">
         <div class="frame" role="group" aria-label="取景">
-          <button data-frame="face"><svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="9" r="4"/><path d="M5 20c1-7 13-7 14 0M3 8V3h5m8 0h5v5"/></svg>特写</button>
           <button data-frame="body"><svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="5" r="2"/><path d="M7 14V9h10v5M10 10v11m4-11v11"/></svg>全身</button>
+          <button data-frame="torso" title="查看衣领、蝴蝶结与袖口"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M8 4 3 7l-1 6 4 1 1-3v9h10v-9l1 3 4-1-1-6-5-3-4 6-4-6Zm-1 13h10"/></svg>上身</button>
+          <button data-frame="face" title="查看面部与表情"><svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="9" r="4"/><path d="M5 20c1-7 13-7 14 0M3 8V3h5m8 0h5v5"/></svg>特写</button>
         </div>
         <div class="zoom" role="group" aria-label="缩放">
           <button id="zoom-out" title="缩小" aria-label="缩小"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M5 12h14"/></svg></button>

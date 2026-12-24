@@ -10,8 +10,9 @@
   const clean = params.get("clean") === "1";
   document.documentElement.classList.toggle("clean", clean);
 
-  // One unit is a metre. Frame the silhouette, including the tuft above the crown.
-  const FACE = .751, BODY = 1.70;
+  // Vertical spans in metres. Keep the portrait framing independent of
+  // the clothing camera so zooming a bow never jumps to the face.
+  const spans = {body: 1.70, torso: .63, face: .751};
   const views = {front: 0, angle: 45, left: 90, right: -90, back: 180};
   const expressions = ["happy", "blink", "puzzled", "surprised"];
   const disabled = value => buttons.forEach(button => { button.disabled = value; });
@@ -175,11 +176,12 @@
     proof.imageSmoothingQuality = "high";
     proof.globalCompositeOperation = "copy";
 
-    let span = params.get("frame") === "body" ? BODY : FACE;
+    const initialFrame = Object.hasOwn(spans, params.get("frame")) ? params.get("frame") : "body";
+    let frame = initialFrame, span = spans[frame];
     const view = params.get("view");
     const head = vrm.humanoid.getRawBoneNode("head");
     const neck = vrm.humanoid.getRawBoneNode("neck");
-    const defaultTilt = params.has("tilt") ? params.get("tilt") === "1" : !params.has("view");
+    const defaultTilt = params.get("tilt") === "1";
     let tilt = defaultTilt;
     let yaw = Object.hasOwn(views, view) ? views[view] : Number.isFinite(+view) ? wrap(+view) : 0;
     let pitch = 0;
@@ -188,7 +190,6 @@
     let bg = params.get("bg") === "dark" ? "dark" : "light";
 
     function syncControls() {
-      const frame = span === FACE ? "face" : span === BODY ? "body" : "";
       const selected = {frame, expression, light, bg};
       for (const button of buttons) {
         const data = button.dataset;
@@ -202,7 +203,7 @@
       }
       document.documentElement.dataset.backdrop = bg;
       byId("tilt").setAttribute("aria-pressed", tilt);
-      byId("magnification").value = Math.round(FACE / span * 100) + "%";
+      byId("magnification").value = Math.round(spans[frame] / span * 100) + "%";
     }
 
     function updateModel() {
@@ -241,16 +242,21 @@
       const aspect = w / h;
       // Leave room for the floating controls on narrow displays. The clean
       // view uses the entire viewport for reproducible, uncropped captures.
-      const margin = clean ? 0 : Math.min(.32, (width < 500 ? 115 : 86) / height);
+      const margin = clean || frame === "torso" ? 0 : Math.min(.32, (width < 500 ? 115 : 86) / height);
       const extent = Math.max(span / (1 - margin), Math.min(.86, span * .83) / aspect);
       camera.top = extent / 2;
       camera.bottom = -camera.top;
       camera.right = camera.top * aspect;
       camera.left = -camera.right;
       camera.updateProjectionMatrix();
-      const centre = span > FACE
-        ? T.MathUtils.lerp(1.23, .77, Math.min(1, (span - FACE) / (BODY - FACE)))
-        : T.MathUtils.lerp(1.242, 1.23, span / FACE);
+      // Interpolate between full stature, the selected subject, and
+      // the eyes or bow knot when zooming in past the subject.
+      const face = frame === "face";
+      const focusSpan = face ? spans.face : spans.torso;
+      const focusY = face ? 1.23 : .86;
+      const centre = span > focusSpan
+        ? T.MathUtils.lerp(focusY, .77, Math.min(1, (span - focusSpan) / (spans.body - focusSpan)))
+        : T.MathUtils.lerp(face ? 1.242 : .97, focusY, span / focusSpan);
       const a = T.MathUtils.degToRad(yaw), p = T.MathUtils.degToRad(pitch);
       camera.position.set(4 * Math.sin(a) * Math.cos(p), centre + 4 * Math.sin(p), 4 * Math.cos(a) * Math.cos(p));
       camera.lookAt(0, centre, 0);
@@ -265,8 +271,7 @@
     function zoom(factor) {
       span = T.MathUtils.clamp(span * factor, .19, 2.3);
       // Round-trip zoom can miss an exact preset by one floating-point step.
-      if (Math.abs(span - FACE) < 1e-9) span = FACE;
-      else if (Math.abs(span - BODY) < 1e-9) span = BODY;
+      if (Math.abs(span - spans[frame]) < 1e-9) span = spans[frame];
       refresh();
     }
     function rotate(x, y) {
@@ -285,7 +290,7 @@
       button.addEventListener("click", () => {
         const data = button.dataset;
         if (data.view) { yaw = views[data.view]; pitch = 0; }
-        else if (data.frame) span = data.frame === "body" ? BODY : FACE;
+        else if (data.frame) { frame = data.frame; span = spans[frame]; }
         else if (data.light) light = data.light;
         else if (data.expression) expression = data.expression;
         else if (data.bg) bg = data.bg;
@@ -296,7 +301,8 @@
         else if (button.id === "reset") {
           yaw = pitch = 0;
           tilt = defaultTilt;
-          span = FACE;
+          frame = initialFrame;
+          span = spans[frame];
           expression = light = "neutral";
           bg = "light";
         }
