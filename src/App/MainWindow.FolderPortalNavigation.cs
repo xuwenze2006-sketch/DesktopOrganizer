@@ -83,7 +83,7 @@ public partial class MainWindow
 
     private void NavigateFolderPortalHistory(FolderPortalInfo portal, int direction)
     {
-        if (!_folderPortalRuntimeStates.TryGetValue(portal.Id, out FolderPortalRuntimeState? state) ||
+        if (FindFolderPortalState(portal) is not { } state ||
             state.IsLoading || state.NavigationHistory.GetTarget(direction) is not { } target)
             return;
         StartFolderPortalRead(portal, target.RelativePath, preferredSelectionPath: null, target);
@@ -111,8 +111,7 @@ public partial class MainWindow
         string branch = remainder.Split(Path.DirectorySeparatorChar, Path.AltDirectorySeparatorChar)[0];
         QueueFolderPortalRead(portal, ancestor, Path.Combine(portal.RootPath, ancestor, branch));
         // 路径菜单占用了键盘焦点；回到列表后，成功替换也会沿用现有焦点恢复。
-        if (_folderPortalRuntimeStates.TryGetValue(portal.Id, out FolderPortalRuntimeState? state))
-            state.CurrentList?.Focus();
+        FindFolderPortalState(portal)?.CurrentList?.Focus();
     }
 
     internal static IReadOnlyList<string> GetFolderPortalAncestorPaths(string relativePath)

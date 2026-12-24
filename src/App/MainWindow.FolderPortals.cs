@@ -23,9 +23,15 @@ namespace DesktopOrganizer
         private bool _folderPortalDragMoved;
         private bool _isCompletingFolderPortalDrag;
 
-        private sealed class FolderPortalRuntimeState
+        private sealed class FolderPortalRuntimeState(FolderPortalInfo owner)
         {
-            public string RootSignature { get; set; } = string.Empty;
+            private readonly string _rootPath = owner.RootPath;
+            private readonly string _rootIdentity = owner.RootIdentity;
+
+            public bool Matches(FolderPortalInfo portal) =>
+                ReferenceEquals(owner, portal) &&
+                _rootPath == portal.RootPath && _rootIdentity == portal.RootIdentity;
+
             public FolderPortalReadSession Reads { get; } = new();
             public bool IsLoading => Reads.IsLoading;
             public bool IsStale { get; set; }
@@ -36,6 +42,24 @@ namespace DesktopOrganizer
             public string? PendingSelectionPath { get; set; }
             public string? PendingSelectionRelativePath { get; set; }
             public FolderPortalNavigationHistory NavigationHistory { get; } = new();
+        }
+
+        private FolderPortalRuntimeState? FindFolderPortalState(FolderPortalInfo portal) =>
+            _folderPortalRuntimeStates.TryGetValue(portal.Id, out var state) && state.Matches(portal)
+                ? state : null;
+
+        private FolderPortalRuntimeState PrepareFolderPortalRead(FolderPortalInfo portal)
+        {
+            if (FindFolderPortalState(portal) is { } current) return current;
+            // 手动刷新可能早于视觉重建。新根和同 ID 新实例都不能复用旧缓存或历史。
+            if (_folderPortalRuntimeStates.Remove(portal.Id, out var old))
+            {
+                old.Reads.Cancel();
+                _folderPortalWatcherCoordinator.Unbind(portal.Id);
+            }
+            var state = new FolderPortalRuntimeState(portal);
+            _folderPortalRuntimeStates[portal.Id] = state;
+            return state;
         }
 
         /// <summary>
@@ -52,35 +76,16 @@ namespace DesktopOrganizer
                          .Where(id => !activeIds.Contains(id))
                          .ToList())
             {
-                RemoveFolderPortalVisual(portalId, cancelRead: true, removeRuntimeState: true);
+                RemoveFolderPortalVisual(portalId, removeRuntimeState: true);
             }
 
             foreach (FolderPortalInfo portal in _appLayout.FolderPortals)
             {
-                string rootSignature = GetFolderPortalRootSignature(portal);
-                if (_folderPortalRuntimeStates.TryGetValue(
-                        portal.Id,
-                        out FolderPortalRuntimeState? previousState) &&
-                    !string.Equals(
-                        previousState.RootSignature,
-                        rootSignature,
-                        StringComparison.Ordinal))
+                if (FindFolderPortalState(portal) is not { } state)
                 {
-                    previousState.Reads.Cancel();
-                    _folderPortalWatcherCoordinator.Unbind(portal.Id);
-                    _folderPortalRuntimeStates.Remove(portal.Id);
-                }
-
-                if (!_folderPortalRuntimeStates.TryGetValue(
-                        portal.Id,
-                        out FolderPortalRuntimeState? state))
-                {
-                    state = new FolderPortalRuntimeState
-                    {
-                        RootSignature = rootSignature
-                    };
-                    _folderPortalRuntimeStates[portal.Id] = state;
+                    // 读取启动时同步创建卡片，同时设置位置和层级。
                     QueueFolderPortalRead(portal, portal.CurrentRelativePath);
+                    continue;
                 }
 
                 string fingerprint = GetFolderPortalVisualFingerprint(portal, state);
@@ -716,17 +721,8 @@ namespace DesktopOrganizer
             FolderPortalNavigationHistory.Visit? historyTarget)
         {
             if (!IsCurrentFolderPortal(portal) || _lifetimeCts.IsCancellationRequested) return;
+            var state = PrepareFolderPortalRead(portal);
             _folderPortalWatcherCoordinator.CancelPending(portal.Id);
-            if (!_folderPortalRuntimeStates.TryGetValue(
-                    portal.Id,
-                    out FolderPortalRuntimeState? state))
-            {
-                state = new FolderPortalRuntimeState
-                {
-                    RootSignature = GetFolderPortalRootSignature(portal)
-                };
-                _folderPortalRuntimeStates[portal.Id] = state;
-            }
 
             RememberFolderPortalVisitSelection(state);
             string requestedPath = string.IsNullOrWhiteSpace(requestedRelativePath) ? string.Empty : requestedRelativePath;
@@ -771,9 +767,7 @@ namespace DesktopOrganizer
             PortalReadResult result,
             bool refreshAfterRead)
         {
-            if (!IsCurrentFolderPortal(portal) ||
-                !_folderPortalRuntimeStates.TryGetValue(portal.Id, out var current) ||
-                !ReferenceEquals(current, state))
+            if (!IsCurrentFolderPortal(portal) || !ReferenceEquals(FindFolderPortalState(portal), state))
                 return;
 
             bool refreshAfterWatcherBind = false;
@@ -1070,7 +1064,7 @@ namespace DesktopOrganizer
             }
 
             _appLayout.FolderPortals.Remove(portal);
-            RemoveFolderPortalVisual(portal.Id, cancelRead: true, removeRuntimeState: true);
+            RemoveFolderPortalVisual(portal.Id, removeRuntimeState: true);
             SaveLayout();
             StatusText.Text = $"已移除入口“{portal.Name}”；真实文件夹未改变";
         }
@@ -1101,7 +1095,7 @@ namespace DesktopOrganizer
         {
             if (!IsCurrentFolderPortal(portal)) return;
             // 也记录主动清空的选择，防止展开时恢复过时访问记录。
-            if (_folderPortalRuntimeStates.TryGetValue(portal.Id, out FolderPortalRuntimeState? state))
+            if (FindFolderPortalState(portal) is { } state)
                 RememberFolderPortalVisitSelection(state);
             portal.IsCollapsed = !portal.IsCollapsed;
             Point clamped = ClampRectToUsableDesktop(
@@ -1118,9 +1112,7 @@ namespace DesktopOrganizer
 
         private void RefreshFolderPortalVisual(FolderPortalInfo portal)
         {
-            if (!_folderPortalRuntimeStates.TryGetValue(
-                    portal.Id,
-                    out FolderPortalRuntimeState? state))
+            if (FindFolderPortalState(portal) is not { } state)
             {
                 return;
             }
@@ -1145,7 +1137,7 @@ namespace DesktopOrganizer
                     state.LastSuccessfulResult?.CurrentRelativePath ?? portal.CurrentRelativePath;
             }
             bool previousListHadFocus = state.CurrentList?.IsKeyboardFocusWithin == true;
-            RemoveFolderPortalVisual(portal.Id, cancelRead: false, removeRuntimeState: false);
+            RemoveFolderPortalVisual(portal.Id, removeRuntimeState: false);
             FrameworkElement visual = CreateFolderPortalVisual(portal, state);
             _folderPortalVisuals[portal.Id] = visual;
             _folderPortalVisualFingerprints[portal.Id] =
@@ -1155,11 +1147,7 @@ namespace DesktopOrganizer
             Canvas.SetTop(visual, portal.Y);
             Panel.SetZIndex(visual, FolderPortalNormalZIndex);
 
-            bool isCurrentState =
-                _folderPortalRuntimeStates.TryGetValue(
-                    portal.Id,
-                    out FolderPortalRuntimeState? currentState) &&
-                ReferenceEquals(currentState, state);
+            bool isCurrentState = ReferenceEquals(FindFolderPortalState(portal), state);
             ListBox? replacementList = state.CurrentList;
             // 同目录刷新仍显示缓存内容，可立即恢复并消费选择，避免稍后覆盖用户新选项。
             string? preferredSelectionPath = waitingForSelectionDirectory
@@ -1285,10 +1273,7 @@ namespace DesktopOrganizer
             isCurrentState &&
             hasReplacementList;
 
-        private void RemoveFolderPortalVisual(
-            string portalId,
-            bool cancelRead,
-            bool removeRuntimeState)
+        private void RemoveFolderPortalVisual(string portalId, bool removeRuntimeState)
         {
             if (_folderPortalVisuals.Remove(portalId, out FrameworkElement? visual) &&
                 IconCanvas.Children.Contains(visual))
@@ -1300,7 +1285,7 @@ namespace DesktopOrganizer
                     portalId,
                     out FolderPortalRuntimeState? state))
             {
-                if (cancelRead) state.Reads.Cancel();
+                if (removeRuntimeState) state.Reads.Cancel();
                 state.CurrentList = null;
             }
             if (removeRuntimeState)
@@ -1313,15 +1298,12 @@ namespace DesktopOrganizer
         /// <summary>
         /// 工作区切换和窗口关闭前调用。取消只读枚举并丢弃运行时列表；不会修改布局或文件。
         /// </summary>
-        private void CancelAllPortalReads(bool clearRuntimeState = true)
+        private void CancelAllPortalReads()
         {
             _folderPortalWatcherCoordinator.UnbindAll();
             foreach (var state in _folderPortalRuntimeStates.Values)
                 state.Reads.Cancel();
-            if (clearRuntimeState)
-            {
-                _folderPortalRuntimeStates.Clear();
-            }
+            _folderPortalRuntimeStates.Clear();
             CancelFolderPortalDrag(commit: false);
         }
 
@@ -1349,13 +1331,7 @@ namespace DesktopOrganizer
                     candidate.Id.Equals(portalId, StringComparison.OrdinalIgnoreCase));
                 if (portal != null)
                 {
-                    if (_folderPortalRuntimeStates.TryGetValue(
-                            portalId,
-                            out FolderPortalRuntimeState? state) &&
-                        state.Reads.DeferRefresh())
-                    {
-                        return;
-                    }
+                    if (FindFolderPortalState(portal)?.Reads.DeferRefresh() == true) return;
                     QueueFolderPortalRead(portal, portal.CurrentRelativePath);
                 }
             }));
@@ -1377,9 +1353,7 @@ namespace DesktopOrganizer
 
             foreach (FolderPortalInfo portal in _appLayout.FolderPortals.ToList())
             {
-                if (_folderPortalRuntimeStates.TryGetValue(
-                        portal.Id,
-                        out FolderPortalRuntimeState? state))
+                if (FindFolderPortalState(portal) is { } state)
                 {
                     if (state.LastSuccessfulResult is PortalReadResult result)
                     {
@@ -1628,9 +1602,6 @@ namespace DesktopOrganizer
                 StringSplitOptions.RemoveEmptyEntries);
             return "根目录  ›  " + string.Join("  ›  ", segments);
         }
-
-        private static string GetFolderPortalRootSignature(FolderPortalInfo portal) =>
-            $"{portal.RootPath}\0{portal.RootIdentity}";
 
         private string GetFolderPortalVisualFingerprint(
             FolderPortalInfo portal,

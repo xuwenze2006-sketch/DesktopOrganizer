@@ -44,6 +44,37 @@ public sealed class FolderPortalReadRecoveryTests
     }
 
     [STATestMethod]
+    [DataRow("changes", 2)]
+    [DataRow("failed", 1)]
+    [DataRow("stop", 1)]
+    [DataRow("resume", 2)]
+    public void PendingChanges_CoalesceAndRespectFailureAndSafeMode(string scenario, int expectedAttempts)
+    {
+        using var fixture = new Fixture();
+        Assert.IsTrue(fixture.Coordinator.TryBind(fixture.Portal.Id, fixture.Root));
+        fixture.Read();
+        fixture.List.SelectedIndex = 0;
+        string selected = SelectedPath(fixture);
+        var previous = fixture.Result;
+        int attempts = fixture.Attempts;
+        fixture.FailRead = scenario == "failed";
+
+        fixture.Read(afterQueued: () =>
+        {
+            fixture.PublishChange();
+            fixture.PublishChange();
+            if (scenario is "stop" or "resume") fixture.SetSafeMode(true);
+            if (scenario == "resume") fixture.SetSafeMode(false);
+        });
+
+        Assert.AreEqual(expectedAttempts, fixture.Attempts - attempts);
+        Assert.AreEqual(scenario == "failed", fixture.IsStale);
+        if (fixture.IsStale) Assert.AreSame(previous, fixture.Result);
+        Assert.AreEqual(selected, SelectedPath(fixture));
+        Assert.AreEqual(scenario != "stop", fixture.Coordinator.IsBound(fixture.Portal.Id));
+    }
+
+    [STATestMethod]
     [DataRow(false)]
     [DataRow(true)]
     public void EnsureVisuals_EditModeChangePreservesSelectedEntry(bool initiallyEditing)
@@ -245,6 +276,8 @@ public sealed class FolderPortalReadRecoveryTests
     {
         private const BindingFlags PrivateInstance = BindingFlags.Instance | BindingFlags.NonPublic;
         private int _readCount;
+        private int _attempts;
+        public int Attempts => Volatile.Read(ref _attempts);
         private ManualResetEventSlim? _readGate;
         public string Root { get; } = Path.Combine(Path.GetTempPath(), "DesktopOrganizer.Tests", Guid.NewGuid().ToString("N"));
         public MainWindow Window { get; }
@@ -260,14 +293,26 @@ public sealed class FolderPortalReadRecoveryTests
         public bool HasList => State.GetType().GetProperty("CurrentList")!.GetValue(State) != null;
         public string? PendingSelectionPath => State.GetType().GetProperty("PendingSelectionPath")!.GetValue(State) as string;
         public bool FailRead { get; set; }
-        public FileSystemWatcher Watcher
+        private object Registration => ((IDictionary)typeof(FolderPortalWatcherCoordinator)
+            .GetField("_registrations", PrivateInstance)!.GetValue(Coordinator)!)[Portal.Id]!;
+        public FileSystemWatcher Watcher => (FileSystemWatcher)Registration.GetType()
+            .GetProperty("Watcher")!.GetValue(Registration)!;
+
+        public void PublishChange()
         {
-            get
-            {
-                object registration = ((IDictionary)typeof(FolderPortalWatcherCoordinator)
-                    .GetField("_registrations", PrivateInstance)!.GetValue(Coordinator)!)[Portal.Id]!;
-                return (FileSystemWatcher)registration.GetType().GetProperty("Watcher")!.GetValue(registration)!;
-            }
+            Assert.IsTrue(Coordinator.NotifyChanged(Portal.Id));
+            long version = (long)Registration.GetType().GetProperty("NotificationVersion")!.GetValue(Registration)!;
+            typeof(MainWindow).GetMethod("FolderPortalWatcherRefreshRequested", PrivateInstance)!
+                .Invoke(Window, [Portal.Id, version]);
+            // 让 Dispatcher 先消费通知，后台枚举仍在等待读取门。
+            Window.Dispatcher.Invoke(() => { }, DispatcherPriority.ContextIdle);
+        }
+
+        public void SetSafeMode(bool active)
+        {
+            Set("_isSafeModeActive", active);
+            typeof(MainWindow).GetMethod(active ? "StopFolderPortalWatchers" : "ResumeFolderPortalWatchers",
+                PrivateInstance)!.Invoke(Window, null);
         }
 
         public Fixture()
@@ -290,6 +335,7 @@ public sealed class FolderPortalReadRecoveryTests
 
         private IEnumerable<string> Enumerate(string directory)
         {
+            Interlocked.Increment(ref _attempts);
             if (_readGate is { } gate && !gate.Wait(TimeSpan.FromSeconds(5)))
                 throw new TimeoutException("测试未释放读取门。");
             if (FailRead) throw new IOException("isolated read failure");

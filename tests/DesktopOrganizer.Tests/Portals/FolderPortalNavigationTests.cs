@@ -223,7 +223,7 @@ public sealed class FolderPortalNavigationTests
         Action finish = fixture.HoldCompletion("A");
         if (invalidate == "workspace")
         {
-            fixture.Invoke("CancelAllPortalReads", true);
+            fixture.Invoke("CancelAllPortalReads");
             fixture.Read("");
         }
         else if (invalidate == "lifetime")
@@ -332,6 +332,41 @@ public sealed class FolderPortalNavigationTests
     }
 
     [STATestMethod]
+    [DataRow("root")]
+    [DataRow("instance")]
+    public void ReadingReplacementBeforeVisualRebuild_StartsWithoutOldCacheOrHistory(string replacement)
+    {
+        using var fixture = new Fixture();
+        fixture.Read("");
+        fixture.Read("A");
+        fixture.Select(@"A\two.txt");
+        FolderPortalInfo portal = fixture.Portal;
+        if (replacement == "root")
+        {
+            portal.RootPath = fixture.PathOf("B");
+            Assert.IsTrue(FileOperationIdentityGuard.TryCapture(portal.RootPath, out string id));
+            portal.RootIdentity = id;
+        }
+        else
+        {
+            portal = FolderPortalLayoutPolicy.Clone(portal);
+            fixture.Field<AppLayoutData>("_appLayout").FolderPortals = [portal];
+        }
+        portal.CurrentRelativePath = "";
+
+        fixture.CompleteRead(() => fixture.Invoke("QueueFolderPortalRead", portal, "", null), () =>
+        {
+            Assert.IsTrue(fixture.IsLoading);
+            Assert.IsEmpty(fixture.List.Items.Cast<object>(), "新入口正在读取时不能显示旧入口的内容。");
+            Assert.IsNull(fixture.SelectedPath);
+        });
+
+        Assert.AreSame(portal, fixture.Visual.Tag);
+        Assert.IsFalse(fixture.Button("FolderPortalBackButton").IsEnabled);
+        Assert.IsFalse(fixture.Button("FolderPortalForwardButton").IsEnabled);
+    }
+
+    [STATestMethod]
     public void RootConfigurationReplacement_ClearsOldNavigationHistory()
     {
         using var fixture = new Fixture();
@@ -360,7 +395,7 @@ public sealed class FolderPortalNavigationTests
             .Single(item => Equals(item.Header, command));
         if (command == "入口尺寸") oldItem = oldItem.Items.Cast<MenuItem>().First();
 
-        fixture.Invoke("CancelAllPortalReads", true);
+        fixture.Invoke("CancelAllPortalReads");
         FolderPortalInfo replacement = FolderPortalLayoutPolicy.Clone(fixture.Portal);
         replacement.CurrentRelativePath = "A";
         fixture.Field<AppLayoutData>("_appLayout").FolderPortals = [replacement];
@@ -385,7 +420,7 @@ public sealed class FolderPortalNavigationTests
         using var fixture = new Fixture();
         fixture.Read("");
         fixture.Read("A");
-        fixture.Invoke("CancelAllPortalReads", true);
+        fixture.Invoke("CancelAllPortalReads");
         fixture.CompleteRead(() => fixture.Invoke("EnsureFolderPortalVisuals"));
         Assert.AreEqual("A", fixture.Portal.CurrentRelativePath);
         Assert.IsFalse(fixture.Button("FolderPortalBackButton").IsEnabled);
