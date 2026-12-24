@@ -13,6 +13,71 @@ namespace DesktopOrganizer.Tests;
 public sealed class FolderPortalNavigationTests
 {
     [STATestMethod]
+    [DataRow("breadcrumb")]
+    [DataRow("back")]
+    [DataRow("header-up")]
+    [DataRow("header-collapse")]
+    [DataRow("recreated-row")]
+    public void RetiredPortalControls_CannotActOnCurrentCard(string control)
+    {
+        using var fixture = new Fixture();
+        fixture.Read("");
+        fixture.Read("A");
+        fixture.Select(@"A\one.txt");
+        var oldRow = (ListBoxItem)fixture.List.SelectedItem;
+        var menu = GroupContextMenuTests.MenuForRightClick(((Grid)oldRow.Content).Children[1]);
+        var root = (MenuItem)fixture.Button("FolderPortalBreadcrumbButton").ContextMenu.Items[0];
+        var back = fixture.Button("FolderPortalBackButton");
+        var buttons = Fixture.Descendants(fixture.Visual).OfType<Button>().ToArray();
+        var up = buttons.Single(b => Equals(b.Content, "↑"));
+        var collapse = buttons.Single(b => Equals(b.Content, "▴"));
+
+        if (control == "recreated-row")
+        {
+            fixture.Invoke("ToggleFolderPortalCollapsed", fixture.Portal);
+            fixture.Invoke("ToggleFolderPortalCollapsed", fixture.Portal);
+            Assert.AreNotSame(oldRow, fixture.List.SelectedItem);
+            Assert.AreSame(oldRow.Tag, ((ListBoxItem)fixture.List.SelectedItem).Tag);
+        }
+        else fixture.Read("B");
+        var current = fixture.Visual;
+        var before = fixture.Portal.CurrentRelativePath;
+        fixture.CompleteRead(() =>
+        {
+            switch (control)
+            {
+                case "breadcrumb": root.RaiseEvent(new RoutedEventArgs(MenuItem.ClickEvent)); break;
+                case "back": back.RaiseEvent(new RoutedEventArgs(Button.ClickEvent)); break;
+                case "header-up": up.RaiseEvent(new RoutedEventArgs(Button.ClickEvent)); break;
+                case "header-collapse": collapse.RaiseEvent(new RoutedEventArgs(Button.ClickEvent)); break;
+                case "recreated-row": ((MenuItem)menu.Items[2]).RaiseEvent(new RoutedEventArgs(MenuItem.ClickEvent)); break;
+            }
+        });
+        Assert.AreEqual(before, fixture.Portal.CurrentRelativePath);
+        Assert.IsFalse(fixture.Portal.IsCollapsed);
+        Assert.AreSame(current, fixture.Visual);
+        Assert.IsEmpty(fixture.Copies);
+    }
+
+    [STATestMethod]
+    public void BreadcrumbCommand_PendingNavigationCannotBeReplacedByAnOpenMenu()
+    {
+        using var fixture = new Fixture();
+        fixture.Read(@"A\Nested");
+        var root = (MenuItem)fixture.Button("FolderPortalBreadcrumbButton").ContextMenu.Items[0];
+
+        fixture.Read("B", () =>
+        {
+            fixture.WaitForReadStarted();
+            root.RaiseEvent(new RoutedEventArgs(MenuItem.ClickEvent));
+        });
+
+        Assert.AreEqual("B", fixture.Portal.CurrentRelativePath);
+        fixture.Click("FolderPortalBackButton");
+        Assert.AreEqual(@"A\Nested", fixture.Portal.CurrentRelativePath);
+    }
+
+    [STATestMethod]
     public void EntryCommand_ChangedRootFailsBeforeUsingAnExistingRow()
     {
         using var fixture = new Fixture();

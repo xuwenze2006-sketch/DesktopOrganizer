@@ -4,8 +4,11 @@ public partial class MainWindow
 {
     private FrameworkElement CreateFolderPortalNavigation(
         FolderPortalInfo portal,
-        FolderPortalRuntimeState state)
+        FolderPortalRuntimeState state,
+        Func<bool> isCurrent)
     {
+        // 路径菜单在独立弹窗中，即使导航行已禁用或被替换仍能送达点击。
+        bool CanNavigate() => isCurrent() && !state.IsLoading;
         var row = new Grid { Margin = new Thickness(0, 2, 0, 0) };
         row.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
         row.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
@@ -19,7 +22,7 @@ public partial class MainWindow
                 direction < 0 ? "←" : "→",
                 target == null ? $"{action}（{shortcut}）：没有可回访目录" :
                     $"{action}（{shortcut}）：{FormatFolderPortalBreadcrumb(target.RelativePath)}",
-                (_, _) => NavigateFolderPortalHistory(portal, direction));
+                (_, _) => { if (CanNavigate()) NavigateFolderPortalHistory(portal, direction); });
             button.Name = direction < 0 ? "FolderPortalBackButton" : "FolderPortalForwardButton";
             button.IsEnabled = target != null;
             System.Windows.Automation.AutomationProperties.SetName(button, action);
@@ -71,11 +74,14 @@ public partial class MainWindow
                 IsEnabled = !string.Equals(ancestor, current, StringComparison.OrdinalIgnoreCase)
             };
             DesktopContextMenuAppearance.SetIcon(item, ancestor.Length == 0 ? "\uE80F" : "\uE8B7");
-            item.Click += (_, _) => NavigateFolderPortalAncestor(portal, ancestor);
+            item.Click += (_, _) => { if (CanNavigate()) NavigateFolderPortalAncestor(portal, ancestor); };
             menu.Items.Add(item);
         }
         pathButton.ContextMenu = menu;
-        pathButton.Click += (_, _) => DesktopContextMenuAppearance.OpenBelow(menu, pathButton);
+        pathButton.Click += (_, _) =>
+        {
+            if (CanNavigate()) DesktopContextMenuAppearance.OpenBelow(menu, pathButton);
+        };
         Grid.SetColumn(pathButton, 1);
         row.Children.Add(pathButton);
         // 同目录刷新只需暂时禁用导航，控件和回访目标保持不变。

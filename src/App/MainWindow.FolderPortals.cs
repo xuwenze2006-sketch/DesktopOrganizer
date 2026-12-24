@@ -120,7 +120,11 @@ namespace DesktopOrganizer
             rootGrid.RowDefinitions.Add(new RowDefinition { Height = new GridLength(1, GridUnitType.Star) });
             card.Child = rootGrid;
 
-            Grid header = CreateFolderPortalHeader(portal);
+            bool IsCurrentCard() => IsCurrentFolderPortal(portal) &&
+                ReferenceEquals(FindFolderPortalState(portal), state) &&
+                _folderPortalVisuals.TryGetValue(portal.Id, out var current) && ReferenceEquals(current, card);
+
+            Grid header = CreateFolderPortalHeader(portal, IsCurrentCard);
             Grid.SetRow(header, 0);
             rootGrid.Children.Add(header);
 
@@ -138,7 +142,7 @@ namespace DesktopOrganizer
             };
             pathPanel.Children.Add(rootPathText);
 
-            state.Navigation = CreateFolderPortalNavigation(portal, state);
+            state.Navigation = CreateFolderPortalNavigation(portal, state, IsCurrentCard);
             pathPanel.Children.Add(state.Navigation);
             Grid.SetRow(pathPanel, 1);
             rootGrid.Children.Add(pathPanel);
@@ -151,9 +155,8 @@ namespace DesktopOrganizer
             }
 
             card.ContextMenu = FolderPortalMenu.ForCard(portal, _appLayout.IsEditMode,
-                isCurrent: () => IsCurrentFolderPortal(portal) && ReferenceEquals(FindFolderPortalState(portal), state) &&
-                    _folderPortalVisuals.TryGetValue(portal.Id, out var current) && ReferenceEquals(current, card),
-                openRoot: () => RunFolderPortalCommand(portal, null, () => OpenPath(portal.RootPath)),
+                isCurrent: IsCurrentCard,
+                openRoot: () => RunFolderPortalCommand(portal, null, null, () => OpenPath(portal.RootPath)),
                 refresh: () => QueueFolderPortalRead(portal, portal.CurrentRelativePath),
                 rename: () => RenameFolderPortalTitle(portal),
                 resize: (width, height) => ResizeFolderPortal(portal, width, height),
@@ -163,8 +166,9 @@ namespace DesktopOrganizer
             return card;
         }
 
-        private Grid CreateFolderPortalHeader(FolderPortalInfo portal)
+        private Grid CreateFolderPortalHeader(FolderPortalInfo portal, Func<bool> isCurrent)
         {
+            RoutedEventHandler Guard(Action action) => (_, _) => { if (isCurrent()) action(); };
             var header = new Grid
             {
                 Height = 44,
@@ -219,23 +223,26 @@ namespace DesktopOrganizer
             buttons.Children.Add(CreateFolderPortalHeaderButton(
                 "↑",
                 "返回上一级（只读，Alt+↑ 或 Backspace）",
-                (_, _) => NavigateFolderPortalUp(portal)));
+                Guard(() => NavigateFolderPortalUp(portal))));
             buttons.Children.Add(CreateFolderPortalHeaderButton(
                 "⌂",
                 "返回入口根目录（只读，Alt+Home）",
-                (_, _) => NavigateFolderPortalRoot(portal)));
+                Guard(() => NavigateFolderPortalRoot(portal))));
             buttons.Children.Add(CreateFolderPortalHeaderButton(
                 "↻",
                 "F5 手动刷新；失败不会自动重试",
-                (_, _) => QueueFolderPortalRead(portal, portal.CurrentRelativePath)));
+                Guard(() => QueueFolderPortalRead(portal, portal.CurrentRelativePath))));
             buttons.Children.Add(CreateFolderPortalHeaderButton(
                 portal.IsCollapsed ? "▾" : "▴",
                 portal.IsCollapsed ? "展开入口" : "收起入口",
-                (_, _) => ToggleFolderPortalCollapsed(portal)));
+                Guard(() => ToggleFolderPortalCollapsed(portal))));
             Grid.SetColumn(buttons, 1);
             header.Children.Add(buttons);
 
-            header.PreviewMouseLeftButtonDown += FolderPortalHeader_MouseLeftButtonDown;
+            header.PreviewMouseLeftButtonDown += (sender, e) =>
+            {
+                if (isCurrent()) FolderPortalHeader_MouseLeftButtonDown(sender, e);
+            };
             header.PreviewMouseMove += FolderPortalHeader_MouseMove;
             header.PreviewMouseLeftButtonUp += FolderPortalHeader_MouseLeftButtonUp;
             header.LostMouseCapture += FolderPortalHeader_LostMouseCapture;
@@ -287,6 +294,8 @@ namespace DesktopOrganizer
             list.PreviewDrop += FolderPortal_BlockDrop;
             list.PreviewKeyDown += (_, eventArgs) =>
             {
+                if (!ReferenceEquals(state.CurrentList, list) || !ReferenceEquals(FindFolderPortalState(portal), state))
+                    return;
                 Key actualKey = ResolveFolderPortalKeyboardKey(
                     eventArgs.Key,
                     eventArgs.SystemKey);
@@ -329,8 +338,8 @@ namespace DesktopOrganizer
                     return;
                 }
 
-                PortalDirectoryEntry? entry =
-                    (list.SelectedItem as FrameworkElement)?.Tag as PortalDirectoryEntry;
+                var row = list.SelectedItem as ListBoxItem;
+                var entry = row?.Tag as PortalDirectoryEntry;
                 if (ShouldCopyFolderPortalPathFromKeyboard(
                         actualKey,
                         Keyboard.Modifiers,
@@ -338,7 +347,7 @@ namespace DesktopOrganizer
                         entry != null))
                 {
                     eventArgs.Handled = true;
-                    CopyFolderPortalPath(portal, entry!);
+                    CopyFolderPortalPath(portal, row!, entry!);
                     return;
                 }
 
@@ -349,7 +358,7 @@ namespace DesktopOrganizer
                         entry != null))
                 {
                     eventArgs.Handled = true;
-                    RevealFolderPortalEntry(portal, entry!);
+                    RevealFolderPortalEntry(portal, row!, entry!);
                     return;
                 }
 
@@ -363,7 +372,7 @@ namespace DesktopOrganizer
                 }
 
                 eventArgs.Handled = true;
-                OpenFolderPortalEntry(portal, entry!);
+                OpenFolderPortalEntry(portal, row!, entry!);
             };
 
             state.View = new FolderPortalListView(list, entry => CreateFolderPortalEntry(portal, entry));
@@ -430,7 +439,7 @@ namespace DesktopOrganizer
                 }
 
                 eventArgs.Handled = true;
-                OpenFolderPortalEntry(portal, entry);
+                OpenFolderPortalEntry(portal, row, entry);
             };
             // 沿用图标菜单的非空占位，首次打开时才创建操作控件和点击闭包。
             ContextMenu? entryMenu = null;
@@ -442,9 +451,9 @@ namespace DesktopOrganizer
                     return;
                 }
                 entryMenu = FolderPortalMenu.ForEntry(entry.IsDirectory,
-                    () => OpenFolderPortalEntry(portal, entry),
-                    () => RevealFolderPortalEntry(portal, entry),
-                    () => CopyFolderPortalPath(portal, entry));
+                    () => OpenFolderPortalEntry(portal, row, entry),
+                    () => RevealFolderPortalEntry(portal, row, entry),
+                    () => CopyFolderPortalPath(portal, row, entry));
                 TrackGroupContextMenu(entryMenu);
                 row.ContextMenu = entryMenu;
             };

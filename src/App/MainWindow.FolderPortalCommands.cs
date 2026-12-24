@@ -5,8 +5,8 @@ public partial class MainWindow
     private const string ChangedPortalEntry = "入口内容已变化或暂时无法确认，请刷新后重新选择";
     private long _portalCopyVersion;
 
-    private void OpenFolderPortalEntry(FolderPortalInfo portal, PortalDirectoryEntry entry) =>
-        RunFolderPortalCommand(portal, entry, () =>
+    private void OpenFolderPortalEntry(FolderPortalInfo portal, ListBoxItem row, PortalDirectoryEntry entry) =>
+        RunFolderPortalCommand(portal, row, entry, () =>
         {
             if (entry.CanNavigate)
                 QueueFolderPortalRead(portal, Path.GetRelativePath(portal.RootPath, entry.FullPath));
@@ -14,11 +14,11 @@ public partial class MainWindow
                 OpenPath(entry.FullPath); // 重解析目录只交给 Shell，不进入入口内部。
         });
 
-    private void RevealFolderPortalEntry(FolderPortalInfo portal, PortalDirectoryEntry entry) =>
-        RunFolderPortalCommand(portal, entry, () => RevealInExplorer(entry.FullPath, entry.IsDirectory));
+    private void RevealFolderPortalEntry(FolderPortalInfo portal, ListBoxItem row, PortalDirectoryEntry entry) =>
+        RunFolderPortalCommand(portal, row, entry, () => RevealInExplorer(entry.FullPath, entry.IsDirectory));
 
-    private void CopyFolderPortalPath(FolderPortalInfo portal, PortalDirectoryEntry entry) =>
-        RunFolderPortalCommand(portal, entry, () =>
+    private void CopyFolderPortalPath(FolderPortalInfo portal, ListBoxItem row, PortalDirectoryEntry entry) =>
+        RunFolderPortalCommand(portal, row, entry, () =>
         {
             try
             {
@@ -32,13 +32,14 @@ public partial class MainWindow
             }
         }, copyPath: true);
 
-    private static bool HasCurrentRow(FolderPortalRuntimeState state, PortalDirectoryEntry entry) =>
+    // 折叠后重新创建的列表可能仍使用原条目，必须同时核对行控件本身。
+    private static bool HasCurrentRow(FolderPortalRuntimeState state, ListBoxItem? row, PortalDirectoryEntry entry) =>
         state is { IsStale: false, IsLoading: false, CurrentList: { } list } &&
-        list.Items.Cast<ListBoxItem>().Any(row => ReferenceEquals(row.Tag, entry));
+        row != null && ReferenceEquals(row.Tag, entry) && list.Items.Contains(row);
 
     // 根目录菜单没有条目。先在 UI 线程排除旧菜单，再用独立的配置快照做磁盘核验。
-    private void RunFolderPortalCommand(FolderPortalInfo portal, PortalDirectoryEntry? entry, Action execute,
-        bool copyPath = false)
+    private void RunFolderPortalCommand(FolderPortalInfo portal, ListBoxItem? row,
+        PortalDirectoryEntry? entry, Action execute, bool copyPath = false)
     {
         if (!IsCurrentFolderPortal(portal) || _lifetimeCts.IsCancellationRequested ||
             !FolderPortalService.IsPathWithinRoot(portal.RootPath, entry?.FullPath ?? portal.RootPath))
@@ -47,7 +48,7 @@ public partial class MainWindow
             return;
         }
 
-        if (FindFolderPortalState(portal) is not { } state || entry != null && !HasCurrentRow(state, entry))
+        if (FindFolderPortalState(portal) is not { } state || entry != null && !HasCurrentRow(state, row, entry))
         {
             StatusText.Text = ChangedPortalEntry;
             return;
@@ -80,7 +81,7 @@ public partial class MainWindow
                 if (token.IsCancellationRequested || !IsCurrentFolderPortal(portal) ||
                     !ReferenceEquals(FindFolderPortalState(portal), state) ||
                     portal.CurrentRelativePath != snapshot.CurrentRelativePath ||
-                    entry != null && !HasCurrentRow(state, entry))
+                    entry != null && !HasCurrentRow(state, row, entry))
                     return;
 
                 if (copyPath && (copyVersion != _portalCopyVersion || clipboardSequence != _desktopFileClipboard.Sequence))
