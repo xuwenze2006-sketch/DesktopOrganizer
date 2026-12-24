@@ -22,7 +22,7 @@
 | 桌面刷新、路径和同名替换 | `MainWindow.DesktopPaths.cs`、`MainWindow.DesktopRefresh.cs`、`MainWindow.DesktopSnapshot.cs`、`MainWindow.DesktopIdentity.cs` | `src/Desktop/DesktopDirectoryScanner.cs`、`src/Desktop/DesktopRefreshDebouncer.cs`、`DesktopPathResolver`、`_desktopItems`、布局内的文件身份 | `DesktopDirectoryScannerTests`、`DesktopRefreshDebouncerTests`、`DesktopPathRefreshTests`、`DesktopIdentityContinuityTests` | 扫描不完整或已知身份暂时不可读时保留上次可靠快照。 |
 | 图标和分组 | `MainWindow.AsyncIcons.cs`、`MainWindow.GroupVisuals.cs` | `ShellIconLoadService`、`VirtualizingGroupPanel` | `ShellIconLoadGenerationTests`、`GroupRefreshTests` | 丢弃过期图标回调。未显示的分组项仍属于布局。 |
 | 拖动、多屏与智能布局 | `MainWindow.FreeIconDrag.cs`、`MainWindow.SmartLayout.cs` | `DesktopGeometry`、`src/Layout/` 中的放置策略 | `DesktopGeometryTests`、`SmartLayoutUndoTests` | 按各屏工作区约束位置。松手时再次判断目标。 |
-| 真实移动、回收站与撤销 | `MainWindow.FileOperations.cs`、`MainWindow.OperationJournal.cs`、`MainWindow.RecycleBinWidget.cs` | `FileOperationService`、`FileOperationJournalStore`、`operation-journal.json` | `FileOperationJournalTests`、`PhysicalFolderDropTests` | 分别处理磁盘结果、账本保存和布局回填。恢复只核验，不重做文件操作。 |
+| 真实移动、回收站与撤销 | `MainWindow.FileOperations.cs`、`MainWindow.OperationJournal.cs`、`MainWindow.RecycleBinWidget.cs` | `src/Files/FileMoveUndoReplay.cs`、`src/Files/FileMoveUndoLayout.cs`、`FileOperationService`、`FileOperationJournalStore`、`operation-journal.json` | `FileOperationJournalTests`、`PhysicalFolderDropTests`、`DesktopIdentityContinuityTests` | 先分清磁盘结果、账本保存和布局回填。见[撤销恢复排查](#撤销恢复排查)。 |
 | 文件剪贴板 | `MainWindow.Clipboard.cs` | `DesktopFileClipboard`、`NativeMethods.FileClipboard.cs` | `DesktopFileClipboardTests` | 粘贴交给 Windows Shell，不进入应用撤销账本。 |
 | 布局恢复与工作区 | `src/Persistence/MainWindow.Persistence.cs`、`MainWindow.Workspaces.cs` | `PendingExitLayoutRecovery`、`WorkspaceLayoutManager`、`layout.json` | `PendingExitLayoutRecoveryTests`、`WorkspaceLayoutManagerTests` | 读失败时保护原文件。工作区切换只替换约定的视觉字段。 |
 | 只读文件夹入口 | `MainWindow.FolderPortals.cs`、`MainWindow.FolderPortalCommands.cs`、`MainWindow.FolderPortalNavigation.cs`、`src/App/FolderPortalListView.cs`、`src/App/FolderPortalMenu.cs` | `src/App/FolderPortalRuntimeState.cs`、`FolderPortalReadSession.cs`、`FolderPortalService.cs`、`FolderPortalWatcherCoordinator.cs`、`FolderPortalNavigationHistory.cs` | `FolderPortalRuntimeStateTests`、`FolderPortalNavigationTests`、`FolderPortalReadRecoveryTests`、`FolderPortalServiceTests`、`FolderPortalWatcherCoordinatorTests` | 仅当前请求成功时更新历史。排查取消、旧列表或重复刷新见[读取流程](#文件夹入口的读取与刷新)。 |
@@ -85,6 +85,19 @@
 
 文件剪贴板是独立路径：复制与资源管理器兼容；粘贴经预留和 STA 队列交给 Windows Shell，系统处理复制/移动及冲突提示。它不进入应用账本与跨会话撤销历史，不能套用上面的恢复保证。
 
+### 撤销恢复排查
+
+先查原移动和撤销两条账本记录，再查布局中的处理回执。启动核验不会重新移动文件。复现时使用 `PhysicalFolderDropTests` 的隔离目录和测试账本。下表最后一列是可直接搜索的用例名前缀。
+
+| 现象 | 检查位置 | 离线回归 |
+|---|---|---|
+| 同名新文件改名后，撤销原文件去了错误位置 | `ApplyDesktopRenameBatch` 迁移当前布局，撤销目标始终取移动时的原路径。 | `Undo_RenamingAnotherItem` |
+| 文件已经回来，仍显示可以再次撤销 | `CompleteUndoFileMoveAsync` 按磁盘结果移除本次历史。旧记录没有快照时不创建虚构布局。 | `Undo_LegacyMoveWithoutLayout` |
+| 重启后标签或分组回到更早的状态 | `FileMoveUndoReplay.Pending` 按账本追加顺序比较同一路径、同一身份的有效撤销。较新记录即使已有回执也能阻止旧回填。 | `Undo_LaterMoveOfSameFile`、`Undo_SavedReplayReceipt` |
+| 原文件暂时不可读，或同一路径换了文件 | `Matches` 核对账本，`RestoreLayoutAfterUndoCore` 核对磁盘。身份暂不可读时保留待处理记录，确认替换后只写跳过回执。 | `Undo_StartupRejectsMismatched`、`Undo_StartupRetriesTemporarilyMissing`、`Undo_StartupRecordsReplacementSkip` |
+| 切换或删除工作区后，原分组在别处出现或消失 | `FileMoveUndoLayout.PlacementFor` 区分逐工作区位置和旧来源快照。标签、收件箱全局恢复，分组、坐标和本次运行内的取消分类标记按工作区处理。 | `Undo_LegacyPlacement`、`Undo_ClearAutomaticGroups`、`Undo_UnnamedSource` |
+| 刚撤销就被替换，新文件继承旧分组或坐标 | `CheckRestoredPlacements` 在首次接受刷新时查验同名新项。确认改名先迁移原布局，身份读取失败的快照不消耗本次核验。 | `Undo_FirstScanChecks`、`Undo_ReplacementCannotInherit` |
+
 ### 持久化与工作区
 
 用户数据在 `%AppData%\DesktopOrganizer`，与仓库构建输出分开。当前 `layout.json` 根模型版本为 **19**，命名工作区视觉快照版本为 **3**；版本号是不同契约，不可混用。独立文件操作账本保存在 `operation-journal.json`。
@@ -139,6 +152,7 @@
 ```powershell
 $filters = @{
     Portals = 'FullyQualifiedName~FolderPortal'
+    Undo = 'FullyQualifiedName~PhysicalFolderDropTests|FullyQualifiedName~FileOperation|FullyQualifiedName~RestoreLayoutAfterUndo|FullyQualifiedName~DesktopIdentityContinuityTests|FullyQualifiedName~WorkspaceLayoutManagerTests|FullyQualifiedName~OperationCenterWindowTests'
     Workbench = 'FullyQualifiedName~Focus|FullyQualifiedName~Study|FullyQualifiedName~Search|FullyQualifiedName~Agenda|FullyQualifiedName~TestProjectFiles'
     Refresh = 'FullyQualifiedName~DesktopRefreshDebouncerTests|FullyQualifiedName~DesktopPathRefreshTests|FullyQualifiedName~SafeModeTests|FullyQualifiedName~DesktopIdentityContinuityTests|FullyQualifiedName~WatcherError_RecoversChanges|FullyQualifiedName~DesktopDirectoryScannerTests'
     Maintenance = 'FullyQualifiedName~ProjectHealthTests|FullyQualifiedName~WorkspaceCleanupSafetyTests|FullyQualifiedName~TestProjectFilesTests|FullyQualifiedName~TestRunArtifactsTests|FullyQualifiedName~CiOutputSafetyTests|FullyQualifiedName~CommandWrapperExitCodeTests|FullyQualifiedName~LocalPublishSafetyTests'
