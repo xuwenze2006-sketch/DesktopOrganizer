@@ -19,13 +19,13 @@
 | 需要改什么 | 从哪里开始 | 核心逻辑和数据 | 代表测试类 | 修改时注意 |
 |---|---|---|---|---|
 | 启动、桌面层级、原生图标 | `App.xaml.cs`、`MainWindow.DesktopHost.cs` | `DesktopIconVisibility`、`NativeMethods.DesktopLayer.cs` | `DesktopIconVisibilityTests`、`DesktopCompanionWindowPolicyTests` | 宿主和首份快照都可靠后才能隐藏原生图标。 |
-| 桌面刷新、路径和同名替换 | `MainWindow.DesktopRefresh.cs`、`MainWindow.DesktopIdentity.cs` | `src/Desktop/DesktopRefreshDebouncer.cs`、`DesktopPathResolver`、`_desktopItems`、布局内的文件身份 | `DesktopRefreshDebouncerTests`、`DesktopPathRefreshTests`、`DesktopIdentityContinuityTests` | 扫描不完整或已知身份暂时不可读时保留上次可靠快照。 |
+| 桌面刷新、路径和同名替换 | `MainWindow.DesktopPaths.cs`、`MainWindow.DesktopRefresh.cs`、`MainWindow.DesktopIdentity.cs` | `src/Desktop/DesktopRefreshDebouncer.cs`、`DesktopPathResolver`、`_desktopItems`、布局内的文件身份 | `DesktopRefreshDebouncerTests`、`DesktopPathRefreshTests`、`DesktopIdentityContinuityTests` | 扫描不完整或已知身份暂时不可读时保留上次可靠快照。 |
 | 图标和分组 | `MainWindow.AsyncIcons.cs`、`MainWindow.GroupVisuals.cs` | `ShellIconLoadService`、`VirtualizingGroupPanel` | `ShellIconLoadGenerationTests`、`GroupRefreshTests` | 丢弃过期图标回调。未显示的分组项仍属于布局。 |
 | 拖动、多屏与智能布局 | `MainWindow.FreeIconDrag.cs`、`MainWindow.SmartLayout.cs` | `DesktopGeometry`、`src/Layout/` 中的放置策略 | `DesktopGeometryTests`、`SmartLayoutUndoTests` | 按各屏工作区约束位置。松手时再次判断目标。 |
 | 真实移动、回收站与撤销 | `MainWindow.FileOperations.cs`、`MainWindow.OperationJournal.cs`、`MainWindow.RecycleBinWidget.cs` | `FileOperationService`、`FileOperationJournalStore`、`operation-journal.json` | `FileOperationJournalTests`、`PhysicalFolderDropTests` | 分别处理磁盘结果、账本保存和布局回填。恢复只核验，不重做文件操作。 |
 | 文件剪贴板 | `MainWindow.Clipboard.cs` | `DesktopFileClipboard`、`NativeMethods.FileClipboard.cs` | `DesktopFileClipboardTests` | 粘贴交给 Windows Shell，不进入应用撤销账本。 |
 | 布局恢复与工作区 | `src/Persistence/MainWindow.Persistence.cs`、`MainWindow.Workspaces.cs` | `PendingExitLayoutRecovery`、`WorkspaceLayoutManager`、`layout.json` | `PendingExitLayoutRecoveryTests`、`WorkspaceLayoutManagerTests` | 读失败时保护原文件。工作区切换只替换约定的视觉字段。 |
-| 只读文件夹入口 | `MainWindow.FolderPortals.cs`、`MainWindow.FolderPortalNavigation.cs`、`src/App/FolderPortalListView.cs` | `FolderPortalReadSession.cs`、`FolderPortalService.cs`、`FolderPortalWatcherCoordinator.cs`、`FolderPortalNavigationHistory.cs` | `FolderPortalNavigationTests`、`FolderPortalReadRecoveryTests`、`FolderPortalServiceTests`、`FolderPortalWatcherCoordinatorTests` | 仅当前请求成功时更新历史。排查取消、旧列表或重复刷新见[读取流程](#文件夹入口的读取与刷新)。 |
+| 只读文件夹入口 | `MainWindow.FolderPortals.cs`、`MainWindow.FolderPortalNavigation.cs`、`src/App/FolderPortalListView.cs`、`src/App/FolderPortalMenu.cs` | `FolderPortalReadSession.cs`、`FolderPortalService.cs`、`FolderPortalWatcherCoordinator.cs`、`FolderPortalNavigationHistory.cs` | `FolderPortalNavigationTests`、`FolderPortalReadRecoveryTests`、`FolderPortalServiceTests`、`FolderPortalWatcherCoordinatorTests` | 仅当前请求成功时更新历史。排查取消、旧列表或重复刷新见[读取流程](#文件夹入口的读取与刷新)。 |
 | 入口选址和拖放 | `MainWindow.FolderPortals.cs` | `FolderPortalPlacementPolicy.cs`、`DesktopGeometry` | `FolderPortalPlacementTests` | 创建和松手时分别取当前障碍。放置入口保留间距，图标拖放与指针命中只看可见边界。 |
 
 ### 整理、查找与规则
@@ -62,6 +62,10 @@
 切换工作区或开启安全模式时，`CancelScheduledDesktopRefresh` 取消等待中的计时器，`CancelActiveDesktopRefresh` 再使已发出的扫描失效。排查旧回调时用 `DesktopRefreshDebouncerTests` 的手动时钟，先替换或取消请求，再放行排队的旧回调，检查新请求仍能且只能提交一次。
 
 启动先恢复异常退出时的系统图标状态，再读取布局、核验账本、初始化组件、完成首次扫描并绑定监听。只有桌面快照与宿主都可靠后才隐藏 Explorer 图标。关闭时停止监听和后台任务，保存退出布局并恢复系统图标。
+
+遇到启动后少文件或桌面位置迁移后必须手动刷新，先看 `MainWindow.DesktopPaths.cs`。扫描完成到绑定监听之间可能有新文件。完整绑定后用防抖补读一次，路径巡检或监听错误恢复已有主动刷新时沿用原流程。目录在绑定前消失则保留可用路径的监听，由后续巡检重试。监听健康、位置未变时，普通巡检不重新枚举。
+
+用 `DesktopPathRefreshTests` 中的 `Scan_BindingWatchers` 重现时机。等后台记录了扫描阶段，暂不执行界面回调，在临时目录写入样本后再让界面完成绑定。核对新增项出现且总共扫描两次。另用 `Scan_UnchangedHealthyWatchers` 检查稳定路径，用 `ApplyDesktopPaths_DirectoryGone` 检查绑定失败后的恢复。
 
 每次扫描重新查询 Windows 的用户桌面和公共桌面位置。两处目录都完整读取才接受新快照；失败保留旧布局，不把不可访问当作空目录。后台扫描结果回到 UI 线程后还要检查路径版本、关闭状态和正在进行的交互，再协调身份、收件箱、规则与视觉。当前普通快照只包含真实文件，回收站是独立组件。
 
@@ -103,13 +107,16 @@
 | 快速切换后回到旧目录，或新选择被覆盖 | `FolderPortalReadSession.ReadAsync` 与 `CompleteFolderPortalRead`。核对当前请求与运行状态后才能提交结果。成功后才应用回访目标的选中项。 | `LateRead_AfterNewSuccess`、`OldCompletion_CannotFinish`、`CompletedRead_Invalidated` |
 | 取消后还在查下一个文件 | `FolderPortalService.Read`。Windows 正在执行的同步调用要先返回，再检查取消。空枚举结束也要检查。 | `Read_CancellationBetweenFileSystemCalls` |
 | 目录连续变化时漏刷或重复读取 | `FolderPortalWatcherRefreshRequested` 先验证通知版本。读取中收到的变更合并成一次补读，失败不自动补读。 | `PendingChanges_Coalesce`、`ReadCompletion_Rebinding` |
-| 同目录刷新时跳回顶部、选错行或菜单仍指向旧条目 | `FolderPortalListView.Update` 按完整记录复用行。首个可见项与当前选择按路径分别恢复。导航、折叠或更换入口时检查是否需要重建。 | `SameDirectoryRefresh_PreservesTopItem`、`SameDirectoryRefresh_ReplacesChangedRows`、`SameDirectoryRefresh_FiveHundred` |
+| 同目录刷新时跳回顶部或列表全部重建 | `FolderPortalListView.Update` 按完整记录复用行。按路径定位首个可见项，恢复选择还要核对文件身份。 | `SameDirectoryRefresh_PreservesTopItem`、`SameDirectoryRefresh_ReplacesChangedRows`、`SameDirectoryRefresh_FiveHundred` |
+| 同名替换后选中了新文件，或旧菜单仍能发出命令 | `FolderPortalMenu` 构造菜单。检查当前卡片、`CanUseFolderPortalEntry`、`FolderPortalService.IsCurrentEntry` 和回访记录的 `RestoreSelection`。 | `EntryCommand_SameNameAndTimestamp`、`EntryCommand_OldDirectoryMenu`、`VisitSelection_ChecksOriginalIdentity`、`CardCommand_ReplacedVisual` |
 
 表中用例名为可搜索的前缀。Release 构建后可用 `dotnet test tests/DesktopOrganizer.Tests/DesktopOrganizer.Tests.csproj -c Release --no-build --filter "FullyQualifiedName~FolderPortal"` 跑入口专项。复现回调乱序时，用导航测试的 `HoldCompletion` 暂存界面回调，在同一 STA 线程按指定顺序放行。
 
 在入口专项命令末尾加 `--logger "console;verbosity=detailed"` 可查看 `Portal500`。用例预热后再刷新一次未改变的 500 项临时目录，`retained` 是复用的行数，`uiBytes` 是本次调用期间测试线程的分配字节数。应复用全部 500 行和原菜单。分配数字只用于同环境比较，无法代表进程总内存或真实桌面延迟。
 
 ## 从体检结果定位改动
+
+查找占用最大的验证任务时，按[历史验证任务说明](WORKSPACE.md#核对历史验证任务)查看 `VerificationTasks`。同一份报告里，各任务的文件数和字节数合计应与 `ArtifactAreas` 中的 `artifacts/verification` 一致。构建线索仅供逐项核查，交付包和历史证据按原位置保留。
 
 先看[只读检查项目](WORKSPACE.md#只读检查项目)的 `GuideIssues` 和 `BrokenLinks`。如果路径失效，用 `git ls-files` 核对现址，更新当前指南和测试定位表，保留历史映射。查看 `LargeSources` 时，优先拆出能独立复现问题、能用离线测试验证的职责。文件行数只用来找入口。
 
