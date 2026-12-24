@@ -18,7 +18,8 @@
 | `artifacts/backup-index.csv` | 本地备份和交付归档的查询表，可重新生成 |
 | `artifacts/test-runs/<运行 ID>/` | 本次测试的诊断、隔离素材库和编码样本。成功后自动清理，异常时保留 |
 | `artifacts/test-results/`、其他 `*-test-results/` | 测试结果和覆盖率证据，日常缓存清理保留。完整 CI 每次使用新目录 |
-| `artifacts/publish/`、`artifacts/` 根目录中的发布 ZIP 与 SHA-256 文件 | CI 发布产物；CI 会更新指定平台产物，日常缓存清理保留 |
+| `artifacts/publish/`、`artifacts/` 根目录的 ZIP、SHA-256 与 `.ci-files` 清单 | 指定平台的 CI 发布产物及本地校验记录，日常缓存清理保留 |
+| `artifacts/ci-staging-*`、`artifacts/ci-previous-*` | 未完成的发布、备份或含手工改动的旧包。按[恢复说明](#本地-ci-发布与恢复)核对 |
 | `release/` | 本地发布及历史预览程序，可能正被使用，保留路径与内容 |
 | `artifacts/` 中的其余内容 | 素材源文件、截图、实验记录、备份与交付文件，不能整体删除 |
 | `.git/` | 原始基线及提交历史，不手动整理 |
@@ -106,7 +107,7 @@ $entries | Export-Csv -LiteralPath artifacts/backup-index.csv -NoTypeInformation
 
 日常运行 `scripts/run-tests.cmd` 或 `./scripts/ci.ps1 -LocalTests` 只输出控制台结果，仍执行还原、严格编译和全量测试。无需发布但要留存 TRX 和覆盖率时使用 `./scripts/ci.ps1 -SkipPublish`。完整 CI 和 `-SkipPublish` 会在 `artifacts/test-results/<报告编号>/` 写入本次结果，已有目录拒绝复用，历史和失败证据保留。报告会持续占用空间。
 
-本地报告编号默认为 32 位 GUID。GitHub Actions 用运行 ID 和尝试次数组合编号，只上传本次目录。测试失败时，先查看这一次的控制台输出和已生成的报告。脚本在测试与发布所需还原成功后才清理本地 CI 的旧发布输出。独立的 `release/` 发布流程见 [README](../README.md)。
+本地报告编号默认为 32 位 GUID。GitHub Actions 用运行 ID 和尝试次数组合编号，只上传本次目录。测试失败时，先查看这一次的控制台输出和已生成的报告。
 
 每个测试进程使用独立的 `artifacts/test-runs/<运行 ID>/`。所有已记录用例都成功时，测试收尾只清理本次目录内的日期日志、`library.json`、`alpha.gif` 和 `alpha.png`。遇到失败、没有结果、链接或陌生文件时保留目录。进程意外中止、文件被占用也可能留下现场。排查失败时可按修改时间查找对应目录。历史 `test-diagnostics/`、`test-pet-library/`、手工导出和测试报告不参与清理。
 
@@ -124,3 +125,11 @@ dotnet test tests\DesktopOrganizer.Tests\DesktopOrganizer.Tests.csproj -c Releas
 新的素材工作文件放在 `artifacts/artwork/<主题>/`，截图和手工验证证据放在 `artifacts/verification/<日期-主题>/`，个人备份放在 `artifacts/backups/`。需要可重复发布的素材仍通过项目现有流程进入 `Assets/` 并保留许可。
 
 既有 `desktop-pet/`、`scene-*`、`pink-*`、`sunset-*`、`runtime-acceptance-*` 等目录保留原路径，便于继续使用已有素材脚本及历史引用。历史构建目录在确认只含可重建的 `bin/`、`obj/` 后单独清理，不把通配符删除写入日常维护脚本。
+
+## 本地 CI 发布与恢复
+
+完整 CI 先在 `artifacts/ci-staging-<平台>-<编号>/` 生成程序目录、ZIP、SHA-256 和 `.ci-files` 清单。完成后独占打开 `ci-<平台>.lock`，依次把旧输出移到同编号的 `ci-previous-*`，再换入新文件。锁文件会保留，是否占用取决于打开的文件句柄。GitHub 只上传 ZIP、SHA-256 和当次测试结果。独立的 `release/` 发布流程见 [README](../README.md)。
+
+- 准备阶段失败不替换现有包。若提示 `previous outputs restored`，脚本已逆序撤回本次替换，可在暂存目录检查本次生成的文件。
+- 若提示 `Recovery required`，或进程在换包时被中断，先暂停再次发布，保留固定路径和同编号的两个目录。核对时以 `artifacts/` 为基准。按各版本 `.sha256` 的两行记录分别核对 EXE、ZIP，可在 PowerShell 7 中用 `Get-FileHash -Algorithm SHA256 -LiteralPath <文件路径>`。备份和暂存目录内的 EXE 位于 `<平台>/DesktopOrganizer.exe`，固定目录内位于 `publish/<平台>/DesktopOrganizer.exe`。有 `.ci-files` 时，还要核对其中的相对路径、文件哈希和目录记录。确认属于同一版本后再成套恢复，避免混用。
+- 发布成功后仅清理与旧清单完全匹配的旧包。无清单、文件有改动、增加了空目录或校验失败时保留备份。发现 `Previous CI output retained` 时先检查是否有手工加入的文件。日常缓存清理不处理这些目录。
