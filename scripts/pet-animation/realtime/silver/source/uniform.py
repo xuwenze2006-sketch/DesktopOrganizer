@@ -5,29 +5,52 @@ uses the same seam coordinates as the folds, so the lines follow the fabric.
 """
 import numpy as np
 
-from sculpt import bell, grid, mix, spline, tint, xyz
+from sculpt import bell, grid, mix, shell, spline, tint, xyz
 
 
-def _cloth(add, name, bone, points, colors, reverse=False):
-    """Join closed sections, with a shared seam and a separate normal for each cap."""
-    rows, cols = points.shape[:2]
-    colors = np.broadcast_to(colors, points.shape).reshape(-1, 3)
-    indices = np.arange(rows*cols).reshape(rows, cols)
-    a = indices[:-1].ravel()
-    b = np.roll(indices[:-1], -1, axis=1).ravel()
-    triangles = [xyz(a,b,a+cols), xyz(b,b+cols,a+cols)]
-    vertices = [points.reshape(-1,3)]
-    swatches = [colors]
-    for i, ring in enumerate((indices[0,::-1],indices[-1])):
-        start = len(colors)+i*(cols+1)
-        rim = start+np.arange(cols)
-        triangles.append(xyz(rim,np.roll(rim,-1),start+cols))
-        cap = vertices[0][ring]
-        vertices.extend([cap,cap.mean(axis=0,keepdims=True)])
-        swatches.extend([colors[ring]*.91,colors[ring].mean(axis=0,keepdims=True)*.84])
-    faces = np.vstack(triangles)
-    add(name, np.vstack(vertices)*.001, faces[:,::-1] if reverse else faces,
-        '#ffffff', colors=np.vstack(swatches), bone=bone)
+def skirt(add):
+    """A pressed knife pleat doubles back under the next face at each ridge."""
+    count = 16
+    # Fraction of one panel, tuck in millimetres, lift and dye on the fold.
+    edge, tuck, lift, dye = np.array([
+        (.09, -5, 1.9,.66), (.17,-3,1.5,.88), (.30,-1.9,.8,.96),
+        (.54,-.7,.2,.98), (.78,.2,-.5,1), (.95,.65,-.9,1.04),
+        (1.025,.76,-1,.99), (1.045,.42,-.98,.76), (1.049,-.7,-.8,.54),
+        (1.025,-2.6,-.4,.60), (.966,-6,.6,.57), (.943,-8.8,2.4,.49),
+        (.963,-9.8,3,.44), (1.03,-7.9,2.4,.51)
+    ]).T
+    i = np.arange(count)[:,None]
+    # Slight variation in panel width and topstitch tension. Keep the wide
+    # faces flat and the returns narrow, even in the desktop-size view.
+    u = (i+edge-.10)*2*np.pi/count
+    u = (u+.009*np.sin(5*u+.6)+.012*np.cos(3*u)).reshape(1,-1)
+    depth, rise, value = (np.tile(v,count)[None,:] for v in (tuck,lift,dye))
+    value = value*np.repeat(.982+.029*np.cos(i*2.45),len(edge))[None,:]
+    # The first rows run down the inside of the hem, roll under, then turn
+    # back up the outside to meet the sweater. No exposed disk at the hem.
+    h, inset, edge_tone = np.array([
+        (62,9,.36), (24,3,.48), (6,2,.53), (1.2,1.75,.51),
+        (0,1.2,.48), (.12,.5,.59), (.94,.09,.75), (1.8,0,.96),
+        (3.1,0,1), (6,0,1), (13,0,1), (38,0,1), (74,0,1),
+        (111,0,1), (156,0,1), (195,0,1), (219,0,1), (235,0,1),
+        (247,0,1), (253,0,1), (260,0,1), (274,0,1), (282,0,1)
+    ]).T[:,:,None]
+    v = 1-h/282
+    a = u+.009*v+.016*v*np.sin(3*u+.8)
+    s,c = np.sin(a),np.cos(a)
+    drape = 11*s*s-4.8*s+1.3*np.sin(3*a-.4)+.6*np.cos(5*a)
+    y = 502+h+v*(drape+rise)+2*s*(1-v)
+    r = (.55+.45*v)*depth-inset+1.45*v*np.cos(3*a+.4)
+    w = 123+58*v-7*v*v
+    d = 80+32*v-7*v*v
+    x = 7-2*v+(w+r)*s
+    z = 1+11*v+(d+r)*c
+    shade = .19*bell((h-262-2*s)/17)+.10*bell((h-281)/31)
+    shade += .075*s**2+.048*bell((h-145)/90)*s**10
+    light = .058*bell((h-95)/112)*c**2
+    colors = tint(h,(0,[170,71,79]),(80,[175,76,82]),(220,[169,69,76]),(282,[133,45,57]))
+    colors = colors*(edge_tone*value*(1-shade+light))[...,None]
+    shell(add,'Skirt folds','hips',xyz(x,y,z),colors)
 
 
 def _knit(add, name, bone, controls, stripes, side=0):
@@ -79,7 +102,7 @@ def _knit(add, name, bone, controls, stripes, side=0):
     z = cz+(d+radius)*np.cos(a)
     colors = mix([255,243,235],[222,151,139],thread)
     colors = mix(colors,[155,95,88],np.clip(shadow,0,.68))
-    _cloth(add,name,bone,xyz(x,y+drape,z),colors)
+    shell(add,name,bone,xyz(x,y+drape,z),colors)
 
 
 def _collar(add):
@@ -113,7 +136,7 @@ def _collar(add):
         skin.append(tone)
     rings = np.concatenate([xyz(x,y,z),np.vstack(neck)])
     throat = np.broadcast_to(np.array(skin)[:,None,:],(len(skin),s.size,3))
-    _cloth(add,'Sailor collar and neck','chest',rings,np.concatenate([colors,throat]))
+    shell(add,'Sailor collar and neck','chest',rings,np.concatenate([colors,throat]))
 
 
 def _bow(add):
@@ -136,7 +159,7 @@ def _bow(add):
         colors = tint(t,(0,[103,32,47]),(.21,[159,53,65]),(.62,[185,71,78]),
                          (.92,[166,55,62]),(1,[108,36,51]))
         colors = mix(colors,[85,27,44],.56*crease+.76*lip+.13*(1-c)+.38*np.abs(s)**14)
-        _cloth(add,'Bow loop '+str(side),'chest',xyz(side*x,y,z),colors,reverse=side>0)
+        shell(add,'Bow loop '+str(side),'chest',xyz(side*x,y,z),colors,reverse=side>0)
 
         # A flattened section with an oblique cut, falling against the sweater.
         w = 11+12*np.sin(t*1.67)
@@ -147,13 +170,13 @@ def _bow(add):
         colors = tint(t,(0,[109,35,53]),(.36,[130,40,54]),(.57,[162,52,62]),
                          (.94,[176,65,70]),(1,[138,44,57]))
         colors = mix(colors,[91,31,42],.22*bell((s-.16)/.32)+.50*np.abs(s)**13+.31*t**20)
-        _cloth(add,'Ribbon '+str(side),'chest',xyz(side*x,y,z),colors,reverse=side>0)
+        shell(add,'Ribbon '+str(side),'chest',xyz(side*x,y,z),colors,reverse=side>0)
 
     y,w,d = np.moveaxis(spline([(955,9,7),(957,13,12),(962,13.7,14),(971,12.7,14),
                                 (979,13,13),(982,12,11),(983,8,7)],v),-1,0)
     colors = tint(y,(953,[100,29,42]),(960,[151,47,56]),(978,[197,83,83]),(985,[137,45,53]))
     colors = mix(colors,[103,31,39],.24*np.abs(s)**3)
-    _cloth(add,'Ribbon knot','chest',xyz(w*s+.07*(y-967),y,115+d*c-10*np.maximum(-c,0)**2),colors)
+    shell(add,'Ribbon knot','chest',xyz(w*s+.07*(y-967),y,115+d*c-10*np.maximum(-c,0)**2),colors)
 
 
 def sweater(add):
@@ -187,4 +210,4 @@ def sleeve(add,side,s,wrist):
     colors = tint(h,(-5,[141,83,77]),(-3,[215,172,154]),(0,[255,238,225]),
                   (23,[255,240,230]),(24,[171,64,69]),(30,[165,53,62]),
                   (31,[255,234,222]),(37,[239,211,202]),(42,[180,121,113]))
-    _cloth(add,side+' cuff',side+'LowerArm',xyz(cx+w*np.sin(a),y,cz+1.04*w*np.cos(a)),colors)
+    shell(add,side+' cuff',side+'LowerArm',xyz(cx+w*np.sin(a),y,cz+1.04*w*np.cos(a)),colors)

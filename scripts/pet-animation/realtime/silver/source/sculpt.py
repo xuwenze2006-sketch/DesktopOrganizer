@@ -38,6 +38,34 @@ def spline(points, t):
     return (p[i] * (1+2*f) + d[i]*f)*(1-f)**2 + (p[i+1]*(3-2*f) - d[i+1]*(1-f))*f*f
 
 
+def ring_faces(rows, cols, loop=False):
+    """Join successive closed sections. Optionally return to the first section."""
+    ids = np.arange(rows*cols).reshape(rows,cols)
+    a = ids if loop else ids[:-1]
+    a, b = a.ravel(), np.roll(a,-1,axis=1).ravel()
+    c, d = (a+cols) % ids.size, (b+cols) % ids.size
+    return np.vstack([xyz(a,b,c),xyz(b,d,c)])
+
+
+def shell(add, name, bone, points, colors, reverse=False):
+    """Join millimetre sections with a separate normal for each end cap."""
+    rows, cols = points.shape[:2]
+    colors = np.broadcast_to(colors, points.shape).reshape(-1,3)
+    triangles = [ring_faces(rows,cols)]
+    vertices = [points.reshape(-1,3)]
+    swatches = [colors]
+    for i, ring in enumerate((np.arange(cols)[::-1],np.arange((rows-1)*cols,rows*cols))):
+        start = len(colors)+i*(cols+1)
+        rim = start+np.arange(cols)
+        triangles.append(xyz(rim,np.roll(rim,-1),start+cols))
+        cap = vertices[0][ring]
+        vertices.extend([cap,cap.mean(axis=0,keepdims=True)])
+        swatches.extend([colors[ring]*.91,colors[ring].mean(axis=0,keepdims=True)*.84])
+    faces = np.vstack(triangles)
+    add(name, np.vstack(vertices)*.001, faces[:,::-1] if reverse else faces,
+        '#ffffff', colors=np.vstack(swatches), bone=bone)
+
+
 class Sculpt:
     def __init__(self, avatar):
         self.avatar = avatar

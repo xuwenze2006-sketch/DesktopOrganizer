@@ -10,9 +10,15 @@
   const clean = params.get("clean") === "1";
   document.documentElement.classList.toggle("clean", clean);
 
-  // Vertical spans in metres. Keep the portrait framing independent of
-  // the clothing camera so zooming a bow never jumps to the face.
-  const spans = {body: 1.70, torso: .63, face: .751};
+  // Dimensions in metres. Detail views retain their own centre on zoom.
+  const frames = {
+    body:  {span: 1.70, y: .77},
+    torso: {span: .63, y: .86, detailY: .97},
+    face:  {span: .751, y: 1.23, detailY: 1.242},
+    skirt: {span: .47, y: .635, width: .55},
+    hands: {span: .18},
+    shoes: {span: .25, y: .079, width: .36}
+  };
   const views = {front: 0, angle: 45, left: 90, right: -90, back: 180};
   const expressions = ["happy", "blink", "puzzled", "surprised"];
   const disabled = value => buttons.forEach(button => { button.disabled = value; });
@@ -176,25 +182,49 @@
     proof.imageSmoothingQuality = "high";
     proof.globalCompositeOperation = "copy";
 
-    const initialFrame = Object.hasOwn(spans, params.get("frame")) ? params.get("frame") : "body";
-    let frame = initialFrame, span = spans[frame];
+    const initialFrame = Object.hasOwn(frames, params.get("frame")) ? params.get("frame") : "body";
+    let frame = initialFrame, span = frames[frame].span;
     const view = params.get("view");
     const head = vrm.humanoid.getRawBoneNode("head");
     const neck = vrm.humanoid.getRawBoneNode("neck");
     const defaultTilt = params.get("tilt") === "1";
     let tilt = defaultTilt;
     let yaw = Object.hasOwn(views, view) ? views[view] : Number.isFinite(+view) ? wrap(+view) : 0;
-    let pitch = 0;
+    let pitch = T.MathUtils.clamp(Number(params.get("pitch")) || 0, -30, 30);
+    const defaultHand = params.get("hand") === "right" || (!params.has("hand") && yaw < 0 && yaw > -180)
+      ? "right" : "left";
+    let hand = defaultHand;
+    // From dead ahead the fingertips overlap. Start a hand study on the
+    // outside, and look down slightly to reveal both insteps on the shoes.
+    let detailView = false;
+    function frameDetail() {
+      if (detailView) yaw = pitch = 0;
+      detailView = !yaw && !pitch && (frame === "shoes" || frame === "hands");
+      if (!detailView) return;
+      if (frame === "hands") yaw = views[hand];
+      else { yaw = 18; pitch = 13; }
+    }
+    if (!params.has("view") && !params.has("pitch")) frameDetail();
+    const target = new T.Vector3();
     let expression = expressions.includes(params.get("expression")) ? params.get("expression") : "neutral";
     let light = params.get("light") === "shade" ? "shade" : "neutral";
     let bg = params.get("bg") === "dark" ? "dark" : "light";
+
+    function viewAngle(view) {
+      return view === "angle" && frame === "hands" && hand === "right" ? -45 : views[view];
+    }
 
     function syncControls() {
       const selected = {frame, expression, light, bg};
       for (const button of buttons) {
         const data = button.dataset;
         if (data.view) {
-          button.setAttribute("aria-pressed", pitch === 0 && wrap(yaw - views[data.view]) === 0);
+          button.setAttribute("aria-pressed", pitch === 0 && wrap(yaw - viewAngle(data.view)) === 0);
+          if (data.view === "left" || data.view === "right") {
+            const side = data.view === "left" ? "左" : "右";
+            const label = side + (frame === "hands" ? "手" : "侧");
+            if (label !== button.textContent) button.textContent = label;
+          }
         } else {
           for (const field of Object.keys(selected)) {
             if (data[field]) button.setAttribute("aria-pressed", data[field] === selected[field]);
@@ -203,7 +233,7 @@
       }
       document.documentElement.dataset.backdrop = bg;
       byId("tilt").setAttribute("aria-pressed", tilt);
-      byId("magnification").value = Math.round(spans[frame] / span * 100) + "%";
+      byId("magnification").value = Math.round(frames[frame].span / span * 100) + "%";
     }
 
     function updateModel() {
@@ -242,24 +272,32 @@
       const aspect = w / h;
       // Leave room for the floating controls on narrow displays. The clean
       // view uses the entire viewport for reproducible, uncropped captures.
+      const preset = frames[frame];
       const margin = clean || frame === "torso" ? 0 : Math.min(.32, (width < 500 ? 115 : 86) / height);
-      const extent = Math.max(span / (1 - margin), Math.min(.86, span * .83) / aspect);
+      const minWidth = preset.width ? span * preset.width / preset.span : span * .83;
+      const extent = Math.max(span / (1 - margin), Math.min(.86, minWidth) / aspect);
       camera.top = extent / 2;
       camera.bottom = -camera.top;
       camera.right = camera.top * aspect;
       camera.left = -camera.right;
       camera.updateProjectionMatrix();
-      // Interpolate between full stature, the selected subject, and
-      // the eyes or bow knot when zooming in past the subject.
-      const face = frame === "face";
-      const focusSpan = face ? spans.face : spans.torso;
-      const focusY = face ? 1.23 : .86;
-      const centre = span > focusSpan
-        ? T.MathUtils.lerp(focusY, .77, Math.min(1, (span - focusSpan) / (spans.body - focusSpan)))
-        : T.MathUtils.lerp(face ? 1.242 : .97, focusY, span / focusSpan);
+      // Use the wrist in world space so a tilted pose keeps the hand centred
+      // throughout the orbit. Zooming out returns to the full figure.
+      const focus = frame === "body" ? frames.torso : preset;
+      if (frame === "hands") {
+        vrm.humanoid.getRawBoneNode(hand + "Hand").getWorldPosition(target);
+        target.y -= .046;
+      } else if (frame === "shoes") {
+        target.set(-.044, focus.y, .02).applyQuaternion(vrm.scene.quaternion);
+      } else {
+        target.set(0, T.MathUtils.lerp(focus.detailY ?? focus.y, focus.y, Math.min(1, span / focus.span)), 0);
+      }
+      const full = T.MathUtils.clamp((span - focus.span) / (frames.body.span - focus.span), 0, 1);
+      target.multiplyScalar(1 - full);
+      target.y += frames.body.y * full;
       const a = T.MathUtils.degToRad(yaw), p = T.MathUtils.degToRad(pitch);
-      camera.position.set(4 * Math.sin(a) * Math.cos(p), centre + 4 * Math.sin(p), 4 * Math.cos(a) * Math.cos(p));
-      camera.lookAt(0, centre, 0);
+      camera.position.set(4 * Math.sin(a) * Math.cos(p), 4 * Math.sin(p), 4 * Math.cos(a) * Math.cos(p)).add(target);
+      camera.lookAt(target);
       renderer.render(scene, camera);
     }
 
@@ -269,12 +307,13 @@
       draw();
     }
     function zoom(factor) {
-      span = T.MathUtils.clamp(span * factor, .19, 2.3);
+      span = T.MathUtils.clamp(span * factor, frame === "hands" ? .085 : .15, 2.3);
       // Round-trip zoom can miss an exact preset by one floating-point step.
-      if (Math.abs(span - spans[frame]) < 1e-9) span = spans[frame];
+      if (Math.abs(span - frames[frame].span) < 1e-9) span = frames[frame].span;
       refresh();
     }
     function rotate(x, y) {
+      detailView = false;
       yaw = wrap(yaw + x);
       pitch = T.MathUtils.clamp(pitch + y, -30, 30);
       refresh();
@@ -289,9 +328,17 @@
     for (const button of buttons) {
       button.addEventListener("click", () => {
         const data = button.dataset;
-        if (data.view) { yaw = views[data.view]; pitch = 0; }
-        else if (data.frame) { frame = data.frame; span = spans[frame]; }
-        else if (data.light) light = data.light;
+        if (data.view) {
+          if (data.view === "left" || data.view === "right") hand = data.view;
+          detailView = false;
+          yaw = viewAngle(data.view);
+          pitch = 0;
+        } else if (data.frame) {
+          frame = data.frame;
+          span = frames[frame].span;
+          if (frame === "hands" && yaw !== 0 && yaw !== -180) hand = yaw < 0 ? "right" : "left";
+          frameDetail();
+        } else if (data.light) light = data.light;
         else if (data.expression) expression = data.expression;
         else if (data.bg) bg = data.bg;
         else if (button.id === "tilt") tilt = !tilt;
@@ -302,7 +349,9 @@
           yaw = pitch = 0;
           tilt = defaultTilt;
           frame = initialFrame;
-          span = spans[frame];
+          span = frames[frame].span;
+          hand = defaultHand;
+          frameDetail();
           expression = light = "neutral";
           bg = "light";
         }
@@ -341,7 +390,7 @@
         case "ArrowDown": rotate(0, -5); break;
         case "+": case "=": zoom(.84); break;
         case "-": zoom(1 / .84); break;
-        case "Home": yaw = pitch = 0; refresh(); break;
+        case "Home": detailView = false; yaw = pitch = 0; refresh(); break;
         default: return;
       }
       e.preventDefault();

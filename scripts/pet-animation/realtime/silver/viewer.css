@@ -96,6 +96,7 @@ main {
 .stage-tools {
   margin: clamp(14px, 2vw, 24px);
   justify-content: space-between;
+  gap: 8px;
   pointer-events: none;
 }
 .frame, .zoom, .angles {
@@ -108,6 +109,7 @@ main {
   font-size: 13px;
 }
 .frame button, .angles button { padding: 0 clamp(9px, 1.18vw, 19px); min-height: 33px; gap: 6px; }
+.frame button { padding-inline: clamp(8px, .89vw, 16px); }
 .frame button[aria-pressed=true], .angles button[aria-pressed=true] {
   color: var(--rose);
   background: var(--pale);
@@ -148,6 +150,10 @@ aside button[aria-pressed=true]:not([data-bg]) { border-color: #eac3bc; color: #
 .sample { border-radius: 14px; background: var(--backdrop); margin-top: 14px; display: grid; place-items: center; padding: clamp(0px, 1.5vh, 20px); }
 #proof { width: 168px; height: 168px; }
 
+@media (min-width: 801px) and (max-width: 1050px), (max-width: 650px) {
+  .frame svg { display: none; }
+  .frame button { padding-inline: 7px; }
+}
 @media (max-height: 730px) and (min-width: 801px) {
   body { padding-bottom: 14px; }
   header { height: 66px; }
@@ -178,16 +184,19 @@ aside button[aria-pressed=true]:not([data-bg]) { border-color: #eac3bc; color: #
   .tools { gap: 4px; }
   .tools button { min-height: 37px; padding: 0 10px; font-size: 13px; }
   .stage-tools { margin: 12px; }
-  .frame button { padding-inline: 10px; }
-  .frame svg { display: none; }
   aside { display: flex; }
   aside .proof { padding-top: 17px; border-top: 1px solid var(--hairline); }
   .expressions, .lights { margin-top: 10px; }
 }
+@media (max-width: 470px) {
+  .frame { width: 100%; }
+  .frame button { flex: 1; padding-inline: 0; }
+  .zoom { position: absolute; bottom: 63px; right: 12px; }
+  :root:not(.clean) #viewport { bottom: 49px; }
+}
 @media (max-width: 390px) {
   #save span { display: none; }
   .tools button { padding-inline: 7px; }
-  .frame button { padding-inline: 7px; }
   .zoom button { width: 29px; }
 }
 

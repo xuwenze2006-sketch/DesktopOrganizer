@@ -52,12 +52,40 @@ def check_outfit(parts, read):
         y = surface(name)[0][:,1]
         return y.min(), y.max()
 
+    def check_closed(name):
+        """Check winding, end caps and overlaps of coincident rim indices."""
+        mesh = parts[name]["primitives"][0]
+        points = surface(name)[0]
+        # VRM export uses unsigned short indices for these small components.
+        assert len(points) < 65536
+        faces = read(mesh["indices"],"<u2",1).reshape(-1,3)
+        a,b,c = points[faces].transpose(1,0,2)
+        cross = np.cross(b-a,c-a)
+        assert np.all(np.linalg.norm(cross,axis=1) > 1e-12), name
+        assert np.sum(a*cross) > 0, name
+        # The sharp end caps duplicate points, so weld by position first.
+        _, ids = np.unique(points,axis=0,return_inverse=True)
+        triangles = ids.ravel()[faces]
+        edges = np.stack([triangles,np.roll(triangles,-1,axis=1)],axis=-1).reshape(-1,2)
+        forward = edges[:,0]*len(points)+edges[:,1]
+        backward = edges[:,1]*len(points)+edges[:,0]
+        assert len(np.unique(forward)) == len(forward), name
+        assert np.array_equal(np.sort(forward),np.sort(backward)), name
+
+    def gap(a,b):
+        p,q = surface(a)[0],surface(b)[0]
+        return np.linalg.norm(p[:,None]-q,axis=2).min()
+
     chin, crown = height("Porcelain")
     assert abs(crown/(crown-chin)-4.5) < .01
     hem, shoulders = height("Knit pullover")
     collar, throat = height("Sailor collar and neck")
     skirt, waist = height("Skirt folds")
     assert .48 < skirt < .53 and .74 < hem < waist < .81
+    check_closed("Skirt folds")
+    folds = surface("Skirt folds")[0]
+    assert np.ptp(folds[folds[:,1] < skirt+.025,0]) > .32
+    assert np.ptp(folds[folds[:,1] > hem,0]) < .28
     assert collar < shoulders < chin < throat
     knot, top = height("Ribbon knot")
     assert knot < top < chin and top < shoulders
@@ -65,7 +93,23 @@ def check_outfit(parts, read):
         sleeve, shoulder = height(part+" sleeve")
         cuff, seam = height(part+" cuff")
         palm, wrist = height(part+" palm")
-        tip = min(height(f"{part} finger {i}")[0] for i in range(4))
+        fingers = [f"{part} finger {i}" for i in range(4)]
+        for piece in fingers+[part+" "+key for key in
+                              ("palm","thumb","tights","shoe","vamp","strap","clasp","pin")]:
+            check_closed(piece)
+        tips = [height(f)[0] for f in fingers]
+        assert tips[0] > tips[1] > tips[2] < tips[3] < height(part+" thumb")[0]
+        assert all(height(f)[1] > palm for f in fingers+[part+" thumb"])
+        # Keep the stocking visible between the toe and the strap. Both
+        # fittings must be close to their mounts, on the outside of the foot.
+        sole = surface(part+" shoe")[0]
+        contact = sole[sole[:,1] < 1e-5]
+        assert np.ptp(contact[:,2]) > .09 and np.ptp(contact[:,0]) > .05
+        assert height(part+" strap")[1] > height(part+" vamp")[1]+.012
+        assert sign*(surface(part+" clasp")[0][:,0].mean()-sole[:,0].mean()) > .02
+        assert gap(part+" clasp",part+" strap") < .001
+        assert gap(part+" pin",part+" clasp") < .001
+        tip = min(tips)
         assert skirt < tip < palm < cuff < wrist < sleeve < seam < shoulder < shoulders
         assert abs(shoulders-shoulder) < .04 and height(part+" shoe")[0] == 0
         assert height(part+" tights")[1] > skirt
