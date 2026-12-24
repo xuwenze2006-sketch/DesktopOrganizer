@@ -43,6 +43,14 @@ def check_details(doc, data):
         view = doc["bufferViews"][acc["bufferView"]]
         return np.frombuffer(data, dtype, width*acc["count"], view["byteOffset"]).reshape(-1,width)
 
+    def posed(mesh, cue):
+        surface = mesh["primitives"][0]
+        pos = read(surface["attributes"]["POSITION"], "<f4", 3)
+        if not cue:
+            return pos
+        i = mesh["extras"]["targetNames"].index(cue)
+        return pos+read(surface["targets"][i]["POSITION"], "<f4", 3)
+
     locks = set()
     for mesh in doc["meshes"]:
         surface = mesh["primitives"][0]
@@ -64,16 +72,35 @@ def check_details(doc, data):
             assert np.array_equal(coord[start,1],coord[end,1])
             v = coord[start,1].astype(int)
             assert v[0] == 0 and v[-1] == 65535 and np.all(np.diff(v)>0)
-        if mesh["name"] in {"Honey iris","Sclera","Catchlight"}:
-            pos = read(attrs["POSITION"], "<f4", 3)
+        if mesh["name"] in {"Honey iris","Sclera","Catchlight","Lid light","Outer corner"}:
+            pos = posed(mesh, "")
             for cue in ("happy","blink"):
-                i = mesh["extras"]["targetNames"].index(cue)
-                closed = pos+read(surface["targets"][i]["POSITION"], "<f4", 3)
+                closed = posed(mesh, cue)
                 # Each vertical column collapses to one point when lids meet.
                 columns = len(np.unique(pos[:,0]))
                 span = np.ptp(closed.reshape(-1,columns,3),axis=0).max()
                 assert span < 1e-6, (mesh['name'],cue,span)
     assert FRINGE | {"Crown tuft","Cheek curl","Hair crown"} <= locks
+
+    parts = {m["name"]:m for m in doc["meshes"]}
+    for cue in ("","happy","blink","surprised","puzzled"):
+        mouth = posed(parts["Smile"], cue)
+        gloss = posed(parts["Lower lip"], cue)
+        # The glint must sit just below the lip at the same horizontal
+        # position, even when the corners have different heights.
+        x, columns = np.unique(mouth[:,0], return_inverse=True)
+        bottom = np.full(len(x), np.inf)
+        np.minimum.at(bottom, columns.reshape(-1), mouth[:,1])
+        gap = np.interp(gloss[:,0], x, bottom)-gloss[:,1]
+        assert np.all((gap > .001) & (gap < .004)), (cue, gap.min(), gap.max())
+    for name in ("Smile","Lip line","Lower lip"):
+        assert np.array_equal(posed(parts[name], ""), posed(parts[name], "blink"))
+    skin = parts["Porcelain"]
+    neutral = posed(skin, "")
+    for cue in ("happy","puzzled","surprised"):
+        change = posed(skin,cue)-neutral
+        assert np.max(np.abs(change[:,2])) > .0005
+        assert not np.any(change[neutral[:,2] < 0]), "Back of the head must stay fixed"
 
 
 def check(raw):
@@ -107,7 +134,10 @@ def check(raw):
             assert points["count"] == delta["count"]
             affected.append(mesh["name"])
         assert affected.count("Honey iris") == affected.count("Upper lashes") == 2
-        assert "Smile" in affected
+        assert {"Smile","Lip line","Lower lip"} <= set(affected)
+        assert affected.count("Lid light") == affected.count("Outer corner") == 2
+        if cue != "blink":
+            assert "Porcelain" in affected
     print(f"VRM 1.0: {len(meshes)} meshes, {len(expressions)} expression bindings plus neutral")
 
 
