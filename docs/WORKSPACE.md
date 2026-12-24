@@ -17,7 +17,7 @@
 | `artifacts/build/` | 独立构建复用此目录。默认只清理直属的 `bin/`、`obj/`，旧任务需单独点名 |
 | `artifacts/backup-index.csv` | 本地备份和交付归档的查询表，可重新生成 |
 | `artifacts/test-runs/<运行 ID>/` | 本次测试的诊断、隔离素材库和编码样本。成功后自动清理，异常时保留 |
-| `artifacts/test-results/`、其他 `*-test-results/` | 测试结果和覆盖率证据，日常缓存清理保留；CI 会更新自己的 `test-results/` |
+| `artifacts/test-results/`、其他 `*-test-results/` | 测试结果和覆盖率证据，日常缓存清理保留。完整 CI 每次使用新目录 |
 | `artifacts/publish/`、`artifacts/` 根目录中的发布 ZIP 与 SHA-256 文件 | CI 发布产物；CI 会更新指定平台产物，日常缓存清理保留 |
 | `release/` | 本地发布及历史预览程序，可能正被使用，保留路径与内容 |
 | `artifacts/` 中的其余内容 | 素材源文件、截图、实验记录、备份与交付文件，不能整体删除 |
@@ -103,6 +103,10 @@ $entries | Export-Csv -LiteralPath artifacts/backup-index.csv -NoTypeInformation
 历史验证目录可以只保留原 ZIP、清单、版本和验证记录。若需要重新查看解包内容，先对照同目录的 `SHA256SUMS.txt` 核验 ZIP，再用 `Expand-Archive -LiteralPath <ZIP路径> -DestinationPath <全新目录>` 解压。按 `package-manifest.json` 核对相对路径、长度和 SHA-256，避免覆盖正在使用的 `release/` 或任何用户数据。
 
 ## 临时验证输出
+
+日常运行 `scripts/run-tests.cmd` 或 `./scripts/ci.ps1 -LocalTests` 只输出控制台结果，仍执行还原、严格编译和全量测试。无需发布但要留存 TRX 和覆盖率时使用 `./scripts/ci.ps1 -SkipPublish`。完整 CI 和 `-SkipPublish` 会在 `artifacts/test-results/<报告编号>/` 写入本次结果，已有目录拒绝复用，历史和失败证据保留。报告会持续占用空间。
+
+本地报告编号默认为 32 位 GUID。GitHub Actions 用运行 ID 和尝试次数组合编号，只上传本次目录。测试失败时，先查看这一次的控制台输出和已生成的报告。脚本在测试与发布所需还原成功后才清理本地 CI 的旧发布输出。独立的 `release/` 发布流程见 [README](../README.md)。
 
 每个测试进程使用独立的 `artifacts/test-runs/<运行 ID>/`。所有已记录用例都成功时，测试收尾只清理本次目录内的日期日志、`library.json`、`alpha.gif` 和 `alpha.png`。遇到失败、没有结果、链接或陌生文件时保留目录。进程意外中止、文件被占用也可能留下现场。排查失败时可按修改时间查找对应目录。历史 `test-diagnostics/`、`test-pet-library/`、手工导出和测试报告不参与清理。
 
