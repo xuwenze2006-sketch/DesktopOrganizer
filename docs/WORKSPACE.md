@@ -25,6 +25,28 @@
 
 表中的构建产物和 `artifacts/` 本地资料由 `.gitignore` 排除。被 Git 忽略只表示不提交，**不表示可以删除**。用户运行数据位于 `%AppData%\DesktopOrganizer`，不属于仓库清理范围。
 
+## 只读检查项目
+
+在仓库根目录运行以下命令。脚本只输出报告，不修改项目文件。默认显示按目录汇总的逻辑字节数、至少 800 行的程序源码、失效的本地链接，以及内容相同的产物。
+
+```powershell
+.\scripts\get-project-health.ps1
+
+# 快速检查源码与文档，跳过文件内容比对
+$report = .\scripts\get-project-health.ps1 -Json -MinimumLines 1000 -MaxHashBytes 0 | ConvertFrom-Json
+$report.ArtifactAreas
+$report.LargeSources
+$report.BrokenLinks
+$report.GuideIssues
+$report.Skipped
+```
+
+- 目录大小按文件长度累加，硬链接可被重复计算。`ArtifactAreas` 是 `Areas` 中 `artifacts` 的分项明细，`artifacts/.` 只统计直属文件。跳过目录联接、符号链接和名为 `userdata` 的路径。对照 `Skipped` 查看跳过和读取失败的项目。
+- 源码行数统计 `src/` 中的 C# 和 XAML 以及根目录的 `App.xaml`、`App.xaml.cs`。链接检查仅覆盖 README 和 `docs/` 直属 Markdown 中常规的行内相对路径，忽略锚点、远程地址和历史子目录。
+- `GuideIssues` 会额外检查 README、`docs/SOURCE_LAYOUT.md`、`docs/MAINTENANCE.md` 里的简单表格列数和反引号标注的 `src/`、`scripts/`、`tests/` 下具体的 C#、XAML、PowerShell 文件路径。表格中含有竖线字符时需要手动核对。
+- 默认只比对 `artifacts/` 下 `build/`、`publish/`、`verification/`、`handoff/` 及其根目录 ZIP 中至少 1 MiB 的文件。可用 `-MinimumDuplicateBytes` 调整下限。先按大小分组，按组从大到小在 512 MiB 预算内计算 SHA-256。余量不足的整组计入 `DeferredHashFiles`。
+- `DuplicateArtifacts` 只说明本次读到的内容相同。磁盘占用、文件用途和历史交付关系需另行核实，报告不授权删除任何文件。
+
 ## 日常清理
 
 先停止本项目的编译和测试；若程序从待清理的 `bin/` 运行，先正常退出。运行于 `release/` 的程序不受影响。
