@@ -721,12 +721,7 @@ namespace DesktopOrganizer
             CancelAllPortalReads();
             _folderPortalWatcherCoordinator.Dispose();
             _lifetimeCts.Cancel();
-            lock (_refreshDebounceLock)
-            {
-                _refreshDebounceCts?.Cancel();
-                _refreshDebounceCts?.Dispose();
-                _refreshDebounceCts = null;
-            }
+            CancelScheduledDesktopRefresh();
 
             _pendingPanelClampOperation?.Abort();
             _pendingPanelClampOperation = null;

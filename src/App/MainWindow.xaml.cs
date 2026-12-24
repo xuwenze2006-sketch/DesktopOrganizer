@@ -77,7 +77,7 @@ namespace DesktopOrganizer
         private readonly FileOperationService _fileOperationService;
         private readonly FileOperationJournalStore _fileOperationJournalStore;
         private readonly object _fileOperationJournalGate = new();
-        private readonly object _refreshDebounceLock = new();
+        private readonly object _refreshStatusLock = new();
         private readonly object _desktopRenameLock = new();
         private readonly object _externalEventLock = new();
         private readonly HashSet<IntPtr> _pendingDesktopCompanionWindows = new();
@@ -116,7 +116,7 @@ namespace DesktopOrganizer
         private Dictionary<string, DesktopCategoryDefinition> _desktopCategories = new(StringComparer.OrdinalIgnoreCase);
         private HashSet<string> _reliableDesktopCategoryNames = new(StringComparer.OrdinalIgnoreCase);
         private bool _desktopSnapshotInitialized;
-        private CancellationTokenSource? _refreshDebounceCts;
+        private readonly DesktopRefreshDebouncer _refreshDebouncer;
         private string? _pendingRefreshStatus;
         private int _refreshWorkerRunning;
         private int _refreshRequested;
@@ -298,6 +298,10 @@ namespace DesktopOrganizer
             IFocusWorkspaceStore? focusWorkspaceStore = null)
         {
             _startQuietly = startQuietly;
+            _refreshDebouncer = new DesktopRefreshDebouncer(
+                allowInSafeMode => !_isClosing && !_lifetimeCts.IsCancellationRequested &&
+                    (!_isSafeModeActive || allowInSafeMode),
+                () => RequestDesktopRefresh(clearIconCache: false, statusMessage: null));
             _desktopPathResolver = desktopPathResolver ?? new DesktopPathResolver();
             _desktopFileClipboard = desktopFileClipboard ?? new DesktopFileClipboard();
             _writeClipboardText = writeClipboardText ?? Clipboard.SetText;

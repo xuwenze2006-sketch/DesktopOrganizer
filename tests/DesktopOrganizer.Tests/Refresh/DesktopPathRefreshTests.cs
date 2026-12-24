@@ -680,6 +680,7 @@ public sealed class DesktopPathRefreshTests
         public AppLayoutData Layout => Field<AppLayoutData>("_appLayout");
         public Dictionary<string, string> Items => Field<Dictionary<string, string>>("_desktopItems");
         public List<FileSystemWatcher> Watchers => Field<List<FileSystemWatcher>>("_watchers");
+        public bool HasPendingRefresh => Field<DesktopRefreshDebouncer>("_refreshDebouncer").IsPending;
 
         public Fixture(bool safeMode = true, ShellIconLoadService? iconLoadService = null,
             Action? beforePathRead = null)
@@ -740,7 +741,7 @@ public sealed class DesktopPathRefreshTests
 
         public void WaitForWatcherRecovery() => PumpUntil(() =>
             Field<int>("_watcherRestartQueued") == 0 &&
-            Field<CancellationTokenSource?>("_refreshDebounceCts") == null &&
+            !HasPendingRefresh &&
             Field<int>("_refreshWorkerRunning") == 0 && Field<int>("_refreshRequested") == 0,
             "监听恢复及其刷新尚未结束。");
 

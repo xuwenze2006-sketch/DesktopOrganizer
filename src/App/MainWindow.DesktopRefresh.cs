@@ -873,11 +873,9 @@ namespace DesktopOrganizer
 
         private void CancelScheduledDesktopRefresh()
         {
-            lock (_refreshDebounceLock)
+            _refreshDebouncer.Cancel();
+            lock (_refreshStatusLock)
             {
-                _refreshDebounceCts?.Cancel();
-                _refreshDebounceCts?.Dispose();
-                _refreshDebounceCts = null;
                 _pendingRefreshStatus = null;
             }
         }
@@ -887,69 +885,14 @@ namespace DesktopOrganizer
             _refreshCancellationEpoch.Advance();
             Interlocked.Exchange(ref _refreshRequested, 0);
             Interlocked.Exchange(ref _clearIconCacheRequested, 0);
-            lock (_refreshDebounceLock)
+            lock (_refreshStatusLock)
             {
                 _pendingRefreshStatus = null;
             }
         }
 
-        private void ScheduleDesktopRefresh(bool allowInSafeMode = false)
-        {
-            if (_isClosing || (_isSafeModeActive && !allowInSafeMode))
-            {
-                return;
-            }
-
-            CancellationTokenSource debounceSource;
-            lock (_refreshDebounceLock)
-            {
-                // Watcher 回调可能在安全模式切换前通过第一次检查、随后才取得锁；
-                // 在临界区内再次确认，避免切换瞬间重新排队。
-                if (_isClosing || (_isSafeModeActive && !allowInSafeMode))
-                {
-                    return;
-                }
-
-                _refreshDebounceCts?.Cancel();
-                _refreshDebounceCts?.Dispose();
-                _refreshDebounceCts = CancellationTokenSource.CreateLinkedTokenSource(_lifetimeCts.Token);
-                debounceSource = _refreshDebounceCts;
-            }
-
-            _ = DebounceDesktopRefreshAsync(debounceSource, allowInSafeMode);
-        }
-
-        private async Task DebounceDesktopRefreshAsync(
-            CancellationTokenSource debounceSource,
-            bool allowInSafeMode)
-        {
-            try
-            {
-                // FileSystemWatcher 会为一次复制/重命名产生多条事件；只保留最后一次。
-                await Task.Delay(TimeSpan.FromMilliseconds(850), debounceSource.Token).ConfigureAwait(false);
-                if (_isSafeModeActive && !allowInSafeMode)
-                {
-                    return;
-                }
-
-                RequestDesktopRefresh(clearIconCache: false, statusMessage: null);
-            }
-            catch (OperationCanceledException)
-            {
-                // 后续事件取代了本次刷新，属于正常防抖流程。
-            }
-            finally
-            {
-                lock (_refreshDebounceLock)
-                {
-                    if (ReferenceEquals(_refreshDebounceCts, debounceSource))
-                    {
-                        _refreshDebounceCts.Dispose();
-                        _refreshDebounceCts = null;
-                    }
-                }
-            }
-        }
+        private void ScheduleDesktopRefresh(bool allowInSafeMode = false) =>
+            _refreshDebouncer.Schedule(allowInSafeMode);
 
         private void RequestDesktopRefresh(bool clearIconCache, string? statusMessage)
         {
@@ -965,7 +908,7 @@ namespace DesktopOrganizer
 
             if (!string.IsNullOrWhiteSpace(statusMessage))
             {
-                lock (_refreshDebounceLock)
+                lock (_refreshStatusLock)
                 {
                     _pendingRefreshStatus = statusMessage;
                 }
@@ -986,7 +929,7 @@ namespace DesktopOrganizer
                 {
                     bool clearIconCache = Interlocked.Exchange(ref _clearIconCacheRequested, 0) == 1;
                     string? statusMessage;
-                    lock (_refreshDebounceLock)
+                    lock (_refreshStatusLock)
                     {
                         statusMessage = _pendingRefreshStatus;
                         _pendingRefreshStatus = null;

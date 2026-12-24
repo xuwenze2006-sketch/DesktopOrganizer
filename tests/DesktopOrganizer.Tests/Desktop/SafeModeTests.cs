@@ -67,7 +67,7 @@ public sealed class SafeModeTests
 
         f.Synchronize();
         Assert.IsFalse(f.Items.ContainsKey("new.txt"));
-        Assert.IsNull(f.Field<CancellationTokenSource?>("_refreshDebounceCts"));
+        Assert.IsFalse(f.HasPendingRefresh);
 
         f.Set("_isControlPanelDragging", false);
         f.Synchronize();
@@ -101,7 +101,7 @@ public sealed class SafeModeTests
         f.WaitForRefreshIdle();
 
         Assert.IsFalse(f.Items.ContainsKey("during-menu.txt"), "菜单打开时不应替换桌面图标。");
-        Assert.IsNull(f.Field<CancellationTokenSource?>("_refreshDebounceCts"));
+        Assert.IsFalse(f.HasPendingRefresh);
         f.Set("_desktopShellMenuActive", 0);
         f.Synchronize();
         Assert.IsTrue(f.Items.ContainsKey("during-menu.txt"));
@@ -118,6 +118,8 @@ public sealed class SafeModeTests
         File.WriteAllText(Path.Combine(f.UserA, "new.txt"), "new");
 
         f.Synchronize();
+        f.Invoke("ScheduleDesktopRefresh", true);
+        Assert.IsFalse(f.HasPendingRefresh);
 
         Assert.IsEmpty(f.Items);
         Assert.AreEqual(0, f.Field<int>("_refreshWorkerRunning"));
