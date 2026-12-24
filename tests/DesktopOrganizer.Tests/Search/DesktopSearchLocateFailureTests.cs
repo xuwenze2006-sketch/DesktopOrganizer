@@ -46,7 +46,7 @@ public sealed class DesktopSearchLocateFailureTests
     public void PausedSearch_AllLocateRoutesPreserveResultsAndExplainRecovery(string route)
     {
         var (main,_,group)=Fixture(); Set(main,"_organizerPaused",true);
-        var search=new DesktopSearchWindow(main); search.QueryBox.Text="target";
+        var search=new DesktopSearchWindow(main, readModifiers: () => ModifierKeys.None); search.QueryBox.Text="target";
         object? selected=search.ResultsList.SelectedItem; bool closed=false; search.Closed+=(_,_)=>closed=true;
         ExecuteRoute(search,route);
         Assert.IsFalse(closed); Assert.AreEqual("target",search.QueryBox.Text); Assert.AreSame(selected,search.ResultsList.SelectedItem);
@@ -83,7 +83,7 @@ public sealed class DesktopSearchLocateFailureTests
     public void LocateAfterPauseClears_SucceedsAndClosesSearch(string route)
     {
         var (main,_,group)=Fixture(); Set(main,"_organizerPaused",true);
-        var search=new DesktopSearchWindow(main); search.QueryBox.Text="target";
+        var search=new DesktopSearchWindow(main, readModifiers: () => ModifierKeys.None); search.QueryBox.Text="target";
         bool closed=false; search.Closed+=(_,_)=>closed=true;
         ExecuteRoute(search,"button"); Assert.IsFalse(closed);
         // Only change isolated test state; do not invoke native desktop pause/resume.

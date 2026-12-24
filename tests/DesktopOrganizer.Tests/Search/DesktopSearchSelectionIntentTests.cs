@@ -95,7 +95,7 @@ public sealed class DesktopSearchSelectionIntentTests
         items.Clear();
         items["a-common.txt"] = @"C:\Desktop\a-common.txt";
         items["common-b.txt"] = @"C:\Desktop\common-b.txt";
-        return new DesktopSearchWindow(main, writeClipboard);
+        return new DesktopSearchWindow(main, writeClipboard, readModifiers: () => ModifierKeys.None);
     }
 
     private static string SelectedName(DesktopSearchWindow window) =>

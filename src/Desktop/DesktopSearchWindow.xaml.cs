@@ -16,6 +16,7 @@ namespace DesktopOrganizer
         private readonly MainWindow _mainWindow;
         private readonly Action<string> _writeClipboardText;
         private readonly TimeProvider _timeProvider;
+        private readonly Func<ModifierKeys> _readModifiers;
         private const int ResultBatchSize = 50;
         private readonly ObservableCollection<SearchListItem> _resultItems = new();
         private int _resultLimit = ResultBatchSize;
@@ -58,11 +59,12 @@ namespace DesktopOrganizer
         }
 
         internal DesktopSearchWindow(MainWindow mainWindow, Action<string>? writeClipboardText = null,
-            TimeProvider? timeProvider = null)
+            TimeProvider? timeProvider = null, Func<ModifierKeys>? readModifiers = null)
         {
             _mainWindow = mainWindow;
             _writeClipboardText = writeClipboardText ?? Clipboard.SetText;
             _timeProvider = timeProvider ?? TimeProvider.System;
+            _readModifiers = readModifiers ?? (() => Keyboard.Modifiers);
             InitializeComponent();
             ResultsList.ItemsSource = _resultItems;
             ViewSelector.ItemsSource = new[]
@@ -87,13 +89,14 @@ namespace DesktopOrganizer
                 e.Handled = true;
                 return;
             }
-            if (TryExecuteCalculatorShortcut(e.Key, Keyboard.Modifiers, e.IsRepeat))
+            ModifierKeys modifiers = _readModifiers();
+            if (TryExecuteCalculatorShortcut(e.Key, modifiers, e.IsRepeat))
             {
                 e.Handled = true;
                 return;
             }
 
-            if (ResolveKeyboardAction(e.Key, Keyboard.Modifiers, e.IsRepeat) ==
+            if (ResolveKeyboardAction(e.Key, modifiers, e.IsRepeat) ==
                 DesktopSearchKeyboardAction.CopyPath)
             {
                 e.Handled = TryExecuteSelectedAction(DesktopSearchKeyboardAction.CopyPath);
@@ -102,7 +105,7 @@ namespace DesktopOrganizer
 
             if (!ShouldFocusQueryFromKeyboard(
                     e.Key,
-                    Keyboard.Modifiers,
+                    modifiers,
                     e.IsRepeat) ||
                 !QueryBox.Focus())
             {
@@ -256,7 +259,7 @@ namespace DesktopOrganizer
         {
             if (_isCalculatorMode)
             {
-                e.Handled = TryExecuteCalculatorShortcut(e.Key, Keyboard.Modifiers, e.IsRepeat);
+                e.Handled = TryExecuteCalculatorShortcut(e.Key, _readModifiers(), e.IsRepeat);
                 return;
             }
 
@@ -283,19 +286,20 @@ namespace DesktopOrganizer
             }
 
             e.Handled = TryExecuteSelectedAction(
-                ResolveKeyboardAction(e.Key, Keyboard.Modifiers, e.IsRepeat));
+                ResolveKeyboardAction(e.Key, _readModifiers(), e.IsRepeat));
         }
 
         private void ResultsList_PreviewKeyDown(object sender, KeyEventArgs e)
         {
             // 在首尾行继续按方向键也表达了选择意图，即使 WPF 不触发 SelectionChanged。
-            if (Keyboard.Modifiers == ModifierKeys.None &&
+            ModifierKeys modifiers = _readModifiers();
+            if (modifiers == ModifierKeys.None &&
                 e.Key is Key.Up or Key.Down or Key.Home or Key.End or Key.PageUp or Key.PageDown)
             {
                 _explicitSelectionDisplayName = Selected?.DisplayName;
             }
             e.Handled = TryExecuteSelectedAction(
-                ResolveKeyboardAction(e.Key, Keyboard.Modifiers, e.IsRepeat));
+                ResolveKeyboardAction(e.Key, modifiers, e.IsRepeat));
         }
 
         private void ResultsList_PreviewMouseLeftButtonDown(object sender, MouseButtonEventArgs e)

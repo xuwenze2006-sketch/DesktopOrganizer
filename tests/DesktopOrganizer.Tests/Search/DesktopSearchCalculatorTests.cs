@@ -150,6 +150,25 @@ public sealed class DesktopSearchCalculatorTests
     }
 
     [STATestMethod]
+    public void RoutedEnter_UsesCurrentModifiersAndCopiesOnlyWithoutModifiers()
+    {
+        var copied = new List<string>();
+        ModifierKeys modifiers = ModifierKeys.Shift;
+        var search = CreateSearch(copied.Add, readModifiers: () => modifiers);
+        search.QueryBox.Text = "= 6 * 7";
+        void Enter() => search.QueryBox.RaiseEvent(new KeyEventArgs(Keyboard.PrimaryDevice,
+            new TestPresentationSource(), 0, Key.Enter) { RoutedEvent = Keyboard.PreviewKeyDownEvent });
+
+        Enter();
+        modifiers = ModifierKeys.Control;
+        Enter();
+        Assert.AreEqual(0, copied.Count);
+        modifiers = ModifierKeys.None;
+        Enter();
+        CollectionAssert.AreEqual(new[] { "42" }, copied);
+    }
+
+    [STATestMethod]
     public void EnterRoutedFromQuery_CopiesOnceAndConsumesTheKey()
     {
         var copied = new List<string>();
@@ -384,7 +403,8 @@ public sealed class DesktopSearchCalculatorTests
             TimeZoneInfo.CreateCustomTimeZone("Test-UTC+08", TimeSpan.FromHours(8), "Test-UTC+08", "Test-UTC+08");
     }
 
-    private static DesktopSearchWindow CreateSearch(Action<string>? writeClipboard = null, TimeProvider? timeProvider = null)
+    private static DesktopSearchWindow CreateSearch(Action<string>? writeClipboard = null, TimeProvider? timeProvider = null,
+        Func<ModifierKeys>? readModifiers = null)
     {
         var main = new MainWindow(startQuietly: false);
         var items = (Dictionary<string, string>)typeof(MainWindow)
@@ -392,6 +412,6 @@ public sealed class DesktopSearchCalculatorTests
             .GetValue(main)!;
         items.Clear();
         items["report.txt"] = @"D:\学习资料\report.txt";
-        return new DesktopSearchWindow(main, writeClipboard ?? (_ => { }), timeProvider);
+        return new DesktopSearchWindow(main, writeClipboard ?? (_ => { }), timeProvider, readModifiers ?? (() => ModifierKeys.None));
     }
 }
