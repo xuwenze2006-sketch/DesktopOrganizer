@@ -10,11 +10,7 @@ namespace DesktopOrganizer
         {
             cancellationToken.ThrowIfCancellationRequested();
             DesktopPathSnapshot paths = _desktopPathResolver.Refresh();
-            Dictionary<string, string> items = ScanDesktopItems(
-                paths,
-                cancellationToken,
-                out bool physicalScanComplete,
-                out bool shellScanComplete);
+            var (items, physicalScanComplete) = DesktopDirectoryScanner.Scan(paths, cancellationToken);
             var categories = new Dictionary<string, DesktopCategoryDefinition>(StringComparer.OrdinalIgnoreCase);
             var reliableCategoryNames = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
             var identities = new Dictionary<string, DesktopItemIdentityInfo>(StringComparer.OrdinalIgnoreCase);
@@ -47,13 +43,14 @@ namespace DesktopOrganizer
                 }
             }
 
+            cancellationToken.ThrowIfCancellationRequested();
             return new DesktopScanSnapshot(
                 items,
                 categories,
                 reliableCategoryNames,
                 identities,
                 physicalScanComplete,
-                shellScanComplete,
+                ShellScanComplete: true,
                 paths)
             {
                 KnownFileSystemTypes = knownFileSystemTypes
@@ -112,57 +109,6 @@ namespace DesktopOrganizer
             return rangeSelectionAnchor != null && newItemNames.Contains(rangeSelectionAnchor.ItemName)
                 ? null
                 : rangeSelectionAnchor;
-        }
-
-        private static bool AddDesktopPathItems(
-            string desktopPath,
-            Dictionary<string, string> target,
-            CancellationToken cancellationToken)
-        {
-            if (string.IsNullOrWhiteSpace(desktopPath))
-            {
-                return false;
-            }
-
-            if (!Directory.Exists(desktopPath))
-            {
-                return false;
-            }
-
-            // 先完整枚举到临时集合，再一次性提交。Directory.EnumerateFileSystemEntries
-            // 可能在迭代中途抛出异常；旧实现会把半份目录内容当成有效快照，随后
-            // 删除大量视觉，下一次成功扫描又全部加回，表现为整桌面持续闪烁。
-            var stagedItems = new List<(string Name, string Path)>();
-            try
-            {
-                foreach (string path in Directory.EnumerateFileSystemEntries(desktopPath))
-                {
-                    cancellationToken.ThrowIfCancellationRequested();
-                    string name = Path.GetFileName(path);
-                    if (string.IsNullOrWhiteSpace(name) ||
-                        name.Equals("desktop.ini", StringComparison.OrdinalIgnoreCase))
-                    {
-                        continue;
-                    }
-
-                    stagedItems.Add((name, path));
-                }
-            }
-            catch (Exception exception) when (
-                exception is UnauthorizedAccessException or IOException)
-            {
-                // 任何目录读取失败都不能被当作完整空目录，否则对应项目会
-                // 整批消失后重新出现。调用方保留上一份完整快照并稍后重试。
-                return false;
-            }
-
-            foreach ((string name, string path) in stagedItems)
-            {
-                cancellationToken.ThrowIfCancellationRequested();
-                target[name] = path;
-            }
-
-            return true;
         }
 
         private void RebuildDesktopIconsAndSaveLayout()

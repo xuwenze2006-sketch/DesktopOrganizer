@@ -798,42 +798,5 @@ namespace DesktopOrganizer
                     : "解散全部自动分类并尽量恢复分类前的图标位置；手工分组不受影响";
         }
 
-        // ==================== 桌面扫描与刷新 ====================
-
-        private Dictionary<string, string> ScanDesktopItems(
-            DesktopPathSnapshot paths,
-            CancellationToken cancellationToken,
-            out bool physicalScanComplete,
-            out bool shellScanComplete)
-        {
-            var existing = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
-            if (!paths.IsAvailable)
-            {
-                physicalScanComplete = false;
-                shellScanComplete = true;
-                return existing;
-            }
-            // 公共桌面先加入；同名时用户桌面覆盖公共桌面，更符合 Explorer 的显示逻辑。
-            // 每个目录必须完整枚举成功后才提交，防止瞬时 I/O 异常产生半份快照。
-            bool commonDesktopComplete = AddDesktopPathItems(
-                paths.CommonDesktop.Path!,
-                existing,
-                cancellationToken);
-            bool userDesktopComplete = AddDesktopPathItems(
-                paths.UserDesktop.Path!,
-                existing,
-                cancellationToken);
-            physicalScanComplete = commonDesktopComplete && userDesktopComplete;
-
-            // v15 起系统回收站由独立小组件负责，不再进入普通图标、分组、
-            // 自动分类和挤压排列链路。其他 Shell 虚拟项目也不显示，因此无需
-            // 每轮刷新枚举整个桌面 Shell 命名空间。
-            shellScanComplete = true;
-
-            return existing;
-        }
-
-
-
     }
 }

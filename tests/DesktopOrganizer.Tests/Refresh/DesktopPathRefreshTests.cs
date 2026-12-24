@@ -13,6 +13,31 @@ namespace DesktopOrganizer.Tests;
 public sealed class DesktopPathRefreshTests
 {
     [STATestMethod]
+    public void Scan_UserDesktopWinsBothDisplayedNameAndPath()
+    {
+        using var fixture = new Fixture();
+        string userPath = Path.Combine(fixture.UserA, "Report.TXT");
+        File.WriteAllText(userPath, "user");
+        File.WriteAllText(Path.Combine(fixture.Common, "report.txt"), "public");
+        var scan = fixture.Scan();
+
+        Assert.IsTrue(scan.Complete);
+        Assert.AreEqual(userPath, scan.Items["report.txt"]);
+        Assert.AreEqual("Report.TXT", scan.Items.Keys.Single());
+    }
+
+    [STATestMethod]
+    public void Scan_CancellationDuringPathLookupStopsEvenWithEmptyDesktops()
+    {
+        using var source = new CancellationTokenSource();
+        using var fixture = new Fixture(beforePathRead: source.Cancel);
+        var error = Assert.ThrowsExactly<TargetInvocationException>(() =>
+            fixture.Invoke("ScanDesktopSnapshot", source.Token));
+        Assert.IsInstanceOfType<OperationCanceledException>(error.InnerException);
+        Assert.AreEqual(source.Token, ((OperationCanceledException)error.InnerException).CancellationToken);
+    }
+
+    [STATestMethod]
     public void IconType_LabelAndTooltipUseTheAcceptedFolderType()
     {
         using var fixture = new Fixture();
