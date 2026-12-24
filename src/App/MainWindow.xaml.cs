@@ -260,15 +260,9 @@ namespace DesktopOrganizer
             string DisplayName,
             string SourcePath,
             string DestinationPath,
-            string? SourceWorkspaceId,
-            string? SourceGroupId,
-            GroupInfo? SourceGroupSnapshot,
-            int SourceGroupItemIndex,
-            IconPosition? FreePosition,
-            IconPosition? AutoClassificationOriginalPosition,
             string ItemIdentity,
-            DateTime CreatedUtc,
-            string? JournalEntryId);
+            string JournalEntryId,
+            FileOperationLayoutSnapshot? Snapshot);
 
         private enum PhysicalFolderMoveResult
         {

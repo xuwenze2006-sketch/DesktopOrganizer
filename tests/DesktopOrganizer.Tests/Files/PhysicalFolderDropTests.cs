@@ -577,6 +577,97 @@ public sealed class PhysicalFolderDropTests
     }
 
     [STATestMethod]
+    [DataRow("deleted")]
+    [DataRow("inactive")]
+    [DataRow("active")]
+    public void Undo_LegacyPlacementRestoresOnlyTheSourceWorkspace(string target)
+    {
+        using var fixture = new CompletionFixture();
+        const string name = CompletionFixture.SourceName;
+        var undo = PrepareUndoCrash(fixture, FileOperationJournalState.Succeeded, 1, namedWorkspace: true);
+        string sourceId = fixture.Layout.ActiveWorkspaceId!;
+        var store = new FileOperationJournalStore(fixture.JournalPath);
+        var journal = store.Load().Journal!;
+        var snapshot = journal.Entries.First().LayoutSnapshot!;
+        snapshot.WorkspacePlacements.Clear();
+        snapshot.AutoClassificationOriginalPosition = null;
+        Assert.IsTrue(store.TrySave(journal, out string? error), error);
+        if (target != "active")
+        {
+            Assert.IsTrue(fixture.Window.TryCreateWorkspace("后来创建", out error), error);
+            if (target == "deleted")
+                Assert.IsTrue(fixture.Window.TryDeleteWorkspace(sourceId, out error), error);
+        }
+        if (target != "deleted")
+        {
+            var layout = fixture.Layout.Workspaces.Single(w => w.Id == sourceId).Layout;
+            var groups = target == "active" ? fixture.Layout.Groups : layout.Groups;
+            groups.Add(new GroupInfo { Id = "stale", ItemNames = [name], ManuallyAssignedItemNames = [name] });
+            var positions = target == "active" ? fixture.Layout.AutoClassificationOriginalPositions :
+                layout.AutoClassificationOriginalPositions;
+            positions[name] = new IconPosition { X = 991, Y = 902 };
+        }
+
+        fixture.Invoke("InitializeFileOperationJournal");
+        Assert.AreEqual(target == "active", fixture.Layout.Groups.Any(g => g.ItemNames.Contains(name)));
+        Assert.IsFalse(fixture.Layout.AutoClassificationOriginalPositions.ContainsKey(name));
+        Assert.Contains(undo.Id, fixture.Layout.ProcessedUndoLayoutEntryIds);
+        Assert.AreEqual(InboxReviewState.Deferred, fixture.Layout.InboxItems[name].ReviewState);
+        Assert.Contains("崩溃前标签", fixture.Layout.ItemTags[name]);
+        fixture.ReloadSavedLayout();
+        if (target == "deleted")
+        {
+            Assert.IsFalse(fixture.Layout.Groups.Any(g => g.ItemNames.Contains(name)));
+            Assert.IsFalse(fixture.Layout.Workspaces.Any(w => w.Id == sourceId));
+            return;
+        }
+
+        var saved = fixture.Layout.Workspaces.Single(w => w.Id == sourceId).Layout;
+        var restored = saved.Groups.Single(g => g.ItemNames.Contains(name));
+        Assert.AreEqual("nonempty", restored.Id);
+        CollectionAssert.AreEqual(new[] { "before.txt", name, "after.txt" }, restored.ItemNames);
+        Assert.Contains(name, restored.ManuallyAssignedItemNames);
+        Assert.IsFalse(saved.Groups.Any(g => g.Id != restored.Id && g.ManuallyAssignedItemNames.Contains(name)));
+        Assert.IsFalse(saved.AutoClassificationOriginalPositions.ContainsKey(name));
+    }
+
+    [STATestMethod]
+    [DataRow(true)]
+    [DataRow(false)]
+    public void Undo_ClearAutomaticGroupsOnlyAffectsTheWorkspaceBeingEdited(bool sourceIsActive)
+    {
+        using var fixture = new CompletionFixture();
+        const string name = CompletionFixture.SourceName;
+        PrepareUndoCrash(fixture, FileOperationJournalState.Succeeded, 1, namedWorkspace: true);
+        string sourceId = fixture.Layout.ActiveWorkspaceId!;
+        var store = new FileOperationJournalStore(fixture.JournalPath);
+        var journal = store.Load().Journal!;
+        var snapshot = journal.Entries.First().LayoutSnapshot!;
+        snapshot.SourceGroup!.IsAutoCategory = true;
+        snapshot.WorkspacePlacements.Single().SourceGroup!.IsAutoCategory = true;
+        Assert.IsTrue(store.TrySave(journal, out string? error), error);
+        if (!sourceIsActive)
+            Assert.IsTrue(fixture.Window.TryCreateWorkspace("复制相同分组", out error), error);
+        var group = fixture.Layout.Groups.Single();
+        group.IsAutoCategory = true;
+        fixture.Invoke("CommitClearAutoClassification", new[] { group }, new Dictionary<string, IconPosition>());
+        fixture.Invoke("InitializeFileOperationJournal");
+
+        Assert.IsFalse(fixture.Layout.Groups.Any(g => g.ItemNames.Contains(name)));
+        if (sourceIsActive)
+        {
+            Assert.IsTrue(fixture.Layout.FreeIcons.ContainsKey(name));
+            Assert.IsFalse(fixture.Layout.AutoClassificationOriginalPositions.ContainsKey(name));
+        }
+        else
+        {
+            var original = fixture.Layout.Workspaces.Single(w => w.Id == sourceId).Layout;
+            Assert.Contains(name, original.Groups.Single(g => g.Id == group.Id).ItemNames);
+            Assert.IsFalse(original.FreeIcons.ContainsKey(name));
+        }
+    }
+
+    [STATestMethod]
     [DataRow("saved")]
     [DataRow("pending")]
     [DataRow("unrelated")]

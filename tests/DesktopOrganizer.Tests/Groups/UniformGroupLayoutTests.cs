@@ -175,11 +175,8 @@ public sealed class UniformGroupLayoutTests
     {
         var group = Group("saved", 2);
         group.UseUniformTrackWidth = true;
-        const BindingFlags flags = BindingFlags.Static | BindingFlags.NonPublic;
-        object snapshot = typeof(MainWindow).GetMethod("ToJournalGroupSnapshot", flags)!
-            .Invoke(null, [group, null])!;
-        var restored = (GroupInfo)typeof(MainWindow).GetMethod("FromJournalGroupSnapshot", flags)!
-            .Invoke(null, [snapshot])!;
+        var snapshot = FileMoveUndoLayout.ToJournalGroupSnapshot(group);
+        var restored = FileMoveUndoLayout.FromJournalGroupSnapshot(snapshot)!;
         Assert.IsTrue(restored.UseUniformTrackWidth);
     }
 

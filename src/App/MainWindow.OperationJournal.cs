@@ -278,20 +278,9 @@ namespace DesktopOrganizer
             if (!FileMoveUndoReplay.IsValidMove(entry))
                 return null;
 
-            FileOperationLayoutSnapshot snapshot = entry.LayoutSnapshot ?? new();
             return new FileMoveUndoRecord(
-                Path.GetFileName(entry.SourcePath!),
-                entry.SourcePath!,
-                entry.DestinationPath!,
-                snapshot.SourceWorkspaceId,
-                snapshot.SourceGroupId,
-                FromJournalGroupSnapshot(snapshot.SourceGroup),
-                snapshot.SourceGroupItemIndex,
-                FromJournalPosition(snapshot.FreePosition),
-                FromJournalPosition(snapshot.AutoClassificationOriginalPosition),
-                entry.ExpectedIdentity!,
-                entry.CompletedUtc ?? entry.RequestedUtc,
-                entry.Id);
+                Path.GetFileName(entry.SourcePath!), entry.SourcePath!, entry.DestinationPath!,
+                entry.ExpectedIdentity!, entry.Id, entry.LayoutSnapshot);
         }
 
         private FileOperationLayoutSnapshot CreateJournalLayoutSnapshot(
@@ -299,7 +288,7 @@ namespace DesktopOrganizer
         {
             SourceWorkspaceId = null,
             SourceGroupId = pending.SourceGroupId,
-            SourceGroup = ToJournalGroupSnapshot(pending.SourceGroupSnapshot),
+            SourceGroup = FileMoveUndoLayout.ToJournalGroupSnapshot(pending.SourceGroupSnapshot),
             SourceGroupItemIndex = pending.SourceGroupItemIndex,
             FreePosition = ToJournalPosition(pending.FreePosition),
             AutoClassificationOriginalPosition = ToJournalPosition(
@@ -334,16 +323,7 @@ namespace DesktopOrganizer
             snapshot.WorkspacePlacements.Clear();
             if (!string.IsNullOrWhiteSpace(_appLayout.ActiveWorkspaceId))
             {
-                snapshot.WorkspacePlacements.Add(new FileOperationWorkspacePlacementSnapshot
-                {
-                    WorkspaceId = _appLayout.ActiveWorkspaceId,
-                    SourceGroupId = snapshot.SourceGroupId,
-                    SourceGroup = snapshot.SourceGroup,
-                    SourceGroupItemIndex = snapshot.SourceGroupItemIndex,
-                    FreePosition = snapshot.FreePosition,
-                    AutoClassificationOriginalPosition =
-                        snapshot.AutoClassificationOriginalPosition
-                });
+                snapshot.WorkspacePlacements.Add(FileMoveUndoLayout.SourcePlacement(snapshot));
             }
 
             foreach (WorkspaceProfileInfo workspace in _appLayout.Workspaces)
@@ -389,7 +369,7 @@ namespace DesktopOrganizer
             {
                 WorkspaceId = workspaceId,
                 SourceGroupId = group?.Id,
-                SourceGroup = ToJournalGroupSnapshot(group, displayName),
+                SourceGroup = FileMoveUndoLayout.ToJournalGroupSnapshot(group, displayName),
                 SourceGroupItemIndex = groupIndex,
                 FreePosition = ToJournalPosition(freePosition),
                 AutoClassificationOriginalPosition = ToJournalPosition(autoPosition)
@@ -400,303 +380,6 @@ namespace DesktopOrganizer
             position == null
                 ? null
                 : new FileOperationPositionSnapshot { X = position.X, Y = position.Y };
-
-        private static IconPosition? FromJournalPosition(FileOperationPositionSnapshot? position) =>
-            position == null ? null : new IconPosition { X = position.X, Y = position.Y };
-
-        private static FileOperationGroupSnapshot? ToJournalGroupSnapshot(
-            GroupInfo? group,
-            string? itemName = null) =>
-            group == null
-                ? null
-                : new FileOperationGroupSnapshot
-                {
-                    Id = group.Id,
-                    Name = group.Name,
-                    X = group.X,
-                    Y = group.Y,
-                    Width = group.Width,
-                    Height = group.Height,
-                    IsCollapsed = group.IsCollapsed,
-                    IsAutoCategory = group.IsAutoCategory,
-                    AutoCategoryKey = group.AutoCategoryKey,
-                    UserRuleId = group.UserRuleId,
-                    IsSizeLocked = group.IsSizeLocked,
-                    UseUniformTrackWidth = group.UseUniformTrackWidth,
-                    DesktopRole = group.DesktopRole,
-                    SortMode = group.SortMode.ToString(),
-                    ManuallyAssignedItemNames = string.IsNullOrWhiteSpace(itemName)
-                        ? group.ManuallyAssignedItemNames.ToList()
-                        : group.ManuallyAssignedItemNames
-                            .Where(name => name.Equals(itemName, StringComparison.OrdinalIgnoreCase))
-                            .ToList()
-                };
-
-        private static GroupInfo? FromJournalGroupSnapshot(FileOperationGroupSnapshot? group)
-        {
-            if (group == null)
-            {
-                return null;
-            }
-
-            _ = Enum.TryParse(group.SortMode, ignoreCase: true, out GroupSortMode sortMode);
-            return new GroupInfo
-            {
-                Id = group.Id,
-                Name = group.Name,
-                X = group.X,
-                Y = group.Y,
-                Width = group.Width,
-                Height = group.Height,
-                IsCollapsed = group.IsCollapsed,
-                IsAutoCategory = group.IsAutoCategory,
-                AutoCategoryKey = group.AutoCategoryKey,
-                UserRuleId = group.UserRuleId,
-                IsSizeLocked = group.IsSizeLocked,
-                UseUniformTrackWidth = group.UseUniformTrackWidth,
-                DesktopRole = group.DesktopRole,
-                SortMode = Enum.IsDefined(sortMode) ? sortMode : GroupSortMode.Custom,
-                ItemNames = new List<string>(),
-                ManuallyAssignedItemNames = (group.ManuallyAssignedItemNames ?? new List<string>())
-                    .Where(name => !string.IsNullOrWhiteSpace(name))
-                    .Distinct(StringComparer.OrdinalIgnoreCase)
-                    .ToList()
-            };
-        }
-
-        /// <summary>
-        /// 恢复真实移动前项目在全部命名工作区中的位置。返回 true 表示不应再应用
-        /// 顶部来源快照；currentWorkspaceRestored 仅表示当前根布局也已成功恢复。
-        /// </summary>
-        private bool RestoreWorkspacePlacementsAfterUndo(
-            FileMoveUndoRecord record,
-            out bool currentWorkspaceRestored)
-        {
-            currentWorkspaceRestored = false;
-            FileOperationLayoutSnapshot? snapshot =
-                FindOriginalMoveEntry(record.JournalEntryId)?.LayoutSnapshot;
-            if (snapshot?.WorkspacePlacements == null ||
-                snapshot.WorkspacePlacements.Count == 0)
-            {
-                // 未命名来源的顶部快照不能导入当前命名工作区，旧空列表同样适用。
-                return string.IsNullOrWhiteSpace(record.SourceWorkspaceId) &&
-                       !string.IsNullOrWhiteSpace(_appLayout.ActiveWorkspaceId);
-            }
-
-            foreach (FileOperationWorkspacePlacementSnapshot placement in
-                     snapshot.WorkspacePlacements)
-            {
-                WorkspaceProfileInfo? workspace = _appLayout.Workspaces.FirstOrDefault(candidate =>
-                    candidate.Id.Equals(
-                        placement.WorkspaceId,
-                        StringComparison.OrdinalIgnoreCase));
-                if (workspace != null)
-                {
-                    RestoreWorkspacePlacement(
-                        record.DisplayName,
-                        placement,
-                        workspace.Layout);
-                }
-            }
-
-            FileOperationWorkspacePlacementSnapshot? activePlacement =
-                snapshot.WorkspacePlacements.FirstOrDefault(placement =>
-                    placement.WorkspaceId.Equals(
-                        _appLayout.ActiveWorkspaceId,
-                        StringComparison.OrdinalIgnoreCase));
-            if (activePlacement != null)
-            {
-                RestoreCurrentWorkspacePlacement(record.DisplayName, activePlacement);
-                currentWorkspaceRestored = true;
-            }
-            // 只有来源和当前布局都未命名时，才继续用顶部快照恢复根布局。
-            return !string.IsNullOrWhiteSpace(snapshot.SourceWorkspaceId) ||
-                   !string.IsNullOrWhiteSpace(_appLayout.ActiveWorkspaceId);
-        }
-
-        private void RestoreWorkspacePlacement(
-            string displayName,
-            FileOperationWorkspacePlacementSnapshot placement,
-            WorkspaceLayoutState layout)
-        {
-            foreach (GroupInfo group in layout.Groups)
-            {
-                group.ItemNames.RemoveAll(item =>
-                    item.Equals(displayName, StringComparison.OrdinalIgnoreCase));
-                group.ManuallyAssignedItemNames.RemoveAll(item =>
-                    item.Equals(displayName, StringComparison.OrdinalIgnoreCase));
-            }
-            layout.FreeIcons.Remove(displayName);
-
-            bool canceledAutoCategory = placement.SourceGroup?.IsAutoCategory == true &&
-                !string.IsNullOrWhiteSpace(placement.SourceGroupId) &&
-                _canceledAutoCategoryGroupIds.Contains(placement.SourceGroupId);
-            GroupInfo? originalGroup = !canceledAutoCategory &&
-                                       !string.IsNullOrWhiteSpace(placement.SourceGroupId)
-                ? layout.Groups.FirstOrDefault(group =>
-                    group.Id.Equals(
-                        placement.SourceGroupId,
-                        StringComparison.OrdinalIgnoreCase))
-                : null;
-            if (originalGroup == null &&
-                placement.SourceGroup != null &&
-                !canceledAutoCategory)
-            {
-                originalGroup = FromJournalGroupSnapshot(placement.SourceGroup);
-                if (originalGroup != null)
-                {
-                    layout.Groups.Add(originalGroup);
-                }
-            }
-
-            if (originalGroup != null)
-            {
-                int restoreIndex = Math.Clamp(
-                    placement.SourceGroupItemIndex,
-                    0,
-                    originalGroup.ItemNames.Count);
-                originalGroup.ItemNames.Insert(restoreIndex, displayName);
-                if (placement.SourceGroup?.ManuallyAssignedItemNames.Contains(
-                        displayName,
-                        StringComparer.OrdinalIgnoreCase) == true &&
-                    !originalGroup.ManuallyAssignedItemNames.Contains(
-                        displayName,
-                        StringComparer.OrdinalIgnoreCase))
-                {
-                    originalGroup.ManuallyAssignedItemNames.Add(displayName);
-                }
-            }
-            else
-            {
-                IconPosition requestedPosition = FromJournalPosition(placement.FreePosition) ??
-                    FromJournalPosition(placement.AutoClassificationOriginalPosition) ??
-                    CreatePlacementFallbackPosition(placement);
-                layout.FreeIcons[displayName] = requestedPosition;
-            }
-
-            if (!canceledAutoCategory &&
-                placement.AutoClassificationOriginalPosition != null)
-            {
-                layout.AutoClassificationOriginalPositions[displayName] =
-                    FromJournalPosition(placement.AutoClassificationOriginalPosition)!;
-            }
-        }
-
-        private void RestoreCurrentWorkspacePlacement(
-            string displayName,
-            FileOperationWorkspacePlacementSnapshot placement)
-        {
-            var current = new WorkspaceLayoutState
-            {
-                Groups = _appLayout.Groups,
-                FreeIcons = _appLayout.FreeIcons,
-                AutoClassificationOriginalPositions =
-                    _appLayout.AutoClassificationOriginalPositions
-            };
-            RestoreWorkspacePlacement(
-                displayName,
-                placement,
-                current);
-
-            GroupInfo? restoredGroup = !string.IsNullOrWhiteSpace(placement.SourceGroupId)
-                ? _appLayout.Groups.FirstOrDefault(group =>
-                    group.Id.Equals(
-                        placement.SourceGroupId,
-                        StringComparison.OrdinalIgnoreCase))
-                : null;
-            if (restoredGroup != null)
-            {
-                ClampGroupToCanvas(restoredGroup);
-                return;
-            }
-
-            if (_appLayout.FreeIcons.TryGetValue(displayName, out IconPosition? position))
-            {
-                ClampIconPosition(position);
-                _appLayout.FreeIcons[displayName] = _appLayout.SnapToGrid
-                    ? FindAlignedIconPosition(displayName, position) ?? position
-                    : position;
-            }
-        }
-
-        private static IconPosition CreatePlacementFallbackPosition(
-            FileOperationWorkspacePlacementSnapshot placement)
-        {
-            FileOperationGroupSnapshot? group = placement.SourceGroup;
-            if (group == null)
-            {
-                return new IconPosition { X = GridOriginX, Y = GridOriginY };
-            }
-
-            int index = Math.Max(0, placement.SourceGroupItemIndex);
-            return new IconPosition
-            {
-                X = group.X + (index % 3) * IconCellWidth,
-                Y = group.Y + 36 + (index / 3) * IconCellHeight
-            };
-        }
-
-        private void RestoreItemMetadataAfterUndo(
-            FileMoveUndoRecord record,
-            DesktopItemIdentityInfo restoredIdentity)
-        {
-            FileOperationJournalEntry? original = FindOriginalMoveEntry(record.JournalEntryId);
-            FileOperationLayoutSnapshot? snapshot = original?.LayoutSnapshot;
-            if (snapshot == null)
-            {
-                return;
-            }
-
-            // The next scan must recognize a verified undo as the original item, not a new arrival.
-            _appLayout.ItemIdentities[record.DisplayName] = restoredIdentity;
-
-            if (snapshot.ItemTags.Count > 0)
-            {
-                _appLayout.ItemTags[record.DisplayName] = snapshot.ItemTags
-                    .Where(tag => !string.IsNullOrWhiteSpace(tag))
-                    .Select(tag => tag.Trim())
-                    .Distinct(StringComparer.OrdinalIgnoreCase)
-                    .ToList();
-            }
-            else
-            {
-                _appLayout.ItemTags.Remove(record.DisplayName);
-            }
-
-            RestoreOptionalItemTime(
-                _appLayout.ItemFirstSeenUtcTicks,
-                record.DisplayName,
-                snapshot.FirstSeenUtcTicks);
-            RestoreOptionalItemTime(
-                _appLayout.ItemLastMovedUtcTicks,
-                record.DisplayName,
-                snapshot.LastMovedUtcTicks);
-
-            if (snapshot.InboxItem != null)
-            {
-                _appLayout.InboxItems[record.DisplayName] =
-                    snapshot.InboxItem.Copy();
-            }
-            else
-            {
-                _appLayout.InboxItems.Remove(record.DisplayName);
-            }
-        }
-
-        private static void RestoreOptionalItemTime(
-            Dictionary<string, long> destination,
-            string displayName,
-            long? value)
-        {
-            if (value.HasValue)
-            {
-                destination[displayName] = value.Value;
-            }
-            else
-            {
-                destination.Remove(displayName);
-            }
-        }
 
         private void OperationCenterButton_Click(object sender, RoutedEventArgs e)
         {

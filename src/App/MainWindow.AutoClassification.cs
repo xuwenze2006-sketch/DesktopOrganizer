@@ -358,11 +358,16 @@ namespace DesktopOrganizer
             IReadOnlyCollection<GroupInfo> autoGroups,
             IReadOnlyDictionary<string, IconPosition> restoredPositions)
         {
-            _canceledAutoCategoryGroupIds.UnionWith(autoGroups.Select(group => group.Id));
-            _canceledAutoCategoryGroupIds.UnionWith(_fileMoveHistory
-                .Where(record => record.SourceGroupSnapshot?.IsAutoCategory == true)
-                .Select(record => record.SourceGroupId)
-                .OfType<string>());
+            string? workspaceId = _appLayout.ActiveWorkspaceId;
+            foreach (var group in autoGroups)
+                _canceledAutoCategoryGroupIds.Add(FileMoveUndoLayout.CancellationKey(workspaceId, group.Id));
+            foreach (var record in _fileMoveHistory)
+            {
+                if (record.Snapshot != null &&
+                    FileMoveUndoLayout.PlacementFor(record.Snapshot, workspaceId) is
+                        { SourceGroup.IsAutoCategory: true, SourceGroupId: { } id })
+                    _canceledAutoCategoryGroupIds.Add(FileMoveUndoLayout.CancellationKey(workspaceId, id));
+            }
             _appLayout.Groups.RemoveAll(group => group.IsAutoCategory);
             foreach ((string name, IconPosition position) in restoredPositions)
             {

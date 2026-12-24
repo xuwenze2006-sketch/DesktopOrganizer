@@ -1084,164 +1084,37 @@ namespace DesktopOrganizer
             }
 
             handled = true;
-            RestoreItemMetadataAfterUndo(record, restoredIdentity);
-            bool workspaceRestoreHandled = RestoreWorkspacePlacementsAfterUndo(
-                record,
-                out bool currentWorkspaceRestored);
-            if (workspaceRestoreHandled)
-            {
-                return CompleteLayoutRestoreAfterUndo(currentWorkspaceRestored);
-            }
+            if (record.Snapshot == null ||
+                !FileMoveUndoLayout.Restore(_appLayout, record.DisplayName, restoredIdentity, record.Snapshot,
+                    _canceledAutoCategoryGroupIds, CreatePlacementFallbackPosition))
+                return false;
 
-            if (!string.IsNullOrWhiteSpace(record.SourceWorkspaceId) &&
-                !string.Equals(
-                    record.SourceWorkspaceId,
-                    _appLayout.ActiveWorkspaceId,
-                    StringComparison.OrdinalIgnoreCase))
+            if (_appLayout.FreeIcons.TryGetValue(record.DisplayName, out var position))
             {
-                WorkspaceProfileInfo? sourceWorkspace = _appLayout.Workspaces.FirstOrDefault(workspace =>
-                    workspace.Id.Equals(record.SourceWorkspaceId, StringComparison.OrdinalIgnoreCase));
-                if (sourceWorkspace != null)
-                {
-                    RestoreWorkspaceSnapshotAfterUndo(record, sourceWorkspace.Layout);
-                    return CompleteLayoutRestoreAfterUndo(currentWorkspaceRestored);
-                }
+                ClampIconPosition(position);
+                if (_appLayout.SnapToGrid)
+                    _appLayout.FreeIcons[record.DisplayName] =
+                        FindAlignedIconPosition(record.DisplayName, position) ?? position;
             }
-
-            bool canceledAutoCategory = record.SourceGroupSnapshot?.IsAutoCategory == true &&
-                !string.IsNullOrWhiteSpace(record.SourceGroupId) &&
-                _canceledAutoCategoryGroupIds.Contains(record.SourceGroupId);
-            GroupInfo? originalGroup = !canceledAutoCategory && !string.IsNullOrWhiteSpace(record.SourceGroupId)
-                ? _appLayout.Groups.FirstOrDefault(group =>
-                    group.Id.Equals(record.SourceGroupId, StringComparison.OrdinalIgnoreCase))
-                : null;
-            if (originalGroup == null && record.SourceGroupSnapshot != null && !canceledAutoCategory)
+            else if (_appLayout.Groups.FirstOrDefault(group =>
+                         group.ItemNames.Contains(record.DisplayName, StringComparer.OrdinalIgnoreCase)) is { } restored)
             {
-                originalGroup = record.SourceGroupSnapshot;
-                originalGroup.ItemNames = new List<string>();
-                _appLayout.Groups.Add(originalGroup);
-                ClampGroupToCanvas(originalGroup);
+                ClampGroupToCanvas(restored);
             }
-
-            if (originalGroup != null)
-            {
-                if (!originalGroup.ItemNames.Contains(record.DisplayName, StringComparer.OrdinalIgnoreCase))
-                {
-                    int restoreIndex = Math.Clamp(
-                        record.SourceGroupItemIndex,
-                        0,
-                        originalGroup.ItemNames.Count);
-                    originalGroup.ItemNames.Insert(restoreIndex, record.DisplayName);
-                }
-                if (record.SourceGroupSnapshot?.ManuallyAssignedItemNames.Contains(
-                        record.DisplayName,
-                        StringComparer.OrdinalIgnoreCase) == true &&
-                    !originalGroup.ManuallyAssignedItemNames.Contains(
-                        record.DisplayName,
-                        StringComparer.OrdinalIgnoreCase))
-                {
-                    originalGroup.ManuallyAssignedItemNames.Add(record.DisplayName);
-                }
-                _appLayout.FreeIcons.Remove(record.DisplayName);
-            }
-            else
-            {
-                IconPosition requestedPosition = record.FreePosition != null
-                    ? ClonePosition(record.FreePosition)
-                    : record.AutoClassificationOriginalPosition != null
-                        ? ClonePosition(record.AutoClassificationOriginalPosition)
-                        : CreateUndoFallbackPosition(record);
-                ClampIconPosition(requestedPosition);
-                _appLayout.FreeIcons[record.DisplayName] = _appLayout.SnapToGrid
-                    ? FindAlignedIconPosition(record.DisplayName, requestedPosition) ?? requestedPosition
-                    : requestedPosition;
-            }
-
-            if (!canceledAutoCategory &&
-                record.AutoClassificationOriginalPosition != null &&
-                !_appLayout.AutoClassificationOriginalPositions.ContainsKey(record.DisplayName))
-            {
-                _appLayout.AutoClassificationOriginalPositions[record.DisplayName] =
-                    ClonePosition(record.AutoClassificationOriginalPosition);
-            }
-
-            return CompleteLayoutRestoreAfterUndo(currentWorkspaceRestored: true);
+            SetSmartLayoutUndoSnapshot(null);
+            return true;
         }
 
-        private bool CompleteLayoutRestoreAfterUndo(bool currentWorkspaceRestored)
+        private static IconPosition CreatePlacementFallbackPosition(
+            FileOperationWorkspacePlacementSnapshot placement)
         {
-            if (currentWorkspaceRestored)
-            {
-                SetSmartLayoutUndoSnapshot(null);
-            }
-
-            return currentWorkspaceRestored;
-        }
-
-        private void RestoreWorkspaceSnapshotAfterUndo(
-            FileMoveUndoRecord record,
-            WorkspaceLayoutState layout)
-        {
-            bool canceledAutoCategory = record.SourceGroupSnapshot?.IsAutoCategory == true &&
-                !string.IsNullOrWhiteSpace(record.SourceGroupId) &&
-                _canceledAutoCategoryGroupIds.Contains(record.SourceGroupId);
-            GroupInfo? originalGroup = !canceledAutoCategory && !string.IsNullOrWhiteSpace(record.SourceGroupId)
-                ? layout.Groups.FirstOrDefault(group =>
-                    group.Id.Equals(record.SourceGroupId, StringComparison.OrdinalIgnoreCase))
-                : null;
-            if (originalGroup == null && record.SourceGroupSnapshot != null && !canceledAutoCategory)
-            {
-                GroupInfo snapshot = CreateUndoGroupSnapshot(record.SourceGroupSnapshot)!;
-                layout.Groups.Add(snapshot);
-                originalGroup = snapshot;
-            }
-
-            if (originalGroup != null)
-            {
-                if (!originalGroup.ItemNames.Contains(record.DisplayName, StringComparer.OrdinalIgnoreCase))
-                {
-                    int restoreIndex = Math.Clamp(
-                        record.SourceGroupItemIndex,
-                        0,
-                        originalGroup.ItemNames.Count);
-                    originalGroup.ItemNames.Insert(restoreIndex, record.DisplayName);
-                }
-                if (record.SourceGroupSnapshot?.ManuallyAssignedItemNames.Contains(
-                        record.DisplayName,
-                        StringComparer.OrdinalIgnoreCase) == true &&
-                    !originalGroup.ManuallyAssignedItemNames.Contains(
-                        record.DisplayName,
-                        StringComparer.OrdinalIgnoreCase))
-                {
-                    originalGroup.ManuallyAssignedItemNames.Add(record.DisplayName);
-                }
-                layout.FreeIcons.Remove(record.DisplayName);
-            }
-            else
-            {
-                layout.FreeIcons[record.DisplayName] = record.FreePosition != null
-                    ? ClonePosition(record.FreePosition)
-                    : record.AutoClassificationOriginalPosition != null
-                        ? ClonePosition(record.AutoClassificationOriginalPosition)
-                        : CreateUndoFallbackPosition(record);
-            }
-
-            if (!canceledAutoCategory && record.AutoClassificationOriginalPosition != null)
-            {
-                layout.AutoClassificationOriginalPositions[record.DisplayName] =
-                    ClonePosition(record.AutoClassificationOriginalPosition);
-            }
-        }
-
-        private static IconPosition CreateUndoFallbackPosition(FileMoveUndoRecord record)
-        {
-            GroupInfo? group = record.SourceGroupSnapshot;
+            FileOperationGroupSnapshot? group = placement.SourceGroup;
             if (group == null)
             {
                 return new IconPosition { X = GridOriginX, Y = GridOriginY };
             }
 
-            int index = Math.Max(0, record.SourceGroupItemIndex);
+            int index = Math.Max(0, placement.SourceGroupItemIndex);
             return new IconPosition
             {
                 X = group.X + (index % 3) * IconCellWidth,

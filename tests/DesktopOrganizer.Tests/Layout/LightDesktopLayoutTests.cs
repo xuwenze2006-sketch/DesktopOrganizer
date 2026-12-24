@@ -519,10 +519,8 @@ public sealed partial class LightDesktopLayoutTests
         var workspace = WorkspaceLayoutManager.CreateAndActivate(f.Layout, "test", DateTime.UnixEpoch);
         Assert.AreEqual(DesktopZoneRole.Other, workspace.Layout.Groups.Single(g => g.Name == "文档").DesktopRole);
         GroupInfo group = f.Group("文档");
-        object journal = typeof(MainWindow).GetMethod("ToJournalGroupSnapshot", BindingFlags.NonPublic | BindingFlags.Static)!
-            .Invoke(null, [group, null])!;
-        var fromJournal = (GroupInfo)typeof(MainWindow).GetMethod("FromJournalGroupSnapshot", BindingFlags.NonPublic | BindingFlags.Static)!
-            .Invoke(null, [journal])!;
+        var journal = FileMoveUndoLayout.ToJournalGroupSnapshot(group);
+        var fromJournal = FileMoveUndoLayout.FromJournalGroupSnapshot(journal)!;
         Assert.AreEqual(group.DesktopRole, fromJournal.DesktopRole);
         f.Invoke("RestoreGroupLayoutSnapshot", snapshot);
         Assert.IsTrue(f.Layout.Groups.All(g => g.DesktopRole == DesktopZoneRole.None));
