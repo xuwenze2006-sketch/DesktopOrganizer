@@ -289,23 +289,16 @@ namespace DesktopOrganizer
             PhysicalMoveCompletion operation = completion.Operation;
             if (operation.Success && operation.DestinationPath != null)
             {
-                FileMoveUndoRecord? undoRecord = completion.JournalPersisted &&
-                    completion.JournalEntry?.State == FileOperationJournalState.Succeeded
-                        ? CreateUndoRecordFromJournalEntry(completion.JournalEntry)
-                        : null;
-                if (undoRecord != null)
-                {
-                    PushFileMoveHistory(undoRecord);
-                }
-
+                bool recorded = completion.JournalPersisted && completion.JournalEntry is { } move &&
+                    _fileMoveHistory.StatusOf(move.Id) == FileMoveUndoStatus.Candidate;
                 RemoveDesktopItemAfterPhysicalOperation(
                     pending.DisplayName,
                     pending.SourcePath);
                 _selectedItemNames.Remove(pending.DisplayName);
                 RebuildDesktopIconsAndSaveLayout();
                 StatusText.Text = FormatFileOperationStatus(
-                    undoRecord != null
-                        ? $"已将“{pending.DisplayName}”移入真实文件夹“{Path.GetFileName(pending.TargetFolderPath)}”；可完整撤销"
+                    recorded
+                        ? $"已将“{pending.DisplayName}”移入真实文件夹“{Path.GetFileName(pending.TargetFolderPath)}”，已记入撤销历史"
                         : $"已移动“{pending.DisplayName}”，但账本终态未能可靠确认；不可自动撤销，请在操作中心核对");
                 _diagnostics.Log($"MOVE success source={pending.SourcePath}, destination={operation.DestinationPath}, journalPersisted={completion.JournalPersisted}");
                 RequestDesktopRefresh(clearIconCache: false, statusMessage: null);
@@ -788,7 +781,8 @@ namespace DesktopOrganizer
 
         private bool QueueUndoLastFileMove()
         {
-            if (_fileMoveHistory.First?.Value is not FileMoveUndoRecord record)
+            if (_fileMoveHistory.Next is not { } move ||
+                CreateUndoRecordFromJournalEntry(move) is not { } record)
             {
                 UpdateUndoFileMoveButton();
                 StatusText.Text = "没有可撤销的文件移动";
@@ -872,15 +866,6 @@ namespace DesktopOrganizer
 
             ReleaseFileOperation(reservedKeys);
             UndoMoveCompletion operation = completion.Operation;
-            // 磁盘结果决定能否再次撤销。旧账本可能缺少布局快照，不能等回填时才移除历史。
-            if (operation.Kind is UndoMoveCompletionKind.Success or UndoMoveCompletionKind.DestinationMissing
-                    or UndoMoveCompletionKind.DestinationChanged)
-            {
-                if (_fileMoveHistory.First?.Value == record)
-                    _fileMoveHistory.RemoveFirst();
-                UpdateUndoFileMoveButton();
-            }
-
             if (operation.Kind == UndoMoveCompletionKind.Success)
             {
                 // A scan taken before undo can still be waiting to apply and remove the restored group item.

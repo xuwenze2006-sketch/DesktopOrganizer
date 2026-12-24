@@ -327,6 +327,105 @@ public sealed class PhysicalFolderDropTests
     }
 
     [STATestMethod]
+    [DataRow(0)]
+    [DataRow(-1)]
+    public void Undo_HistoryUsesAppendOrderDespiteClockChanges(int minuteOffset)
+    {
+        using var fixture = new CompletionFixture();
+        var first = HistoryMove(fixture, 1);
+        var last = HistoryMove(fixture, 2);
+        last.RequestedUtc = first.RequestedUtc.AddMinutes(minuteOffset);
+        last.StartedUtc = last.CompletedUtc = last.RequestedUtc;
+        LoadHistory(fixture, [first, last]);
+
+        StringAssert.Contains(fixture.Window.UndoFileMoveButton.ToolTip.ToString(), last.DisplayName);
+    }
+
+    [STATestMethod]
+    [DataRow("expired", 19)]
+    [DataRow("invalid", 20)]
+    [DataRow("reused", 18)]
+    public void Undo_HistoryLimitsValidMovesBeforeExcludingConsumedEntries(string scenario, int expected)
+    {
+        using var fixture = new CompletionFixture();
+        var entries = Enumerable.Range(1, 21).Select(i => HistoryMove(fixture, i)).ToList();
+        if (scenario == "invalid")
+            entries[^1].ResultIdentity = "unrelated";
+        else
+        {
+            if (scenario == "reused")
+                entries[^1].DestinationPath = entries[^2].DestinationPath!.ToUpperInvariant();
+            entries.Add(HistoryUndo(entries[^1]));
+        }
+
+        LoadHistory(fixture, entries);
+
+        Assert.AreEqual(expected, fixture.HistoryCount);
+    }
+
+    [STATestMethod]
+    [DataRow("conflict", false)]
+    [DataRow("reverse", false)]
+    [DataRow("unverified", false)]
+    [DataRow("DestinationMissing", false)]
+    [DataRow("DestinationChanged", false)]
+    [DataRow("SourceOccupied", true)]
+    [DataRow("canceled", true)]
+    [DataRow("interrupted", true)]
+    public void Undo_HistoryDistinguishesUnsafeAndRetryableAttempts(string scenario, bool canRetry)
+    {
+        using var fixture = new CompletionFixture();
+        var move = HistoryMove(fixture, 1);
+        var undo = HistoryUndo(move);
+        switch (scenario)
+        {
+            case "conflict": undo.ExpectedIdentity = "other"; break;
+            case "reverse": break;
+            case "canceled": undo.State = FileOperationJournalState.Canceled; break;
+            case "interrupted": undo.State = FileOperationJournalState.Interrupted; break;
+            case "unverified": undo.State = FileOperationJournalState.Uncertain; break;
+            default:
+                undo.State = FileOperationJournalState.Failed;
+                undo.ErrorCode = scenario;
+                break;
+        }
+
+        LoadHistory(fixture, scenario == "reverse" ? [undo, move] : [move, undo]);
+
+        Assert.AreEqual(canRetry, fixture.Window.UndoFileMoveButton.IsEnabled);
+        Assert.AreEqual(canRetry ? 1 : 0, fixture.HistoryCount);
+    }
+
+    private static FileOperationJournalEntry HistoryMove(CompletionFixture fixture, int index)
+    {
+        DateTime time = DateTime.UtcNow.AddMinutes(index);
+        string name = $"history-{index}.txt";
+        return new()
+        {
+            Kind = FileOperationJournalKind.MoveIntoFolder, State = FileOperationJournalState.Succeeded,
+            DisplayName = name, SourcePath = Path.Combine(fixture.DesktopPath, name),
+            DestinationPath = Path.Combine(fixture.TargetPath, name), ExpectedIdentity = $"identity-{index}",
+            RequestedUtc = time, StartedUtc = time, CompletedUtc = time
+        };
+    }
+
+    private static FileOperationJournalEntry HistoryUndo(FileOperationJournalEntry move) => new()
+    {
+        Kind = FileOperationJournalKind.UndoMove, State = FileOperationJournalState.Succeeded,
+        UndoOfEntryId = move.Id, ExpectedIdentity = move.ExpectedIdentity, DisplayName = move.DisplayName,
+        SourcePath = move.DestinationPath, DestinationPath = move.SourcePath,
+        StartedUtc = DateTime.UtcNow, CompletedUtc = DateTime.UtcNow
+    };
+
+    private static void LoadHistory(CompletionFixture fixture, List<FileOperationJournalEntry> entries)
+    {
+        var store = new FileOperationJournalStore(fixture.JournalPath);
+        Assert.IsTrue(store.TrySave(new() { Entries = entries }, out string? error), error);
+        fixture.Invoke("InitializeFileOperationJournal");
+        Assert.IsFalse(fixture.Field<bool>("_fileOperationJournalProtected"));
+    }
+
+    [STATestMethod]
     public void Undo_SuccessConsumesHistoryAfterReconstructingJournalSnapshot()
     {
         using var fixture = new CompletionFixture();
@@ -336,12 +435,12 @@ public sealed class PhysicalFolderDropTests
         fixture.DetachGroupedSource();
         fixture.Complete((_, _, _, _, _) => MessageBoxResult.OK);
         fixture.WaitForOperationsAndRefresh();
-        Assert.AreEqual(1, ((System.Collections.ICollection)fixture.Field<object>("_fileMoveHistory")).Count);
+        Assert.AreEqual(1, fixture.HistoryCount);
 
         Assert.IsTrue((bool)fixture.Invoke("QueueUndoLastFileMove")!);
         fixture.WaitForOperationsAndRefresh();
 
-        Assert.AreEqual(0, ((System.Collections.ICollection)fixture.Field<object>("_fileMoveHistory")).Count,
+        Assert.AreEqual(0, fixture.HistoryCount,
             "成功撤销必须消费相同账本ID的历史，不能再次尝试已经移回的项目。");
         Assert.AreEqual("source content", File.ReadAllText(fixture.SourcePath));
     }
@@ -400,7 +499,7 @@ public sealed class PhysicalFolderDropTests
         Assert.IsTrue((bool)fixture.Invoke("QueueUndoLastFileMove")!);
         fixture.WaitForOperationsAndRefresh();
         Assert.AreEqual("source content", File.ReadAllText(fixture.SourcePath));
-        Assert.AreEqual(0, ((System.Collections.ICollection)fixture.Field<object>("_fileMoveHistory")).Count);
+        Assert.AreEqual(0, fixture.HistoryCount);
         fixture.Invoke("InitializeFileOperationJournal");
         Assert.IsFalse((bool)fixture.Invoke("QueueUndoLastFileMove")!);
         Assert.HasCount(2, store.Load().Journal!.Entries);
@@ -1335,6 +1434,7 @@ public sealed class PhysicalFolderDropTests
         public MainWindow Window { get; }
         public AppLayoutData Layout => Field<AppLayoutData>("_appLayout");
         public string LayoutJson => JsonSerializer.Serialize(Layout);
+        public int HistoryCount => Field<FileMoveUndoHistory>("_fileMoveHistory").Candidates.Count;
         public int BackgroundWrites;
         private readonly OffscreenSource _source;
         private readonly SynchronizationContext? _previousSynchronizationContext;

@@ -21,6 +21,7 @@ namespace DesktopOrganizer
                     loaded.ErrorMessage ?? "操作账本无法安全读取。");
                 _fileOperationJournal = new FileOperationJournalData();
                 PublishFileOperationJournalSnapshot();
+                UpdateUndoFileMoveButton();
                 return;
             }
 
@@ -75,8 +76,8 @@ namespace DesktopOrganizer
                 processedUndoLayout |= ApplyUndoLayout(request);
             }
 
-            RebuildFileMoveHistoryFromJournal();
             PublishFileOperationJournalSnapshot();
+            UpdateUndoFileMoveButton();
             if (processedUndoLayout)
             {
                 SaveLayout();
@@ -207,13 +208,11 @@ namespace DesktopOrganizer
 
         private void PublishFileOperationJournalSnapshot()
         {
-            _fileOperationJournalDisplayEntries = _fileOperationJournal.Entries
-                .Select(CloneJournalEntryForDisplay)
-                .OrderByDescending(entry => entry.RequestedUtc)
-                .ToList();
+            // 在账本锁内一次替换整份视图。界面和按键不读取后台正在改写的条目。
+            _fileMoveHistory = new(_fileOperationJournal.Entries.Select(CloneJournalEntry).ToArray());
         }
 
-        private static FileOperationJournalEntry CloneJournalEntryForDisplay(
+        private static FileOperationJournalEntry CloneJournalEntry(
             FileOperationJournalEntry entry) => new()
         {
             Id = entry.Id,
@@ -232,7 +231,8 @@ namespace DesktopOrganizer
             ErrorMessage = entry.ErrorMessage,
             UndoOfEntryId = entry.UndoOfEntryId,
             UndoLayoutReplayVersion = entry.UndoLayoutReplayVersion,
-            IsAggregate = entry.IsAggregate
+            IsAggregate = entry.IsAggregate,
+            LayoutSnapshot = entry.LayoutSnapshot
         };
 
         private FileOperationJournalEntry? FindOriginalMoveEntry(string? entryId) =>
@@ -241,36 +241,6 @@ namespace DesktopOrganizer
                 : _fileOperationJournal.Entries.FirstOrDefault(entry =>
                     entry.Id.Equals(entryId, StringComparison.OrdinalIgnoreCase) &&
                     entry.Kind == FileOperationJournalKind.MoveIntoFolder);
-
-        private void RebuildFileMoveHistoryFromJournal()
-        {
-            _fileMoveHistory.Clear();
-            var successfullyUndone = new HashSet<string>(
-                _fileOperationJournal.Entries
-                    .Where(entry =>
-                        entry.Kind == FileOperationJournalKind.UndoMove &&
-                        entry.State == FileOperationJournalState.Succeeded &&
-                        !string.IsNullOrWhiteSpace(entry.UndoOfEntryId))
-                    .Select(entry => entry.UndoOfEntryId!),
-                StringComparer.OrdinalIgnoreCase);
-
-            foreach (FileOperationJournalEntry entry in _fileOperationJournal.Entries
-                         .Where(entry =>
-                             entry.Kind == FileOperationJournalKind.MoveIntoFolder &&
-                             entry.State == FileOperationJournalState.Succeeded &&
-                             !successfullyUndone.Contains(entry.Id))
-                         .OrderByDescending(entry => entry.CompletedUtc ?? entry.RequestedUtc)
-                         .Take(20)
-                         .Reverse())
-            {
-                FileMoveUndoRecord? record = CreateUndoRecordFromJournalEntry(entry);
-                if (record != null)
-                {
-                    PushFileMoveHistory(record);
-                }
-            }
-            UpdateUndoFileMoveButton();
-        }
 
         private static FileMoveUndoRecord? CreateUndoRecordFromJournalEntry(
             FileOperationJournalEntry entry)
@@ -386,9 +356,8 @@ namespace DesktopOrganizer
             var dialog = new OperationCenterWindow(
                 CreateOperationCenterJournalSnapshot,
                 () => _fileOperationJournalProtected ? _fileOperationJournalError : null,
-                () => _fileMoveHistory
-                    .Select(record => record.JournalEntryId)
-                    .OfType<string>()
+                () => _fileMoveHistory.Candidates
+                    .Select(entry => entry.Id)
                     .ToHashSet(StringComparer.OrdinalIgnoreCase));
             ConfigureModalDialogOwner(dialog);
             dialog.ShowDialog();
@@ -396,14 +365,7 @@ namespace DesktopOrganizer
 
         private FileOperationJournalData CreateOperationCenterJournalSnapshot()
         {
-            IReadOnlyList<FileOperationJournalEntry> entries =
-                _fileOperationJournalDisplayEntries;
-            return new FileOperationJournalData
-            {
-                Entries = entries
-                    .Select(CloneJournalEntryForDisplay)
-                    .ToList()
-            };
+            return new FileOperationJournalData { Entries = _fileMoveHistory.Entries.ToList() };
         }
     }
 }

@@ -328,7 +328,7 @@ namespace DesktopOrganizer
                 NativeMethods.DesktopKeyboardCommand.RenameItem =>
                     CanRouteFileClipboardShortcut() && CanRenameSelectedDesktopItem(),
                 NativeMethods.DesktopKeyboardCommand.UndoFileMove =>
-                    _fileMoveHistory.First != null && !HasPendingFileOperations,
+                    _fileMoveHistory.Next != null && !HasPendingFileOperations,
                 NativeMethods.DesktopKeyboardCommand.ClearSelection =>
                     _selectedItemNames.Count > 0 || _lightDesktopDrawerId != null,
                 NativeMethods.DesktopKeyboardCommand.SelectAllItems =>
@@ -491,25 +491,15 @@ namespace DesktopOrganizer
             };
         }
 
-        private void PushFileMoveHistory(FileMoveUndoRecord record)
-        {
-            _fileMoveHistory.AddFirst(record);
-            while (_fileMoveHistory.Count > 20)
-            {
-                _fileMoveHistory.RemoveLast();
-            }
-            UpdateUndoFileMoveButton();
-        }
-
         private void UpdateUndoFileMoveButton()
         {
-            FileMoveUndoRecord? next = _fileMoveHistory.First?.Value;
+            var next = _fileMoveHistory.Next;
             UndoFileMoveButton.IsEnabled = next != null && !HasPendingFileOperations;
             UndoFileMoveButton.Content = HasPendingFileOperations ? "处理中…" : "撤销移动";
             UndoFileMoveButton.ToolTip = HasPendingFileOperations
                 ? "真实文件移动、删除或撤销正在后台串行执行"
                 : next != null
-                    ? $"撤销：把“{next.DisplayName}”移回原位置"
+                    ? $"撤销：把“{Path.GetFileName(next.SourcePath)}”移回原位置"
                     : "当前没有可撤销的真实文件移动";
         }
 

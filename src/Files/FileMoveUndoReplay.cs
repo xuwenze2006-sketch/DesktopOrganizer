@@ -16,14 +16,16 @@ internal static class FileMoveUndoReplay
         MatchesName(move.DisplayName, move.SourcePath!);
 
     public static bool Matches(FileOperationJournalEntry undo, FileOperationJournalEntry? move) =>
-        undo is { Kind: FileOperationJournalKind.UndoMove, State: FileOperationJournalState.Succeeded } &&
-        move != null && IsValidMove(move) &&
+        undo.State == FileOperationJournalState.Succeeded && References(undo, move) &&
+        MatchesIdentity(undo.ResultIdentity, undo.ExpectedIdentity!);
+
+    public static bool References(FileOperationJournalEntry undo, FileOperationJournalEntry? move) =>
+        undo.Kind == FileOperationJournalKind.UndoMove && move != null && IsValidMove(move) &&
         string.Equals(undo.UndoOfEntryId, move.Id, StringComparison.OrdinalIgnoreCase) &&
         string.Equals(undo.SourcePath, move.DestinationPath, StringComparison.OrdinalIgnoreCase) &&
         string.Equals(undo.DestinationPath, move.SourcePath, StringComparison.OrdinalIgnoreCase) &&
         MatchesName(undo.DisplayName, move.SourcePath!) &&
-        string.Equals(undo.ExpectedIdentity, move.ExpectedIdentity, StringComparison.Ordinal) &&
-        MatchesIdentity(undo.ResultIdentity, undo.ExpectedIdentity!);
+        string.Equals(undo.ExpectedIdentity, move.ExpectedIdentity, StringComparison.Ordinal);
 
     // 兼容早期缺少显示名或结果身份的记录，不用矛盾的值覆盖原文件信息。
     private static bool MatchesName(string? name, string path) =>

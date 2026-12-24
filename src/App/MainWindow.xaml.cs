@@ -102,12 +102,10 @@ namespace DesktopOrganizer
         private readonly Dictionary<string, string> _groupVisualFingerprints = new(StringComparer.OrdinalIgnoreCase);
         private Dictionary<string, double> _groupScrollOffsets => _appLayout.GroupScrollOffsets;
         private readonly Dictionary<string, FreeIconVisualState> _freeIconVisualStates = new(StringComparer.OrdinalIgnoreCase);
-        private readonly LinkedList<FileMoveUndoRecord> _fileMoveHistory = new();
+        private volatile FileMoveUndoHistory _fileMoveHistory = new([]);
         private readonly HashSet<string> _pendingFileOperationPaths = new(StringComparer.OrdinalIgnoreCase);
         private readonly HashSet<string> _canceledAutoCategoryGroupIds = new(StringComparer.OrdinalIgnoreCase);
         private FileOperationJournalData _fileOperationJournal = new();
-        private volatile IReadOnlyList<FileOperationJournalEntry> _fileOperationJournalDisplayEntries =
-            Array.Empty<FileOperationJournalEntry>();
         private volatile bool _fileOperationJournalProtected;
         private string? _fileOperationJournalError;
         private DesktopGeometry _desktopGeometry = new([]);

@@ -361,10 +361,10 @@ namespace DesktopOrganizer
             string? workspaceId = _appLayout.ActiveWorkspaceId;
             foreach (var group in autoGroups)
                 _canceledAutoCategoryGroupIds.Add(FileMoveUndoLayout.CancellationKey(workspaceId, group.Id));
-            foreach (var record in _fileMoveHistory)
+            foreach (var move in _fileMoveHistory.Candidates)
             {
-                if (record.Snapshot != null &&
-                    FileMoveUndoLayout.PlacementFor(record.Snapshot, workspaceId) is
+                if (move.LayoutSnapshot != null &&
+                    FileMoveUndoLayout.PlacementFor(move.LayoutSnapshot, workspaceId) is
                         { SourceGroup.IsAutoCategory: true, SourceGroupId: { } id })
                     _canceledAutoCategoryGroupIds.Add(FileMoveUndoLayout.CancellationKey(workspaceId, id));
             }
