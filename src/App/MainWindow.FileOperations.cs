@@ -881,6 +881,15 @@ namespace DesktopOrganizer
 
             ReleaseFileOperation(reservedKeys);
             UndoMoveCompletion operation = completion.Operation;
+            // 磁盘结果决定能否再次撤销。旧账本可能缺少布局快照，不能等回填时才移除历史。
+            if (operation.Kind is UndoMoveCompletionKind.Success or UndoMoveCompletionKind.DestinationMissing
+                    or UndoMoveCompletionKind.DestinationChanged)
+            {
+                if (_fileMoveHistory.First?.Value == record)
+                    _fileMoveHistory.RemoveFirst();
+                UpdateUndoFileMoveButton();
+            }
+
             if (operation.Kind == UndoMoveCompletionKind.Success)
             {
                 // A scan taken before undo can still be waiting to apply and remove the restored group item.
@@ -902,11 +911,6 @@ namespace DesktopOrganizer
             RebuildDesktopIcons();
             if (operation.Kind == UndoMoveCompletionKind.DestinationMissing)
             {
-                if (_fileMoveHistory.First?.Value == record)
-                {
-                    _fileMoveHistory.RemoveFirst();
-                }
-                UpdateUndoFileMoveButton();
                 StatusText.Text = FormatFileOperationStatus("撤销失败：移动后的项目已不存在");
                 _diagnostics.Log($"UNDO_MOVE missing destination={record.DestinationPath}");
                 return;
@@ -914,11 +918,6 @@ namespace DesktopOrganizer
 
             if (operation.Kind == UndoMoveCompletionKind.DestinationChanged)
             {
-                if (_fileMoveHistory.First?.Value == record)
-                {
-                    _fileMoveHistory.RemoveFirst();
-                }
-                UpdateUndoFileMoveButton();
                 StatusText.Text = FormatFileOperationStatus("撤销失败：移动后的项目已被替换");
                 _diagnostics.Log($"UNDO_MOVE identity changed destination={record.DestinationPath}");
                 return;
@@ -1073,14 +1072,6 @@ namespace DesktopOrganizer
         private bool RestoreLayoutAfterUndoCore(FileMoveUndoRecord record, out bool handled)
         {
             handled = false;
-            if (_fileMoveHistory.First?.Value is FileMoveUndoRecord first &&
-                (first == record ||
-                 (!string.IsNullOrWhiteSpace(record.JournalEntryId) &&
-                  string.Equals(first.JournalEntryId, record.JournalEntryId, StringComparison.OrdinalIgnoreCase))))
-            {
-                _fileMoveHistory.RemoveFirst();
-            }
-            UpdateUndoFileMoveButton();
             DesktopItemIdentityInfo restoredIdentity = CreateDesktopItemIdentity(
                 record.SourcePath, out FileAttributes? knownAttributes);
             if (!knownAttributes.HasValue || string.IsNullOrWhiteSpace(restoredIdentity.FileId) ||

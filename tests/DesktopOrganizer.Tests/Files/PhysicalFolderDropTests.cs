@@ -347,6 +347,67 @@ public sealed class PhysicalFolderDropTests
     }
 
     [STATestMethod]
+    [DataRow(false)]
+    [DataRow(true)]
+    public void Undo_RenamingAnotherItemAtSourceCannotRedirectTheMove(bool reloadJournal)
+    {
+        using var fixture = new CompletionFixture();
+        const string name = CompletionFixture.SourceName;
+        fixture.PrepareGroupedDrag();
+        fixture.Invoke("ResetAllInteractionState", true);
+        fixture.Synchronize();
+        fixture.Layout.ItemTags[name] = ["原文件"];
+        fixture.Layout.Groups.Single().ManuallyAssignedItemNames.Add(name);
+        fixture.DetachGroupedSource();
+        fixture.Complete((_, _, _, _, _) => MessageBoxResult.OK);
+        fixture.WaitForOperationsAndRefresh();
+
+        File.WriteAllText(fixture.SourcePath, "another item");
+        fixture.Synchronize();
+        string renamed = Path.Combine(fixture.DesktopPath, "replacement.txt");
+        File.Move(fixture.SourcePath, renamed);
+        fixture.Synchronize();
+        string movedAside = Path.Combine(fixture.Root, "kept.txt");
+        File.Move(renamed, movedAside);
+        fixture.Synchronize();
+        if (reloadJournal) fixture.Invoke("InitializeFileOperationJournal");
+
+        Assert.IsTrue((bool)fixture.Invoke("QueueUndoLastFileMove")!);
+        fixture.WaitForOperationsAndRefresh();
+        var undo = fixture.Field<FileOperationJournalData>("_fileOperationJournal").Entries.Last();
+        Assert.AreEqual(fixture.SourcePath, undo.DestinationPath);
+        Assert.AreEqual("source content", File.ReadAllText(fixture.SourcePath));
+        Assert.AreEqual("another item", File.ReadAllText(movedAside));
+        Assert.IsFalse(File.Exists(renamed));
+        CollectionAssert.AreEqual(new[] { "原文件" }, fixture.Layout.ItemTags[name]);
+        Assert.Contains(name, fixture.Layout.Groups.Single().ManuallyAssignedItemNames);
+        Assert.Contains(undo.Id, fixture.Layout.ProcessedUndoLayoutEntryIds);
+    }
+
+    [STATestMethod]
+    public void Undo_LegacyMoveWithoutLayoutStillConsumesHistoryOnce()
+    {
+        using var fixture = new CompletionFixture();
+        fixture.PrepareGroupedDrag();
+        fixture.Complete((_, _, _, _, _) => MessageBoxResult.OK);
+        fixture.WaitForOperationsAndRefresh();
+        var store = new FileOperationJournalStore(fixture.JournalPath);
+        var journal = store.Load().Journal!;
+        journal.Entries.Single().LayoutSnapshot = null;
+        Assert.IsTrue(store.TrySave(journal, out string? error), error);
+        fixture.Invoke("InitializeFileOperationJournal");
+
+        Assert.IsTrue((bool)fixture.Invoke("QueueUndoLastFileMove")!);
+        fixture.WaitForOperationsAndRefresh();
+        Assert.AreEqual("source content", File.ReadAllText(fixture.SourcePath));
+        Assert.AreEqual(0, ((System.Collections.ICollection)fixture.Field<object>("_fileMoveHistory")).Count);
+        fixture.Invoke("InitializeFileOperationJournal");
+        Assert.IsFalse((bool)fixture.Invoke("QueueUndoLastFileMove")!);
+        Assert.HasCount(2, store.Load().Journal!.Entries);
+        Assert.IsFalse(fixture.Layout.Groups.Single().ItemNames.Contains(CompletionFixture.SourceName));
+    }
+
+    [STATestMethod]
     public void Undo_StartupReplaysSucceededJournalWhenCrashPrecededLayoutSave()
     {
         using var fixture = new CompletionFixture();

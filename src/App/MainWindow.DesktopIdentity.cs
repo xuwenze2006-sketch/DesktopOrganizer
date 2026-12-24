@@ -458,7 +458,7 @@ namespace DesktopOrganizer
 
             _pushPreviewDraggedName = TransformSingleName(_pushPreviewDraggedName, renameMap, targetNames);
             _pushPreviewTargetName = TransformSingleName(_pushPreviewTargetName, renameMap, targetNames);
-            UpdateFileMoveHistoryAfterRenames(renames, renameMap, targetNames);
+            // 移动历史记录账本中的原始路径。桌面上后来占用同名路径的项目改名不能改写撤销目标。
 
             // 保留逐条诊断，一批改名只打开一次日志文件。
             _diagnostics.LogBatch(renames.Select(rename =>
@@ -530,56 +530,6 @@ namespace DesktopOrganizer
             }
 
             return targetNames.Contains(name) ? null : name;
-        }
-
-        private void UpdateFileMoveHistoryAfterRenames(
-            IReadOnlyCollection<DesktopItemRenameCandidate> renames,
-            IReadOnlyDictionary<string, DesktopItemRenameCandidate> renameMap,
-            IReadOnlySet<string> targetNames)
-        {
-            for (LinkedListNode<FileMoveUndoRecord>? node = _fileMoveHistory.First;
-                 node != null;
-                 node = node.Next)
-            {
-                FileMoveUndoRecord record = node.Value;
-                string displayName = TransformSingleName(record.DisplayName, renameMap, targetNames)
-                    ?? record.DisplayName;
-                string sourcePath = TransformPath(record.SourcePath, renames);
-                string destinationPath = TransformPath(record.DestinationPath, renames);
-
-                if (record.SourceGroupSnapshot != null)
-                {
-                    record.SourceGroupSnapshot.ItemNames = TransformNameList(
-                        record.SourceGroupSnapshot.ItemNames,
-                        renameMap,
-                        targetNames);
-                    record.SourceGroupSnapshot.ManuallyAssignedItemNames = TransformNameList(
-                        record.SourceGroupSnapshot.ManuallyAssignedItemNames,
-                        renameMap,
-                        targetNames);
-                }
-
-                if (!displayName.Equals(record.DisplayName, StringComparison.Ordinal) ||
-                    !sourcePath.Equals(record.SourcePath, StringComparison.Ordinal) ||
-                    !destinationPath.Equals(record.DestinationPath, StringComparison.Ordinal))
-                {
-                    node.Value = record with
-                    {
-                        DisplayName = displayName,
-                        SourcePath = sourcePath,
-                        DestinationPath = destinationPath
-                    };
-                }
-            }
-        }
-
-        private static string TransformPath(
-            string path,
-            IReadOnlyCollection<DesktopItemRenameCandidate> renames)
-        {
-            DesktopItemRenameCandidate? rename = renames.FirstOrDefault(candidate =>
-                PathsEqual(path, candidate.OldFullPath));
-            return rename?.NewFullPath ?? path;
         }
 
         private static bool ShellIdentityMatches(
