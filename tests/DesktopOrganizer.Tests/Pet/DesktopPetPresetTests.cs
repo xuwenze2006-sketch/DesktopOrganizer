@@ -179,11 +179,7 @@ public sealed class DesktopPetPresetTests
                 }
                 var bitmap = new RenderTargetBitmap((int)size.Width, (int)size.Height, 96, 96, PixelFormats.Pbgra32);
                 bitmap.Render(picker);
-                string dir = Path.Combine(TestProjectFiles.Root, "artifacts", "material-library-qa");
-                Directory.CreateDirectory(dir);
-                var encoder = new PngBitmapEncoder(); encoder.Frames.Add(BitmapFrame.Create(bitmap));
-                using var output = File.Create(Path.Combine(dir, size.Width > 500 ? "presets-wide.png" : "presets-narrow.png"));
-                encoder.Save(output);
+                PetLibraryTestEnvironment.SavePickerPreview(bitmap, size.Width > 500 ? "presets-wide.png" : "presets-narrow.png");
             }
             using var locked = new FileStream(Path.Combine(f.Root, "library.json"), FileMode.Open, FileAccess.Read, FileShare.Read);
             Assert.IsFalse(picker.TrySavePreset("保存失败"));

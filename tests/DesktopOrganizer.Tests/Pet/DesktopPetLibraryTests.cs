@@ -521,11 +521,8 @@ public sealed class DesktopPetLibraryTests
         picker.Measure(new Size(920, 690)); picker.Arrange(new Rect(0, 0, 920, 690)); picker.UpdateLayout();
         Assert.AreEqual(Visibility.Visible, picker.CompositionPanel.Visibility);
         Assert.IsTrue(picker.PreviewStage.ActualWidth > 0);
-        string directory = Path.Combine(TestProjectFiles.Root, "artifacts", "material-library-qa");
-        Directory.CreateDirectory(directory);
         var bitmap = new RenderTargetBitmap(920, 690, 96, 96, PixelFormats.Pbgra32); bitmap.Render(picker);
-        var encoder = new PngBitmapEncoder(); encoder.Frames.Add(BitmapFrame.Create(bitmap));
-        using (var output = File.Create(Path.Combine(directory, "picker.png"))) encoder.Save(output);
+        PetLibraryTestEnvironment.SavePickerPreview(bitmap, "picker.png");
         picker.Measure(new Size(410, 360)); picker.Arrange(new Rect(0, 0, 410, 360)); picker.UpdateLayout();
         Assert.AreEqual(Visibility.Collapsed, picker.CompositionPanel.Visibility);
         Assert.IsTrue(picker.ApplyButton.TranslatePoint(new Point(0, picker.ApplyButton.ActualHeight), picker).Y <= 360);
@@ -539,8 +536,7 @@ public sealed class DesktopPetLibraryTests
         var restorePoint = picker.ResetPlacementButton.TranslatePoint(new Point(0, 0), picker.CompositionScroll);
         Assert.IsTrue(restorePoint.Y >= 0 && restorePoint.Y < picker.CompositionScroll.ActualHeight);
         var narrow = new RenderTargetBitmap(410, 360, 96, 96, PixelFormats.Pbgra32); narrow.Render(picker);
-        var narrowEncoder = new PngBitmapEncoder(); narrowEncoder.Frames.Add(BitmapFrame.Create(narrow));
-        using (var output = File.Create(Path.Combine(directory, "picker-narrow.png"))) narrowEncoder.Save(output);
+        PetLibraryTestEnvironment.SavePickerPreview(narrow, "picker-narrow.png");
         picker.Measure(new Size(920, 360)); picker.Arrange(new Rect(0, 0, 920, 360)); picker.UpdateLayout();
         Assert.IsTrue(picker.CompositionScroll.ScrollableHeight > 0, "宽而矮的窗口必须能滚到参数和重置入口。");
         picker.CompositionScroll.ScrollToBottom(); picker.UpdateLayout();
@@ -759,10 +755,7 @@ public sealed class DesktopPetLibraryTests
             var top = restore.TranslatePoint(new Point(0, 0), scroll);
             Assert.IsTrue(top.Y >= 0 && top.Y + restore.ActualHeight <= scroll.ActualHeight);
             var image = new RenderTargetBitmap(410, 360, 96, 96, PixelFormats.Pbgra32); image.Render(picker);
-            var encoder = new PngBitmapEncoder(); encoder.Frames.Add(BitmapFrame.Create(image));
-            string directory = Path.Combine(TestProjectFiles.Root, "artifacts", "material-library-qa");
-            Directory.CreateDirectory(directory);
-            using (var output = File.Create(Path.Combine(directory, "picker-hidden.png"))) encoder.Save(output);
+            PetLibraryTestEnvironment.SavePickerPreview(image, "picker-hidden.png");
             restore.RaiseEvent(new RoutedEventArgs(System.Windows.Controls.Primitives.ButtonBase.ClickEvent));
             Assert.IsFalse(library.IsRemoved("vpet"));
             Assert.IsTrue(library.IsRemoved("pink-haired"));

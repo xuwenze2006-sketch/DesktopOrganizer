@@ -16,6 +16,7 @@
 | 根目录及测试项目中的 `bin/`、`obj/` | 常规编译输出与中间文件，可清理 |
 | `artifacts/build/` | 独立构建复用此目录。默认只清理直属的 `bin/`、`obj/`，旧任务需单独点名 |
 | `artifacts/backup-index.csv` | 本地备份和交付归档的查询表，可重新生成 |
+| `artifacts/test-runs/<运行 ID>/` | 本次测试的诊断、隔离素材库和编码样本。成功后自动清理，异常时保留 |
 | `artifacts/test-results/`、其他 `*-test-results/` | 测试结果和覆盖率证据，日常缓存清理保留；CI 会更新自己的 `test-results/` |
 | `artifacts/publish/`、`artifacts/` 根目录中的发布 ZIP 与 SHA-256 文件 | CI 发布产物；CI 会更新指定平台产物，日常缓存清理保留 |
 | `release/` | 本地发布及历史预览程序，可能正被使用，保留路径与内容 |
@@ -70,6 +71,10 @@ $entries | Export-Csv -LiteralPath artifacts/backup-index.csv -NoTypeInformation
 历史验证目录可以只保留原 ZIP、清单、版本和验证记录。若需要重新查看解包内容，先对照同目录的 `SHA256SUMS.txt` 核验 ZIP，再用 `Expand-Archive -LiteralPath <ZIP路径> -DestinationPath <全新目录>` 解压。按 `package-manifest.json` 核对相对路径、长度和 SHA-256，避免覆盖正在使用的 `release/` 或任何用户数据。
 
 ## 临时验证输出
+
+每个测试进程使用独立的 `artifacts/test-runs/<运行 ID>/`。所有已记录用例都成功时，测试收尾只清理本次目录内的日期日志、`library.json`、`alpha.gif` 和 `alpha.png`。遇到失败、没有结果、链接或陌生文件时保留目录。进程意外中止、文件被占用也可能留下现场。排查失败时可按修改时间查找对应目录。历史 `test-diagnostics/`、`test-pet-library/`、手工导出和测试报告不参与清理。
+
+桌宠作坊的布局测试默认在内存中渲染。需要导出五张预览图时，把当前进程的环境变量 `DESKTOPORGANIZER_MATERIAL_QA_DIR` 指向新的验证目录，再运行 `DesktopPetLibraryTests` 和 `DesktopPetPresetTests`。导出会写入固定文件名，完成后恢复变量原值。
 
 本地维护需要保存完整回归证据时，可在默认测试命令追加 `--logger "console;verbosity=normal"`，将全部终端输出保存到本次独立验证目录的日志，保留逐项结果和最终统计。需要按用例自动解析的定向回归再保存 TRX，避免每轮全量回归重复生成较大的 XML 元数据。验收仍核对实际测试总数、通过/失败/跳过统计，以及本次源码和被测程序集；日志格式不减少测试范围。已有 TRX、日志和交付记录保留原路径，不转存覆盖或删除。
 

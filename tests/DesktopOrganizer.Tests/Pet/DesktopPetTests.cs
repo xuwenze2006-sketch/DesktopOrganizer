@@ -1414,9 +1414,9 @@ public sealed class DesktopPetTests
         var pixels = new byte[4 * 4 * 4];
         pixels[5 * 4 + 2] = 255; pixels[5 * 4 + 3] = 255;
         var image = BitmapSource.Create(4, 4, 96, 96, PixelFormats.Bgra32, null, pixels, 16);
-        string folder = "artifacts/pet-motion-qa/transparent-encoder-test";
+        string folder = PetLibraryTestEnvironment.RunDirectory;
         SaveFallPreview([(image, 70), (image, 130)], "alpha", folder);
-        var gif = new GifBitmapDecoder(new Uri(Path.Combine(TestProjectFiles.Root, folder, "alpha.gif")),
+        var gif = new GifBitmapDecoder(new Uri(Path.Combine(folder, "alpha.gif")),
             BitmapCreateOptions.PreservePixelFormat, BitmapCacheOption.OnLoad);
         foreach (var frame in gif.Frames)
         {
@@ -1424,7 +1424,8 @@ public sealed class DesktopPetTests
             Assert.AreEqual(0, decoded[3], "透明角落不能被预览底色填满。");
             Assert.AreEqual(255, decoded[5 * 4 + 3], "去掉底色不能同时抹掉角色。");
         }
-        var contact = BitmapFrame.Create(new Uri(Path.Combine(TestProjectFiles.Root, folder, "alpha.png")));
+        var contact = BitmapFrame.Create(new Uri(Path.Combine(folder, "alpha.png")),
+            BitmapCreateOptions.PreservePixelFormat, BitmapCacheOption.OnLoad);
         Assert.AreEqual(0, BgraPixels(contact)[^1], "联系表未占用格子应透明，不能出现白块。");
     }
 

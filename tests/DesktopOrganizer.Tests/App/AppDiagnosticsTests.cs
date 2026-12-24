@@ -12,8 +12,9 @@ public sealed class AppDiagnosticsTests
     public void DefaultDiagnostics_TestProcessKeepsAllLogEntriesInIsolatedDirectory()
     {
         var diagnostics = new AppDiagnostics();
+        Assert.AreEqual(PetLibraryTestEnvironment.RunDirectory, diagnostics.LogDirectory);
         string isolatedRoot = Path.GetFullPath(Path.Combine(TestProjectFiles.Root,
-            "artifacts", "test-diagnostics")) + Path.DirectorySeparatorChar;
+            "artifacts", "test-runs")) + Path.DirectorySeparatorChar;
         Assert.IsTrue(Path.GetFullPath(diagnostics.LogDirectory).StartsWith(
             isolatedRoot, StringComparison.OrdinalIgnoreCase),
             "默认诊断必须在测试入口初始化的隔离目录中，不能向用户运行日志写入测试记录。");
