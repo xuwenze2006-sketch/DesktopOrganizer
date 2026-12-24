@@ -6,6 +6,28 @@ namespace DesktopOrganizer
         // 默认关闭，仅由显式测量入口启用；每次调用捕获本轮 recorder。
         internal DesktopRefreshPerformanceRecorder? RefreshPerformanceRecorder { get; set; }
 
+        // 仅核对撤销回填后的第一次可靠扫描。普通保存替换文件时沿用原有空间布局规则。
+        private readonly Dictionary<string, DesktopItemIdentityInfo> _undoItemsAwaitingScan =
+            new(StringComparer.OrdinalIgnoreCase);
+
+        private void CheckRestoredPlacements(DesktopScanSnapshot snapshot,
+            IReadOnlyDictionary<string, DesktopItemIdentityInfo> previous, IReadOnlySet<string> newNames)
+        {
+            foreach (var (name, restored) in _undoItemsAwaitingScan)
+            {
+                if (!newNames.Contains(name) || !previous.TryGetValue(name, out var prior) ||
+                    !PhysicalIdentityMatches(prior, restored) ||
+                    !snapshot.Identities.TryGetValue(name, out var current) ||
+                    string.IsNullOrWhiteSpace(current.FileId) ||
+                    string.Equals(current.FileId, restored.FileId, StringComparison.OrdinalIgnoreCase) ||
+                    !PathsEqual(current.LastKnownPath, restored.LastKnownPath))
+                    continue;
+
+                WorkspaceLayoutManager.RemoveItemPlacements(_appLayout, name);
+            }
+            _undoItemsAwaitingScan.Clear();
+        }
+
         private DesktopScanSnapshot ScanDesktopSnapshot(CancellationToken cancellationToken)
         {
             cancellationToken.ThrowIfCancellationRequested();
@@ -938,7 +960,7 @@ namespace DesktopOrganizer
                     }
 
                     uiMeasurement?.Next("compare");
-                    bool snapshotChanged = !_desktopSnapshotInitialized ||
+                    bool snapshotChanged = !_desktopSnapshotInitialized || _undoItemsAwaitingScan.Count != 0 ||
                         !DesktopSnapshotMatches(
                             _desktopItems,
                             _desktopCategories,
@@ -1007,6 +1029,8 @@ namespace DesktopOrganizer
                         previousIdentities,
                         snapshot.Identities,
                         confirmedRenames);
+                    if (_undoItemsAwaitingScan.Count != 0)
+                        CheckRestoredPlacements(snapshot, previousIdentities, newItemNames);
                     _groupRangeSelectionAnchor = ReconcileSelectionForNewDesktopItems(
                         _selectedItemNames,
                         _groupRangeSelectionAnchor,

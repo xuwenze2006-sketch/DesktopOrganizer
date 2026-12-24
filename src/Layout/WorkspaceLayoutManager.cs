@@ -181,21 +181,32 @@ namespace DesktopOrganizer
             return true;
         }
 
+        public static void RemoveItemPlacements(AppLayoutData layout, string name)
+        {
+            RemovePlacement(layout.Groups, layout.FreeIcons, layout.AutoClassificationOriginalPositions, name);
+            RemoveItemFromSnapshots(layout, name);
+        }
+
         public static void RemoveItemFromSnapshots(AppLayoutData layout, string displayName)
         {
             ArgumentNullException.ThrowIfNull(layout);
-            foreach (WorkspaceProfileInfo workspace in layout.Workspaces)
+            foreach (var workspace in layout.Workspaces)
+                RemovePlacement(workspace.Layout, displayName);
+        }
+
+        public static void RemovePlacement(WorkspaceLayoutState layout, string name) =>
+            RemovePlacement(layout.Groups, layout.FreeIcons, layout.AutoClassificationOriginalPositions, name);
+
+        private static void RemovePlacement(List<GroupInfo> groups,
+            Dictionary<string, IconPosition> free, Dictionary<string, IconPosition> auto, string name)
+        {
+            foreach (var group in groups)
             {
-                foreach (GroupInfo group in workspace.Layout.Groups)
-                {
-                    group.ItemNames.RemoveAll(item =>
-                        item.Equals(displayName, StringComparison.OrdinalIgnoreCase));
-                    group.ManuallyAssignedItemNames.RemoveAll(item =>
-                        item.Equals(displayName, StringComparison.OrdinalIgnoreCase));
-                }
-                workspace.Layout.FreeIcons.Remove(displayName);
-                workspace.Layout.AutoClassificationOriginalPositions.Remove(displayName);
+                group.ItemNames.RemoveAll(item => item.Equals(name, StringComparison.OrdinalIgnoreCase));
+                group.ManuallyAssignedItemNames.RemoveAll(item => item.Equals(name, StringComparison.OrdinalIgnoreCase));
             }
+            free.Remove(name);
+            auto.Remove(name);
         }
 
         public static IReadOnlyList<WorkspacePreview> GetPreviews(AppLayoutData layout) =>

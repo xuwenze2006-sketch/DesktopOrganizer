@@ -235,7 +235,7 @@ public sealed class DesktopIdentityContinuityTests
         Assert.IsTrue(fixture.Scan().Items.ContainsKey(name));
     }
 
-    private sealed class IdentityReadGap : IDisposable
+    internal sealed class IdentityReadGap : IDisposable
     {
         private readonly SafeFileHandle _handle;
 

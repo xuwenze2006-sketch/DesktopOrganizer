@@ -1139,7 +1139,65 @@ public sealed class PhysicalFolderDropTests
     }
 
     [STATestMethod]
+    [DataRow("replace")]
+    [DataRow("unreadable")]
+    [DataRow("rename")]
+    [DataRow("ordinary-save")]
+    public void Undo_FirstScanChecksRestoredPlacementOnlyOnce(string change)
+    {
+        using var fixture = new CompletionFixture();
+        const string name = CompletionFixture.SourceName;
+        var undo = PrepareUndoCrash(fixture, FileOperationJournalState.Succeeded, 1, namedWorkspace: true);
+        fixture.Invoke("InitializeFileOperationJournal");
+        AssertCrashUndoOrganizationRestored(fixture);
+        if (change == "ordinary-save")
+        {
+            fixture.Synchronize();
+            AssertCrashUndoOrganizationRestored(fixture);
+        }
+
+        if (change == "unreadable")
+        {
+            using var held = new DesktopIdentityContinuityTests.IdentityReadGap(fixture.SourcePath);
+            Assert.IsFalse(NativeMethods.TryGetFileIdentity(fixture.SourcePath, out _));
+            fixture.Synchronize();
+            Assert.IsTrue(fixture.Field<bool>("_desktopScanUnavailable"));
+            Assert.Contains(name, fixture.Layout.Groups.Single().ManuallyAssignedItemNames);
+        }
+
+        bool rename = change == "rename";
+        string next = rename ? "renamed.txt" : name;
+        string original = rename ? Path.Combine(fixture.DesktopPath, next) : Path.Combine(fixture.Root, "original.txt");
+        File.Move(fixture.SourcePath, original);
+        File.WriteAllText(fixture.SourcePath, "new content");
+        fixture.Synchronize();
+        fixture.PersistLayout();
+        fixture.ReloadSavedLayout();
+        Assert.Contains(undo.Id, fixture.Layout.ProcessedUndoLayoutEntryIds);
+        Assert.AreEqual("source content", File.ReadAllText(original));
+        Assert.AreEqual("new content", File.ReadAllText(fixture.SourcePath));
+        Assert.IsFalse(fixture.Layout.ItemTags.ContainsKey(name));
+        Assert.AreEqual(InboxReviewState.Pending, fixture.Layout.InboxItems[name].ReviewState);
+        if (change is "replace" or "unreadable")
+        {
+            AssertReplacementHasNoRestoredPlacement(fixture, beforeRefresh: false);
+            return;
+        }
+
+        // 首次核验之后沿用既有空间布局规则。重命名时，旧位置跟随原文件。
+        var group = fixture.Layout.Groups.Single(g => g.Id == "nonempty");
+        CollectionAssert.AreEqual(new[] { "before.txt", next, "after.txt" }, group.ItemNames);
+        Assert.Contains(next, group.ManuallyAssignedItemNames);
+        if (rename)
+        {
+            Assert.Contains("崩溃前标签", fixture.Layout.ItemTags[next]);
+            Assert.AreEqual(InboxReviewState.Deferred, fixture.Layout.InboxItems[next].ReviewState);
+        }
+    }
+
+    [STATestMethod]
     [DataRow(false, false)]
+    [DataRow(false, true)]
     [DataRow(true, false)]
     [DataRow(true, true)]
     public void Undo_ReplacementCannotInheritRestoredMetadata(bool replaceBeforeUiCompletion, bool namedWorkspaces)
@@ -1237,8 +1295,7 @@ public sealed class PhysicalFolderDropTests
         Assert.IsFalse(fixture.Layout.ItemLastMovedUtcTicks.ContainsKey(name));
         Assert.AreEqual(InboxReviewState.Pending, fixture.Layout.InboxItems[name].ReviewState);
         Assert.IsTrue(fixture.Layout.InboxItems[name].DetectedUtc > detected);
-        if (replaceBeforeUiCompletion)
-            AssertReplacementHasNoRestoredPlacement(fixture, beforeRefresh: false);
+        AssertReplacementHasNoRestoredPlacement(fixture, beforeRefresh: false);
     }
 
     private static void AssertReplacementHasNoRestoredPlacement(CompletionFixture fixture, bool beforeRefresh)

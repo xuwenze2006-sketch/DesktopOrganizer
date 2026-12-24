@@ -60,13 +60,7 @@ internal static class FileMoveUndoLayout
         FileOperationWorkspacePlacementSnapshot placement, IReadOnlySet<string> canceledGroups,
         Func<FileOperationWorkspacePlacementSnapshot, IconPosition> fallback)
     {
-        foreach (var group in layout.Groups)
-        {
-            group.ItemNames.RemoveAll(item => item.Equals(name, StringComparison.OrdinalIgnoreCase));
-            group.ManuallyAssignedItemNames.RemoveAll(item => item.Equals(name, StringComparison.OrdinalIgnoreCase));
-        }
-        layout.FreeIcons.Remove(name);
-        layout.AutoClassificationOriginalPositions.Remove(name);
+        WorkspaceLayoutManager.RemovePlacement(layout, name);
 
         var source = placement.SourceGroup;
         string? id = placement.SourceGroupId;

@@ -137,21 +137,12 @@ namespace DesktopOrganizer
             string displayName,
             string fullPath)
         {
-            foreach (GroupInfo layoutGroup in _appLayout.Groups)
-            {
-                layoutGroup.ItemNames.RemoveAll(item =>
-                    item.Equals(displayName, StringComparison.OrdinalIgnoreCase));
-                layoutGroup.ManuallyAssignedItemNames.RemoveAll(item =>
-                    item.Equals(displayName, StringComparison.OrdinalIgnoreCase));
-            }
-
-            _appLayout.FreeIcons.Remove(displayName);
-            _appLayout.AutoClassificationOriginalPositions.Remove(displayName);
+            _undoItemsAwaitingScan.Remove(displayName);
+            WorkspaceLayoutManager.RemoveItemPlacements(_appLayout, displayName);
             _appLayout.InboxItems.Remove(displayName);
             _appLayout.ItemTags.Remove(displayName);
             _appLayout.ItemFirstSeenUtcTicks.Remove(displayName);
             _appLayout.ItemLastMovedUtcTicks.Remove(displayName);
-            WorkspaceLayoutManager.RemoveItemFromSnapshots(_appLayout, displayName);
             _desktopItems.Remove(displayName);
             _desktopCategories.Remove(displayName);
             InvalidateIconCacheLocations([fullPath]);
@@ -1084,8 +1075,10 @@ namespace DesktopOrganizer
             }
 
             handled = true;
-            if (record.Snapshot == null ||
-                !FileMoveUndoLayout.Restore(_appLayout, record.DisplayName, restoredIdentity, record.Snapshot,
+            if (record.Snapshot == null)
+                return false;
+            _undoItemsAwaitingScan[record.DisplayName] = restoredIdentity;
+            if (!FileMoveUndoLayout.Restore(_appLayout, record.DisplayName, restoredIdentity, record.Snapshot,
                     _canceledAutoCategoryGroupIds, CreatePlacementFallbackPosition))
                 return false;
 
