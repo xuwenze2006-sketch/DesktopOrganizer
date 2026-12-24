@@ -7,7 +7,11 @@ internal sealed class FolderPortalNavigationHistory
     internal sealed class Visit(string relativePath)
     {
         public string RelativePath { get; } = relativePath;
-        public string? SelectedEntryPath { get; set; }
+        public PortalDirectoryEntry? SelectedEntry { get; set; }
+
+        public string? RestoreSelection(PortalReadResult result) =>
+            SelectedEntry is { } selected && SamePath(result.CurrentRelativePath, RelativePath)
+                ? result.Entries.FirstOrDefault(selected.IsSameItem)?.FullPath : null;
     }
 
     private readonly List<Visit> _visits = [];
@@ -21,16 +25,14 @@ internal sealed class FolderPortalNavigationHistory
             : null;
     }
 
-    public void RememberSelection(string relativePath, string? selectedPath)
+    public void RememberSelection(string relativePath, PortalDirectoryEntry? selected)
     {
         if (_current >= 0 && SamePath(_visits[_current].RelativePath, relativePath))
-            _visits[_current].SelectedEntryPath = selectedPath;
+            _visits[_current].SelectedEntry = selected;
     }
 
-    public string? RecallSelection(string relativePath) =>
-        _current >= 0 && SamePath(_visits[_current].RelativePath, relativePath)
-            ? _visits[_current].SelectedEntryPath
-            : null;
+    public string? RecallSelection(PortalReadResult? result) =>
+        _current >= 0 && result != null ? _visits[_current].RestoreSelection(result) : null;
 
     public void RecordSuccess(string relativePath, Visit? target = null)
     {

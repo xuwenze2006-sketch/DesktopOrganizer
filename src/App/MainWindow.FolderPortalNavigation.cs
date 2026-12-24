@@ -96,10 +96,12 @@ public partial class MainWindow
         if (state.LastSuccessfulResult is not { } result) return;
         if (state.CurrentList != null)
             state.NavigationHistory.RememberSelection(result.CurrentRelativePath,
-                GetSelectedFolderPortalEntryPath(state.CurrentList));
+                (state.CurrentList.SelectedItem as ListBoxItem)?.Tag as PortalDirectoryEntry);
         else if (string.Equals(state.PendingSelectionRelativePath, result.CurrentRelativePath,
                      StringComparison.OrdinalIgnoreCase))
-            state.NavigationHistory.RememberSelection(result.CurrentRelativePath, state.PendingSelectionPath);
+            state.NavigationHistory.RememberSelection(result.CurrentRelativePath,
+                result.Entries.FirstOrDefault(entry => string.Equals(entry.FullPath,
+                    state.PendingSelectionPath, StringComparison.OrdinalIgnoreCase)));
     }
 
     private void NavigateFolderPortalAncestor(FolderPortalInfo portal, string ancestor)

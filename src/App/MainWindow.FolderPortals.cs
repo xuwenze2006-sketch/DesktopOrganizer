@@ -172,7 +172,16 @@ namespace DesktopOrganizer
                 rootGrid.Children.Add(body);
             }
 
-            card.ContextMenu = CreateFolderPortalContextMenu(portal);
+            card.ContextMenu = FolderPortalMenu.ForCard(portal, _appLayout.IsEditMode,
+                isCurrent: () => IsCurrentFolderPortal(portal) && ReferenceEquals(FindFolderPortalState(portal), state) &&
+                    _folderPortalVisuals.TryGetValue(portal.Id, out var current) && ReferenceEquals(current, card),
+                openRoot: () => { if (CanUseFolderPortalPath(portal, portal.RootPath)) OpenPath(portal.RootPath); },
+                refresh: () => QueueFolderPortalRead(portal, portal.CurrentRelativePath),
+                rename: () => RenameFolderPortalTitle(portal),
+                resize: (width, height) => ResizeFolderPortal(portal, width, height),
+                toggleCollapsed: () => ToggleFolderPortalCollapsed(portal),
+                remove: () => RemoveFolderPortalConfiguration(portal));
+            TrackGroupContextMenu(card.ContextMenu);
             return card;
         }
 
@@ -454,103 +463,17 @@ namespace DesktopOrganizer
                 {
                     return;
                 }
-                entryMenu = CreateFolderPortalEntryContextMenu(portal, entry);
+                entryMenu = FolderPortalMenu.ForEntry(entry.IsDirectory,
+                    () => OpenFolderPortalEntry(portal, entry),
+                    () => RevealFolderPortalEntry(portal, entry),
+                    () => CopyFolderPortalPath(portal, entry));
+                TrackGroupContextMenu(entryMenu);
                 row.ContextMenu = entryMenu;
             };
             row.PreviewDragEnter += FolderPortal_BlockDrop;
             row.PreviewDragOver += FolderPortal_BlockDrop;
             row.PreviewDrop += FolderPortal_BlockDrop;
             return row;
-        }
-
-        private ContextMenu CreateFolderPortalEntryContextMenu(
-            FolderPortalInfo portal,
-            PortalDirectoryEntry entry)
-        {
-            var menu = DesktopContextMenuAppearance.CreateMenu();
-            TrackGroupContextMenu(menu);
-            var open = DesktopContextMenuAppearance.CreateItem("打开", entry.IsDirectory ? "\uE8DA" : "\uE8E5");
-            open.Click += (_, _) => OpenFolderPortalEntry(portal, entry);
-            menu.Items.Add(open);
-
-            var reveal = DesktopContextMenuAppearance.CreateItem("在资源管理器中显示", "\uE838");
-            reveal.InputGestureText = "Shift+Enter";
-            reveal.Click += (_, _) => RevealFolderPortalEntry(portal, entry);
-            menu.Items.Add(reveal);
-
-            var copy = DesktopContextMenuAppearance.CreateItem("复制路径", "\uE8C8");
-            copy.InputGestureText = "Ctrl+C";
-            copy.Click += (_, _) => CopyFolderPortalPath(portal, entry);
-            menu.Items.Add(copy);
-            return menu;
-        }
-
-        private ContextMenu CreateFolderPortalContextMenu(FolderPortalInfo portal)
-        {
-            var menu = DesktopContextMenuAppearance.CreateMenu();
-            TrackGroupContextMenu(menu);
-            System.Windows.Automation.AutomationProperties.SetName(menu, "只读文件夹入口");
-            var openRoot = DesktopContextMenuAppearance.CreateItem("在资源管理器中打开根目录", "\uE8DA");
-            openRoot.ToolTip = portal.RootPath;
-            openRoot.Click += (_, _) =>
-            {
-                if (CanUseFolderPortalPath(portal, portal.RootPath))
-                {
-                    OpenPath(portal.RootPath);
-                }
-            };
-            menu.Items.Add(openRoot);
-
-            var refresh = DesktopContextMenuAppearance.CreateItem("刷新入口", "\uE72C");
-            refresh.InputGestureText = "F5";
-            refresh.ToolTip = "重新读取当前目录，读取失败时可再次手动刷新";
-            refresh.Click += (_, _) => QueueFolderPortalRead(portal, portal.CurrentRelativePath);
-            menu.Items.Add(refresh);
-            menu.Items.Add(new Separator());
-
-            var rename = DesktopContextMenuAppearance.CreateItem("重命名入口标题…", "\uE8AC");
-            rename.IsEnabled = _appLayout.IsEditMode;
-            rename.ToolTip = "修改卡片上显示的名称";
-            rename.Click += (_, _) => RenameFolderPortalTitle(portal);
-            menu.Items.Add(rename);
-
-            var sizes = DesktopContextMenuAppearance.CreateItem("入口尺寸", "\uE9A6");
-            sizes.IsEnabled = _appLayout.IsEditMode;
-            sizes.Items.Add(CreateFolderPortalSizeMenuItem(portal, "紧凑 300 × 240", 300, 240));
-            sizes.Items.Add(CreateFolderPortalSizeMenuItem(portal, "标准 340 × 280", 340, 280));
-            sizes.Items.Add(CreateFolderPortalSizeMenuItem(portal, "宽大 480 × 400", 480, 400));
-            menu.Items.Add(sizes);
-
-            var collapse = portal.IsCollapsed
-                ? DesktopContextMenuAppearance.CreateItem("展开入口", "\uE70D")
-                : DesktopContextMenuAppearance.CreateItem("收起入口", "\uE70E");
-            collapse.Click += (_, _) => ToggleFolderPortalCollapsed(portal);
-            menu.Items.Add(collapse);
-            menu.Items.Add(new Separator());
-
-            var remove = DesktopContextMenuAppearance.CreateItem("移除入口…", "\uE8DE");
-            remove.IsEnabled = _appLayout.IsEditMode;
-            remove.ToolTip = "从桌面移除这张卡片，保留文件夹和其中的内容";
-            remove.Click += (_, _) => RemoveFolderPortalConfiguration(portal);
-            menu.Items.Add(remove);
-            return menu;
-        }
-
-        private MenuItem CreateFolderPortalSizeMenuItem(
-            FolderPortalInfo portal,
-            string header,
-            double width,
-            double height)
-        {
-            var item = new MenuItem
-            {
-                Header = header,
-                IsCheckable = true,
-                IsChecked = Math.Abs(portal.Width - width) < 0.5 &&
-                            Math.Abs(portal.Height - height) < 0.5
-            };
-            item.Click += (_, _) => ResizeFolderPortal(portal, width, height);
-            return item;
         }
 
         private void FolderPortalButton_Click(object sender, RoutedEventArgs e)
@@ -695,8 +618,16 @@ namespace DesktopOrganizer
                 if (historyTarget != null)
                 {
                     // 失败时仍显示旧目录，只有成功后才能应用回访目标的选择。
-                    state.PendingSelectionPath = historyTarget.SelectedEntryPath;
+                    state.PendingSelectionPath = historyTarget.RestoreSelection(result);
                     state.PendingSelectionRelativePath = result.CurrentRelativePath;
+                }
+                else if (state.CurrentList == null &&
+                    state.LastSuccessfulResult is { } previous &&
+                    string.Equals(previous.CurrentRelativePath, result.CurrentRelativePath, StringComparison.OrdinalIgnoreCase) &&
+                    string.Equals(state.PendingSelectionRelativePath, result.CurrentRelativePath, StringComparison.OrdinalIgnoreCase))
+                {
+                    // 折叠期间没有列表执行行差异更新，沿用这次访问记录的文件身份。
+                    state.PendingSelectionPath = state.NavigationHistory.RecallSelection(result);
                 }
                 bool pathChanged = !string.Equals(
                     portal.CurrentRelativePath,
@@ -1065,8 +996,7 @@ namespace DesktopOrganizer
                     StringComparison.OrdinalIgnoreCase);
             // 收起时没有列表。失败或刷新取代导航后才回取当前访问，不能提前覆盖目标选择。
             string? selectedEntryPath = state.CurrentList == null && !waitingForSelectionDirectory
-                ? state.NavigationHistory.RecallSelection(
-                    state.LastSuccessfulResult?.CurrentRelativePath ?? portal.CurrentRelativePath)
+                ? state.NavigationHistory.RecallSelection(state.LastSuccessfulResult)
                 : GetSelectedFolderPortalEntryPath(state.CurrentList);
             if (portal.IsCollapsed &&
                 !string.IsNullOrWhiteSpace(selectedEntryPath) &&

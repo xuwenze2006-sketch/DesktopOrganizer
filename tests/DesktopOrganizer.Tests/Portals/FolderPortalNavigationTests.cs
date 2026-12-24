@@ -13,6 +13,53 @@ namespace DesktopOrganizer.Tests;
 public sealed class FolderPortalNavigationTests
 {
     [STATestMethod]
+    [DataRow("back", true)]
+    [DataRow("back", false)]
+    [DataRow("collapsed", true)]
+    [DataRow("collapsed", false)]
+    public void VisitSelection_ChecksOriginalIdentityWhenRestoring(string mode, bool replaced)
+    {
+        using var fixture = new Fixture();
+        fixture.Read("A");
+        fixture.Select(@"A\one.txt");
+        string path = fixture.SelectedPath!;
+        if (mode == "back") fixture.Read("B");
+        else fixture.Invoke("ToggleFolderPortalCollapsed", fixture.Portal);
+
+        if (replaced) File.Move(path, fixture.PathOf("original.txt"));
+        File.WriteAllText(path, "modified");
+        if (mode == "back") fixture.Click("FolderPortalBackButton");
+        else
+        {
+            fixture.Read("A");
+            fixture.Invoke("ToggleFolderPortalCollapsed", fixture.Portal);
+        }
+        Assert.AreEqual("A", fixture.Portal.CurrentRelativePath);
+        Assert.AreEqual(replaced ? null : path, fixture.SelectedPath);
+    }
+
+    [STATestMethod]
+    public void CardCommand_ReplacedVisualCannotToggleOrResizeCurrentCard()
+    {
+        using var fixture = new Fixture();
+        fixture.Field<AppLayoutData>("_appLayout").IsEditMode = true;
+        fixture.Read("A");
+        var old = fixture.Visual.ContextMenu.Items.OfType<MenuItem>().ToArray();
+        var compact = (MenuItem)old.Single(item => Equals(item.Header, "入口尺寸")).Items[0];
+        var collapse = old.Single(item => Equals(item.Header, "收起入口"));
+        fixture.Read("B");
+        var current = fixture.Visual;
+
+        compact.RaiseEvent(new RoutedEventArgs(MenuItem.ClickEvent));
+        collapse.RaiseEvent(new RoutedEventArgs(MenuItem.ClickEvent));
+
+        Assert.AreSame(current, fixture.Visual);
+        Assert.AreEqual(340, fixture.Portal.Width);
+        Assert.IsFalse(fixture.Portal.IsCollapsed);
+        Assert.AreEqual("B", fixture.Portal.CurrentRelativePath);
+    }
+
+    [STATestMethod]
     public void EntryCommand_UnchangedMenuCopiesOnlyWhileCurrentAndVerified()
     {
         using var fixture = new Fixture();
@@ -678,13 +725,14 @@ public sealed class FolderPortalNavigationTests
     {
         var history = new FolderPortalNavigationHistory();
         history.RecordSuccess("A");
-        history.RememberSelection("A", @"C:\Root\A\one.txt");
+        var selected = new PortalDirectoryEntry("one.txt", @"C:\Root\A\one.txt", false, false, DateTime.UnixEpoch, "one");
+        history.RememberSelection("A", selected);
         history.RecordSuccess("B");
         history.RecordSuccess("A");
         var b = history.GetTarget(-1)!;
         history.RecordSuccess("B", b);
         var firstA = history.GetTarget(-1)!;
-        Assert.AreEqual(@"C:\Root\A\one.txt", firstA.SelectedEntryPath);
+        Assert.AreSame(selected, firstA.SelectedEntry);
         history.RecordSuccess("A", firstA);
         Assert.IsNull(history.GetTarget(-1));
         Assert.AreSame(b, history.GetTarget(1));
