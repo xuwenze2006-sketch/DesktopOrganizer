@@ -22,7 +22,7 @@
 | 桌面刷新、路径和同名替换 | `MainWindow.DesktopPaths.cs`、`MainWindow.DesktopRefresh.cs`、`MainWindow.DesktopSnapshot.cs`、`MainWindow.DesktopIdentity.cs` | `src/Desktop/DesktopDirectoryScanner.cs`、`src/Desktop/DesktopRefreshDebouncer.cs`、`DesktopPathResolver`、`_desktopItems`、布局内的文件身份 | `DesktopDirectoryScannerTests`、`DesktopRefreshDebouncerTests`、`DesktopPathRefreshTests`、`DesktopIdentityContinuityTests` | 扫描不完整或已知身份暂时不可读时保留上次可靠快照。 |
 | 图标和分组 | `MainWindow.AsyncIcons.cs`、`MainWindow.GroupVisuals.cs` | `ShellIconLoadService`、`VirtualizingGroupPanel` | `ShellIconLoadGenerationTests`、`GroupRefreshTests` | 丢弃过期图标回调。未显示的分组项仍属于布局。 |
 | 拖动、多屏与智能布局 | `MainWindow.FreeIconDrag.cs`、`MainWindow.SmartLayout.cs` | `DesktopGeometry`、`src/Layout/` 中的放置策略 | `DesktopGeometryTests`、`SmartLayoutUndoTests` | 按各屏工作区约束位置。松手时再次判断目标。 |
-| 真实移动、回收站与撤销 | `MainWindow.FileOperations.cs`、`MainWindow.OperationJournal.cs`、`OperationCenterWindow.xaml.cs`、`MainWindow.RecycleBinWidget.cs` | `src/Files/FileMoveUndoHistory.cs`、`src/Files/FileMoveUndoExecutor.cs`、`src/Files/FileMoveUndoReplay.cs`、`src/Files/FileMoveUndoLayout.cs`、`FileOperationService`、`FileOperationJournalStore`、`operation-journal.json` | `FileOperationJournalTests`、`PhysicalFolderDropTests`、`OperationCenterWindowTests`、`DesktopIdentityContinuityTests` | 先分清磁盘结果、账本保存和布局回填。见[撤销恢复排查](#撤销恢复排查)。 |
+| 真实移动、回收站与撤销 | `MainWindow.FileOperationQueue.cs`、`MainWindow.FileOperations.cs`、`MainWindow.OperationJournal.cs`、`OperationCenterWindow.xaml.cs`、`MainWindow.RecycleBinWidget.cs` | `src/Files/FileMoveUndoHistory.cs`、`src/Files/FileMoveUndoExecutor.cs`、`src/Files/FileMoveUndoReplay.cs`、`src/Files/FileMoveUndoLayout.cs`、`src/Files/RecycleBinOperations.cs`、`FileOperationService`、`FileOperationJournalStore`、`operation-journal.json` | `FileOperationJournalTests`、`PhysicalFolderDropTests`、`RecycleBinOperationsTests`、`RecycleBinWidgetMenuTests`、`OperationCenterWindowTests`、`DesktopIdentityContinuityTests` | 先分清磁盘结果、账本保存和布局回填。见[排队与回收站排查](#排队与回收站排查)和[撤销恢复排查](#撤销恢复排查)。 |
 | 文件剪贴板 | `MainWindow.Clipboard.cs` | `DesktopFileClipboard`、`NativeMethods.FileClipboard.cs` | `DesktopFileClipboardTests` | 粘贴交给 Windows Shell，不进入应用撤销账本。 |
 | 布局恢复与工作区 | `src/Persistence/MainWindow.Persistence.cs`、`MainWindow.Workspaces.cs` | `PendingExitLayoutRecovery`、`WorkspaceLayoutManager`、`layout.json` | `PendingExitLayoutRecoveryTests`、`WorkspaceLayoutManagerTests` | 读失败时保护原文件。工作区切换只替换约定的视觉字段。 |
 | 只读文件夹入口 | `MainWindow.FolderPortals.cs`、`MainWindow.FolderPortalCommands.cs`、`MainWindow.FolderPortalNavigation.cs`、`src/App/FolderPortalListView.cs`、`src/App/FolderPortalMenu.cs` | `src/App/FolderPortalRuntimeState.cs`、`FolderPortalReadSession.cs`、`FolderPortalService.cs`、`FolderPortalWatcherCoordinator.cs`、`FolderPortalNavigationHistory.cs` | `FolderPortalRuntimeStateTests`、`FolderPortalNavigationTests`、`FolderPortalReadRecoveryTests`、`FolderPortalServiceTests`、`FolderPortalWatcherCoordinatorTests` | 仅当前请求成功时更新历史。排查取消、旧列表或重复刷新见[读取流程](#文件夹入口的读取与刷新)。 |
@@ -79,11 +79,24 @@
 
 虚拟归组、规则应用、标签、搜索和工作区切换主要修改应用布局，不移动用户文件。拖放在最终鼠标位置重新命中目标，再分流到虚拟布局、真实文件夹或回收站；Portal 会阻止写入型拖放。
 
-应用内移入真实文件夹的典型顺序是：捕获文件身份及布局恢复快照 → 预留相关路径 → `Queued` 落盘 → 后台 STA 排队 → `Running` 落盘 → 再核验身份与目标占用 → 真实移动 → 终态落盘 → UI 回填布局。回收站及撤销同样接入写前协调，但恢复证据与可撤销条件按操作类型判断。
+移动、移到回收站、清空和撤销通过 `TryQueueFileOperation` 共用预留、写前登记、后台任务和释放流程。移动在确认前核对源和目标的扫描身份，确认后确定最终路径，预留源、目标文件夹及最终路径。`Queued` 保存后才进入 STA 队列。`Running` 保存并确认账本仍可用后才调用真实文件操作。完成后先释放预留，再按结果更新布局和提示。
 
 磁盘成功与账本成功是两个结果：文件已移动而终态保存失败时，要如实更新界面并进入账本保护态，不能虚构完整撤销能力。启动只核验遗留操作，不自动重做用户文件操作；核验结果会保存到应用账本，已证实完成的撤销可恢复布局。新撤销及本次核验成功的遗留撤销带有布局恢复契约，回填与根布局内的处理记录一起保存；即使成功终态已经落盘而布局保存前再次崩溃，下次仍会补回。处理记录不能随工作区切换或按数量截断；旧账本中缺少契约的既有成功历史不自动回放，避免覆盖后来的布局编辑。
 
 文件剪贴板是独立路径：复制与资源管理器兼容；粘贴经预留和 STA 队列交给 Windows Shell，系统处理复制/移动及冲突提示。它不进入应用账本与跨会话撤销历史，不能套用上面的恢复保证。
+
+### 排队与回收站排查
+
+用下方 `FileOperations` 筛选组运行隔离测试。回收站测试使用临时目录和模拟系统调用，无需操作真实回收站。
+
+| 现象 | 检查位置 | 离线回归 |
+|---|---|---|
+| 文件或目标被同名替换，仍出现确认框 | `TryCaptureDisplayedItem` 需要显示路径、扫描身份与当前文件一致。缺少身份时先刷新。 | `Queue_RejectsReplacement`、`Queue_MissingScannedIdentity` |
+| 目标重名、取消任务后图标一直忙 | 核对最终路径及释放。正常运行期间队列异常只取消本次未开始的条目，已运行的记录留待核验。 | `Queue_MovingItemReserves`、`Queue_CanceledWorker`、`Coordinator_DroppedBatch` |
+| 账本异常后仍执行文件操作 | 核对 `DispatchQueued` 写入和发布后的保护状态。写入异常与返回失败都应触发保护。 | `Coordinator_ThrowingStore`、`Coordinator_ProtectionDuringRunning` |
+| 新文件资料被旧操作清掉 | 回调核对当前路径与扫描身份。批量回收汇总时复查已还原原件，后台任务期间暂缓应用自动分类预览。 | `LateCompletion_PreservesSelection`、`Batch_ReturnedOriginal`、`AutoClassification_DoesNotApplyWhileFileTasks` |
+| 批量回收结果和账本不一致 | `RecycleBatchCompletion` 分开统计未执行、取消、失败、待核对和成功，另外标明终态保存失败。 | `Batch_OnlySuccessfulItems`、`Recycle_ShellErrorAfterSourceDisappears` |
+| 清空按钮和菜单状态不同，或清空后读数回退 | 核对独占预留、账本保护和旧查询失效。确认后及系统调用前都比对数量、字节数和可用性。 | `ClearCommand_Exclusive`、`Empty_ChangedOrUnavailable`、`Refresh_ChangeDuringPoll` |
 
 ### 撤销恢复排查
 
@@ -156,6 +169,7 @@
 ```powershell
 $filters = @{
     Portals = 'FullyQualifiedName~FolderPortal'
+    FileOperations = 'FullyQualifiedName~PhysicalFolderDropTests|FullyQualifiedName~FileOperation|FullyQualifiedName~DesktopIdentity|FullyQualifiedName~DesktopItemRename|FullyQualifiedName~RestoreLayoutAfterUndo|FullyQualifiedName~OperationCenterWindowTests|FullyQualifiedName~FileMoveUndo|FullyQualifiedName~DesktopKeyboardCommand|FullyQualifiedName~ControlPanelUiContract|FullyQualifiedName~RecycleBin|FullyQualifiedName~DesktopFileClipboard|FullyQualifiedName~DesktopRename|FullyQualifiedName~IconBatchAction|FullyQualifiedName~WorkspaceNamingFlow|FullyQualifiedName~DesktopPathRefreshTests'
     Undo = 'FullyQualifiedName~PhysicalFolderDropTests|FullyQualifiedName~FileOperation|FullyQualifiedName~RestoreLayoutAfterUndo|FullyQualifiedName~DesktopIdentityContinuityTests|FullyQualifiedName~WorkspaceLayoutManagerTests|FullyQualifiedName~OperationCenterWindowTests|FullyQualifiedName~DesktopKeyboardCommand|FullyQualifiedName~DesktopItemRename'
     Workbench = 'FullyQualifiedName~Focus|FullyQualifiedName~Study|FullyQualifiedName~Search|FullyQualifiedName~Agenda|FullyQualifiedName~TestProjectFiles'
     Refresh = 'FullyQualifiedName~DesktopRefreshDebouncerTests|FullyQualifiedName~DesktopPathRefreshTests|FullyQualifiedName~SafeModeTests|FullyQualifiedName~DesktopIdentityContinuityTests|FullyQualifiedName~WatcherError_RecoversChanges|FullyQualifiedName~DesktopDirectoryScannerTests'

@@ -31,7 +31,8 @@
 | `MainWindow.GroupPeek.cs` | 收起分类框的延迟悬停预览、运行时状态和虚拟化释放 |
 | `VirtualizingGroupPanel.cs` | 固定网格分类子项的可视行实现、回收、滚动范围和拖动取出 |
 | `MainWindow.FreeIconDrag.cs` | 自由图标拖动、分类投放、真实文件夹移动的 UI 验证与排队入口 |
-| `MainWindow.FileOperations.cs` | 真实文件任务预留、后台执行、结果汇总、撤销后的身份复核及当前屏幕坐标调整 |
+| `MainWindow.FileOperationQueue.cs` | 已显示项目身份、路径预留、写前登记、异步派发、异常收尾和按钮联动 |
+| `MainWindow.FileOperations.cs` | 移动、逐项回收和撤销的任务准备、结果回填及布局同步 |
 | `MainWindow.Workspaces.cs` | 命名工作区的创建、复制、预览、切换、覆盖、重命名和删除 |
 | `MainWindow.Inbox.cs` | 待整理收件箱入口、建议审阅和布局应用 |
 | `MainWindow.Search.cs` | 当前桌面搜索、智能视图、定位和分组展开 |
@@ -58,6 +59,7 @@
 |---|---|
 | `ShellIconLoadService.cs` | 后台 STA 优先队列、请求去重、缓存代次取消与局部失效时精确丢弃排队请求、HICON 转换与释放；已开始的提取继续完成 |
 | `FileOperationService.cs` | 后台 STA FIFO 文件任务队列、取消尚未开始任务与进程退出收尾 |
+| `src/Files/RecycleBinOperations.cs` | 回收前后核验、逐项结果汇总、清空确认复查与 Shell 调用边界 |
 | `src/Files/FileMoveUndoHistory.cs` | 按账本追加顺序建立历史，合并忙碌和保护状态，供按钮、快捷键、排队入口及操作中心共用 |
 | `src/Files/FileMoveUndoExecutor.cs` | 在 STA 线程以同一文件句柄完成身份核验与移回，禁止覆盖原位置 |
 | `src/Files/FileMoveUndoReplay.cs` | 核对账本中原移动与撤销的路径、名称和身份，按追加顺序筛选待补回的记录 |
@@ -123,6 +125,7 @@
 - 回收站不进入 `_desktopItems`、自由图标、分类框、自动分类、挤压排列或批量选择，避免系统功能入口与用户内容混杂。
 - `MainWindow.RecycleBinWidget.cs` 独立管理卡片视觉状态、四秒后台状态刷新、拖动位置、显示开关、打开和清空操作。
 - 状态查询通过 `SHQueryRecycleBin` 在后台线程执行；清空通过既有 `FileOperationService` 的 STA 串行队列执行，WPF Dispatcher 不直接运行 Shell 文件操作。
+- 清空与所有路径预留互斥，账本保护时禁用按钮与菜单。清空前复查 `SHQueryRecycleBin` 汇总，数量、总大小变化或状态不可用时取消。该接口不返回逐项身份，无法排除等数量等大小的替换或复查后的外部变化。回收和清空完成时丢弃进行中的旧查询结果，再合并刷新一次。
 - 组件位置保存在 `RecycleBinWidgetLayoutInfo`；Version 14 及更早布局升级时按固定回收站 CLSID 清理旧自由坐标、分组成员和身份记录。
 - 网格、智能布局和自动分组定位只在组件实际可见时把其边界视为障碍物；初始化前的隐藏占位不会错误挤开左上角内容。
 - 手动清空图标缓存会同步重建组件图标请求，旧缓存代次不能让组件永久停留在占位图。
@@ -228,7 +231,7 @@
 
 - WPF Dispatcher 只负责用户确认、路径快照、等待状态、操作完成后的布局更新和消息提示。`File.Move`、`Directory.Move`、按句柄移回与回收站调用只在 `FileOperationService` 的 STA 工作线程中执行。
 - 所有真实文件任务串行化，避免两个任务同时修改同一路径或互相覆盖撤销历史；UI 通过规范化路径集合标记正在处理的项目。
-- 移动任务采用“磁盘成功后提交布局”：失败、取消或目标状态变化时，不删除原布局项。批量回收站任务采用逐项提交，只清理实际成功的项目。
+- 移动和回收成功后核对当前桌面路径与已接纳身份，避免清掉同名新文件的资料。批量回收只移除已确认成功且汇总时未发现已还原的项目。系统调用后无法确认结果的项目进入人工核对，另行标注账本保存失败。见[排队与回收站排查](MAINTENANCE.md#排队与回收站排查)。
 - 任务完成回调返回 Dispatcher 后才修改 `_desktopItems`、`_appLayout`、选择状态和视觉缓存；后台线程不访问 WPF 控件。
 - 关闭程序时只取消尚未开始的任务。`File.Move`、`Directory.Move` 或 Windows 回收站内部调用一旦进入系统 API，不能通过线程中止安全取消；工作线程设置为后台线程，退出不会无限等待。
 - 加载和每次写入成功后发布一份账本快照。最近 20 次证据有效的成功移动按追加顺序确定，先限定范围再排除已撤销、被后续移动取代、确认失效、正在撤销和需核对的记录。只有第一项可由按钮或 Ctrl+Z 发起。保护态或文件操作进行中禁止发起。操作中心刷新和键盘钩子都不探测磁盘。
