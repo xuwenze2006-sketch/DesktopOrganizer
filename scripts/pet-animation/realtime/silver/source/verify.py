@@ -302,7 +302,13 @@ def check_details(doc, data):
     dtype = {5123:"<u2",5125:"<u4"}[doc["accessors"][indices]["componentType"]]
     triangles = read(indices,dtype,1).reshape(-1,3)
     for cue in ("","happy","puzzled","surprised"):
-        a,b,c = posed(skin,cue)[triangles].transpose(1,0,2)
+        face = posed(skin,cue)
+        # In the lowest 2 mm the chin must roll under the jaw, with
+        # enough depth in profile and a narrow, rounded front silhouette.
+        tip = face[face[:,1] < face[:,1].min()+.002]
+        assert .012 < np.ptp(tip[:,0]) < .02, cue
+        assert .008 < np.ptp(tip[:,2]) < .015, cue
+        a,b,c = face[triangles].transpose(1,0,2)
         first,second = np.split(np.cross(b-a,c-a),2)
         assert np.all((first*second).sum(axis=1) > 0), cue
     for cue in ("happy","puzzled","surprised"):

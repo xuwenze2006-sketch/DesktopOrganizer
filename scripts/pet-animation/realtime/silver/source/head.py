@@ -6,7 +6,7 @@ from sculpt import bell, grid, mix, spline, tint, unit, xyz
 PROFILE = np.array([
     # Keep a short, rounded tip. Carry the width up into the lower cheek
     # before turning in toward the ear, including in three-quarter views.
-    [0,.1,100,99], [.56,8.3,102,95], [3.2,17.6,104,81], [8.5,29.4,106,58],
+    [0,.1,95,94.8], [.56,8.3,98.6,90], [3.2,17.6,102.6,78], [8.5,29.4,106,58],
     [15.6,44.3,108,32], [24.6,62.4,110,4], [35,78.4,112,-24],
     [48,89.1,115,-53], [66,99,118,-96], [88,107,121,-129],
     [108,112,122,-140], [132,118,122,-146], [157,122,124,-150],
@@ -75,20 +75,27 @@ def skin(model):
     rx, z, back = section(y)
     x = rx*np.sin(angle)
     f = np.cos(angle)
-    # Round the underside without pulling the chin into a point.
-    bottom = (1-f)**1.65*5.3*np.maximum(0,1-y/100)**2
     neutral = front(x,y)
     z = np.where(f>0,neutral,(z+back)/2+(z-back)/2*f)
-    # Turn the jaw up towards the ear behind the cheek. Ease this lift
-    # to zero before the lips and the socket so the features stay seated.
+    # Fade out the lift at the chin. Front and back converge here, so
+    # using the azimuth alone would pull the tiny bottom ring into a spike.
+    setback = np.maximum(PROFILE[0,2]-z,0)
+    rounding = 1-bell(np.hypot(x/18,setback/46))
+    bottom = (1-f)**1.65*5.3*np.maximum(0,1-y/100)**2 * rounding
+    # Turn the jaw up behind the cheek, away from the lips and eye sockets.
     def ease(t):
         t = np.clip(t,0,1)
         return t*t*(3-2*t)
+
     jaw = 27*ease((97-z)/65)*ease((112-y)/68)*ease(np.abs(x)/57)
     p = xyz(x,y+bottom+jaw,z)
     # A warm, very soft gradient around the nose, cheeks and eye sockets.
     fade = np.clip(f*2,0,1)
     c = mix([218,204,196],[184,156,148],np.clip(1-f,0,1)**1.85)
+    # The two sides of the chin share the same soft light at the tip.
+    # Behind it the shade builds gradually towards the throat.
+    chin = bell(np.hypot(x/44,(y+bottom)/17))
+    c = mix(c,[209,186,176],chin)
     # Let the cheek wash fade into the lit plane under the lower lid.
     cheek = (np.abs(x)-65)/39
     c = mix(c,[222,152,135],.34*fade*bell(cheek)*bell((y-86-3*cheek)/23))
@@ -107,6 +114,8 @@ def skin(model):
     # Keep the jaw's turning plane, soften only the central facial relief.
     plane = unit(xyz(x*.004,(y-119)*.002,.92*f))
     n = unit(mix(n,plane,.74+.12*fade*bell(x/80)*bell((y-86)/64)))
+    roll = unit(xyz(x*.034,-1,(z-PROFILE[0,2])*.12))
+    n = unit(mix(n,roll,chin))
     # Move only the front surface. Keep the neck, ears and cranial seam
     # fixed, and carry the same depth change into the painted features.
     mask = fade*np.clip(z/50,0,1)
