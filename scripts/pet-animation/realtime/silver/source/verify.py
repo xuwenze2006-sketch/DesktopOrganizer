@@ -72,6 +72,12 @@ def check_details(doc, data):
             assert np.array_equal(coord[start,1],coord[end,1])
             v = coord[start,1].astype(int)
             assert v[0] == 0 and v[-1] == 65535 and np.all(np.diff(v)>0)
+        if mesh["name"] in {"Honey iris","Sclera"}:
+            # The painted lid shadow must extend over both eye surfaces.
+            rgb = read(attrs["COLOR_0"], "<f4", 3)
+            y = posed(mesh, "")[:,1]
+            low, high = np.quantile(y, [.25,.75])
+            assert np.isfinite(rgb).all() and rgb[y <= low].mean() > rgb[y >= high].mean()
         if mesh["name"] in {"Honey iris","Sclera","Catchlight","Lid light","Outer corner"}:
             pos = posed(mesh, "")
             for cue in ("happy","blink"):
@@ -83,6 +89,20 @@ def check_details(doc, data):
     assert FRINGE | {"Crown tuft","Cheek curl","Hair crown"} <= locks
 
     parts = {m["name"]:m for m in doc["meshes"]}
+    # Catchlights shrink around the same centre as their respective iris.
+    irises = [m for m in doc["meshes"] if m["name"] == "Honey iris"]
+    for iris in irises:
+        x = posed(iris, "")[:,0]
+        centre = (x.min()+x.max())/2
+        scale = np.ptp(posed(iris, "surprised")[:,0])/np.ptp(x)
+        assert 0 < scale < 1
+        glints = [m for m in doc["meshes"] if m["name"] == "Catchlight"
+                  and np.mean(posed(m, "")[:,0])*centre > 0]
+        assert glints
+        for glint in glints:
+            rest = posed(glint, "")[:,0]
+            expanded = posed(glint, "surprised")[:,0]
+            assert np.allclose(expanded-centre, (rest-centre)*scale, atol=1e-7, rtol=0)
     for cue in ("","happy","blink","surprised","puzzled"):
         mouth = posed(parts["Smile"], cue)
         gloss = posed(parts["Lower lip"], cue)

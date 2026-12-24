@@ -68,21 +68,40 @@ class Sculpt:
                 keep = (x>=0)&(x<depth.shape[1])&(y>=0)&(y<depth.shape[0])&(z>40)
                 np.maximum.at(depth,(y[keep],x[keep]),z[keep])
 
-        def shadow(points):
+        def shadow(points, skin):
             x,y,z = project(points)
-            active = (x>=8)&(x<depth.shape[1]-8)&(y>=8)&(y<depth.shape[0]-8)&(z>45)
+            margin = 15 if skin else 8
+            active = ((x>=margin)&(x<depth.shape[1]-margin)&
+                      (y>=margin)&(y<depth.shape[0]-margin)&(z>45))
             x,y,z = x[active],y[active],z[active]
             shade = np.zeros(len(points))
-            # A rounded penumbra with a darker inner line where layers meet.
-            accum = np.zeros(len(x))
-            weight = 0
-            for i in range(-6,7,2):
-                for j in range(-6,7,2):
-                    w = np.exp(-(i*i+j*j)/18)
-                    dz = depth[y+i,x+j]-z
-                    accum += w*np.clip((dz-2.4-.47*np.hypot(i,j))/4,0,1)
-                    weight += w
-            shade[active] = accum/weight
+
+            def sample(step, near):
+                # Distance from the casting strand to the skin determines
+                # how much belongs in the contact or the diffuse lobe.
+                accum = np.zeros(len(x))
+                weight = 0
+                for i in range(-3,4):
+                    for j in range(-3,4):
+                        w = np.exp(-(i*i+j*j)/4.5)
+                        dz = depth[y+step*i,x+step*j]-z
+                        blocked = np.clip((dz-2.4-.47*step*np.hypot(i,j))/4,0,1)
+                        if skin:
+                            spread = .26+.58*np.clip((dz-4)/28,0,1)
+                            blocked *= 1-spread if near else spread
+                        accum += w*blocked
+                        weight += w
+                return accum/weight
+
+            cast = sample(2,True)
+            if skin:
+                cast += sample(5,False)
+                # Fade toward the ear and keep a little reflected light
+                # under the loose curls at the cheek.
+                px,py,_ = points[active].T
+                bounce = np.clip((np.abs(px)-40)/40,0,1)*bell((py-83)/42)
+                cast *= np.clip((z-45)/28,0,1)*(1-.42*bounce)
+            shade[active] = np.minimum(1,cast)
             return shade
         return shadow
 
@@ -127,8 +146,8 @@ class Sculpt:
             shade = np.column_stack((shade,shade[:,0])).reshape(-1,1)
             strength = [.085,.135,.145] if skin else [.28,.30,.29]
             colors = colors*(1-shade*strength)
-            cast = shadow(points)[:,None]
-            colors *= 1-cast*([.10,.23,.24] if skin else [.155,.165,.16])
+            cast = shadow(points,skin)[:,None]
+            colors *= 1-cast*([.093,.175,.18] if skin else [.155,.165,.16])
             self.avatar.add(**mesh,colors=np.round(colors,2))
             start += len(points)
 

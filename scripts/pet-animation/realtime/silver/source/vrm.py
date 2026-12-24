@@ -127,8 +127,9 @@ class Avatar:
                 material["name"] = toon
                 material["extensions"] = {ext: {
                     "specVersion": "1.0", "shadeColorFactor":
-                        [.68,.52,.56] if toon == "Skin" else [.49,.42,.50],
-                    "shadingToonyFactor": .53, "shadingShiftFactor": -.12,
+                        [.75,.61,.60] if toon == "Skin" else [.49,.42,.50],
+                    "shadingToonyFactor": .30 if toon == "Skin" else .53,
+                    "shadingShiftFactor": -.12,
                     "giEqualizationFactor": .65,
                     "parametricRimColorFactor": [.08,.056,.046],
                     "parametricRimFresnelPowerFactor": 4,
