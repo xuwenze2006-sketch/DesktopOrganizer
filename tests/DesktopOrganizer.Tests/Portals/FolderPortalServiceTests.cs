@@ -370,6 +370,66 @@ public sealed class FolderPortalServiceTests
         Assert.AreEqual(0, enumerationCalls);
     }
 
+    [TestMethod]
+    [DataRow("root")]
+    [DataRow("child")]
+    [DataRow("identity")]
+    [DataRow("empty")]
+    [DataRow("attributes")]
+    [DataRow("timestamp")]
+    [DataRow("error")]
+    public void Read_CancellationBetweenFileSystemCallsStopsBeforeNextCall(string stage)
+    {
+        using var cancellation = new CancellationTokenSource();
+        int identityReads = 0;
+        var callsAfterCancel = new List<string>();
+        void Step(string name)
+        {
+            if (cancellation.IsCancellationRequested) callsAfterCancel.Add(name);
+            if (stage == name) cancellation.Cancel();
+        }
+
+        IEnumerable<string> Entries(string path)
+        {
+            Step("empty");
+            if (stage == "empty") yield break;
+            yield return Path.Combine(path, "item.txt");
+            Step("next");
+        }
+
+        var portal = CreatePortal(@"C:\Root", "root-id");
+        portal.CurrentRelativePath = @"Child\Nested";
+        var service = new FolderPortalService(
+            (string _, out string identity) =>
+            {
+                Step(++identityReads == 2 ? "identity" : "initial");
+                identity = "root-id";
+                return true;
+            },
+            path => { Step(path == portal.RootPath ? "root" : "directory"); return true; },
+            Entries,
+            path =>
+            {
+                if (!path.EndsWith(".txt", StringComparison.Ordinal))
+                {
+                    Step("child");
+                    return FileAttributes.Directory;
+                }
+                Step("attributes");
+                if (stage == "error")
+                {
+                    cancellation.Cancel();
+                    throw new IOException("read interrupted");
+                }
+                return FileAttributes.Normal;
+            },
+            _ => { Step("timestamp"); return DateTime.UnixEpoch; });
+
+        var error = Assert.ThrowsExactly<OperationCanceledException>(() => service.Read(portal, cancellation.Token));
+        Assert.AreEqual(cancellation.Token, error.CancellationToken);
+        Assert.IsEmpty(callsAfterCancel, "取消后仍在读取文件系统。");
+    }
+
     private static FolderPortalService CreateServiceWithIdentity(string expectedIdentity) => new(
         (string _, out string identity) =>
         {

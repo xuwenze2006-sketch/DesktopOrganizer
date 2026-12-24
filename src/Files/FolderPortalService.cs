@@ -201,13 +201,16 @@ namespace DesktopOrganizer
                 return Failure(portal, rootPath, string.Empty, "文件夹入口没有可验证的根目录身份。");
             }
 
-            if (!_directoryExists(rootPath))
+            bool rootExists = _directoryExists(rootPath);
+            cancellationToken.ThrowIfCancellationRequested();
+            if (!rootExists)
             {
                 return Failure(portal, rootPath, string.Empty, "指定的根目录已不存在。");
             }
 
-            if (!_tryReadIdentity(rootPath, out string currentRootIdentity) ||
-                string.IsNullOrWhiteSpace(currentRootIdentity))
+            bool identified = _tryReadIdentity(rootPath, out string currentRootIdentity);
+            cancellationToken.ThrowIfCancellationRequested();
+            if (!identified || string.IsNullOrWhiteSpace(currentRootIdentity))
             {
                 return Failure(portal, rootPath, string.Empty, "无法验证指定根目录的身份。");
             }
@@ -235,6 +238,7 @@ namespace DesktopOrganizer
             if (!TryValidateNavigablePath(
                     rootPath,
                     normalizedRelativePath,
+                    cancellationToken,
                     out string navigationError))
             {
                 return Failure(portal, rootPath, currentPath, navigationError);
@@ -243,7 +247,9 @@ namespace DesktopOrganizer
             // 路径验证可能触发慢速的网络或 Shell 文件系统查询。真正枚举前再核验一次，
             // 避免在验证窗口内同路径被替换后读取到新目录。
             cancellationToken.ThrowIfCancellationRequested();
-            if (!_tryReadIdentity(rootPath, out string revalidatedRootIdentity) ||
+            bool revalidated = _tryReadIdentity(rootPath, out string revalidatedRootIdentity);
+            cancellationToken.ThrowIfCancellationRequested();
+            if (!revalidated ||
                 !string.Equals(
                     portal.RootIdentity,
                     revalidatedRootIdentity,
@@ -257,9 +263,13 @@ namespace DesktopOrganizer
                 var entries = new List<PortalDirectoryEntry>(MaximumEntryCount);
                 bool isTruncated = false;
                 using IEnumerator<string> enumerator = _enumerateTopLevelEntries(currentPath).GetEnumerator();
-                while (enumerator.MoveNext())
+                while (true)
                 {
+                    // MoveNext 可能在慢目录上等待，即使最后没有返回条目也要检查取消。
                     cancellationToken.ThrowIfCancellationRequested();
+                    bool hasEntry = enumerator.MoveNext();
+                    cancellationToken.ThrowIfCancellationRequested();
+                    if (!hasEntry) break;
                     if (entries.Count >= MaximumEntryCount)
                     {
                         isTruncated = true;
@@ -279,10 +289,12 @@ namespace DesktopOrganizer
                     try
                     {
                         attributes = _getAttributes(fullPath);
+                        cancellationToken.ThrowIfCancellationRequested();
                         lastWriteTimeUtc = _getLastWriteTimeUtc(fullPath);
                     }
                     catch (Exception exception) when (exception is FileNotFoundException or DirectoryNotFoundException)
                     {
+                        cancellationToken.ThrowIfCancellationRequested();
                         if (!_directoryExists(currentPath))
                             throw;
                         // 枚举后单项可能刚被删除；其它条目仍有效。
@@ -309,6 +321,7 @@ namespace DesktopOrganizer
                     .OrderByDescending(entry => entry.IsDirectory)
                     .ThenBy(entry => entry.Name, StringComparer.CurrentCultureIgnoreCase)
                     .ToList();
+                cancellationToken.ThrowIfCancellationRequested();
                 return new PortalReadResult(
                     Success: true,
                     RootPath: rootPath,
@@ -324,6 +337,7 @@ namespace DesktopOrganizer
             }
             catch (Exception exception)
             {
+                cancellationToken.ThrowIfCancellationRequested();
                 return Failure(portal, rootPath, currentPath, exception.Message);
             }
         }
@@ -419,6 +433,7 @@ namespace DesktopOrganizer
         private bool TryValidateNavigablePath(
             string rootPath,
             string normalizedRelativePath,
+            CancellationToken cancellationToken,
             out string errorMessage)
         {
             errorMessage = string.Empty;
@@ -431,7 +446,9 @@ namespace DesktopOrganizer
             foreach (string segment in normalizedRelativePath.Split(Path.DirectorySeparatorChar))
             {
                 current = Path.Combine(current, segment);
-                if (!_directoryExists(current))
+                bool exists = _directoryExists(current);
+                cancellationToken.ThrowIfCancellationRequested();
+                if (!exists)
                 {
                     errorMessage = "Portal 当前子目录已不存在。";
                     return false;
@@ -444,10 +461,12 @@ namespace DesktopOrganizer
                 }
                 catch (Exception exception)
                 {
+                    cancellationToken.ThrowIfCancellationRequested();
                     errorMessage = exception.Message;
                     return false;
                 }
 
+                cancellationToken.ThrowIfCancellationRequested();
                 if ((attributes & FileAttributes.Directory) == 0)
                 {
                     errorMessage = "Portal 当前相对路径不是文件夹。";
