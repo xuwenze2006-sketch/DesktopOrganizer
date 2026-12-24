@@ -76,6 +76,10 @@ def check_details(doc, data):
             # The wing should turn gradually, with both strokes tapering
             # to a single point even when the lid closes.
             columns = len(np.unique(posed(mesh,"")[:,0]))
+            side = np.sign(posed(mesh,"")[0,0])
+            strokes = [m for m in doc["meshes"] if m["name"] in {"Lash tip","Lash flick"}
+                       and posed(m,"")[0,0]*side > 0]
+            assert sorted(m["name"] for m in strokes) == ["Lash flick"]+["Lash tip"]*3
             for cue in ("","happy","blink","surprised","puzzled"):
                 rows = posed(mesh,cue).reshape(-1,columns,3)
                 width = np.ptp(rows[:,:,1],axis=0)
@@ -84,13 +88,24 @@ def check_details(doc, data):
                 x,y = rows[:,columns//2:,:2].mean(axis=0).T
                 angle = np.arctan2(np.diff(y),np.abs(np.diff(x)))
                 assert np.max(np.abs(np.diff(angle))) < np.deg2rad(7), cue
+                # The first cross-section must sit inside the moving lid
+                # and the last one must converge to a single fine tip.
+                along = np.abs(rows[0,:,0])
+                for stroke in strokes:
+                    points = posed(stroke,cue)
+                    xx = np.abs(points[:,0])
+                    root = points[xx == xx[0],1]
+                    bottom,top = (np.interp(xx[0],along,y) for y in rows[[0,-1],:,1])
+                    assert bottom < root.min() and root.max() < top, (cue,stroke["name"])
+                    assert np.ptp(points[xx == xx[-1]],axis=0).max() < 1e-6, (cue,stroke["name"])
         if mesh["name"] in {"Honey iris","Sclera"}:
             # The painted lid shadow must extend over both eye surfaces.
             rgb = read(attrs["COLOR_0"], "<f4", 3)
             y = posed(mesh, "")[:,1]
             low, high = np.quantile(y, [.25,.75])
             assert np.isfinite(rgb).all() and rgb[y <= low].mean() > rgb[y >= high].mean()
-        if mesh["name"] in {"Honey iris","Sclera","Catchlight","Lid light","Outer corner"}:
+        if mesh["name"] in {"Honey iris","Sclera","Catchlight","Lid light","Outer corner",
+                            "Lash flick","Lower lash tip"}:
             pos = posed(mesh, "")
             for cue in ("happy","blink"):
                 closed = posed(mesh, cue)

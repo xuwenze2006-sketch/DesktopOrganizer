@@ -244,67 +244,104 @@ def eye(model, side):
             return x,y,depth+.72
         feature(model,'Catchlight',side,glint,color,14,4)
 
-    wing_end = 1.225
+    # The longer fringe on the left needs a shorter, earlier turn.
+    wing_end = 1.118 if side < 0 else 1.223
 
     def wing(t,cue):
         # Leave the lid tangentially and sweep to a fine point. A cubic
         # controls the dip and the exit stroke separately for each pose.
-        join = .88
+        join = .855 if side < 0 else .88
         _,y = lids(np.minimum(t,join),cue)
         _,root = lids(join,cue)
         _,before = lids(join-.001,cue)
         u = np.clip((t-join)/(wing_end-join),0,1)
         tangent = (root-before)*(wing_end-join)/.001
-        closed = cue in ('blink','happy')
-        dip, lift = (-.32,3.7) if closed else (-2.1,9.5)
+        if cue in ('blink','happy'):
+            dip, lift = -.35,3.1
+        elif side < 0:
+            dip, lift = -3.82,4.6
+        else:
+            dip, lift = -1.60,8.10
         sweep = tangent*u*(1-u)**2 + dip*u*u*(3-2*u) - lift*u*u*(1-u)
         return y+sweep,u
 
+    def liner_shape(t,cue):
+        y,up = wing(t,cue)
+        # Follow the lid closely while varying pressure at each fan.
+        crown = bell((t-.47-.025*side)/.18)
+        fan = bell((t-.86+.022*side)/.16)
+        pressure = (5.98+1.23*crown+3.22*fan)*(1-np.exp(-6.15*t))
+        pressure *= (1-up)**1.15*(1+1.15*up)
+        if cue in ('happy','blink'):
+            pressure *= .53
+        return y-(.32+.03*fan)*pressure, pressure
+
     def liner(u,v,cue):
         t = u*wing_end
-        y,up = wing(t,cue)
-        # Build pressure gradually from the inner canthus. Release it
-        # before the upswing so the tail reads as a single pen stroke.
-        weight = (7.2 + 1.97*bell((t-.85)/.185))*(1-np.exp(-4.85*t))
-        weight *= (1-up)**1.42*(1+1.42*up)
-        if cue in ('happy','blink'):
-            weight *= .58
-        return inner+width*t, y+(v-.32)*weight, 2.66
+        edge,pressure = liner_shape(t,cue)
+        return inner+width*t, edge+v*pressure, 2.66
 
     def graphite(u,v):
-        # A darker edge along the waterline and a broken, warm reflection
-        # on the arch. Avoid a uniform highlight running down the lash.
-        ink = mix([43,26,28],[80,55,50],np.clip((v-.15)*3.85,0,1))
-        ink = mix(ink,[44,27,26],np.clip((v-.75)*4.7,0,1))
-        gleam = .43*bell((u-.325)/.15)+.23*bell((u-.617)/.061)
-        ink = mix(ink,[128,96,84],gleam*bell((v-.67+.21*u)/.175))
-        return mix(ink,[155,95,75],.42*(1-u)**12)
-    feature(model,'Upper lashes',side,liner,graphite,88,10)
+        # Broad matte fill. Let the dry edge weave into the dark root
+        # in two places, with broken oblique marks instead of a light band.
+        edge = .16+.075*bell((u-.39)/.145)+.038*np.cos(14*u+.9*side)
+        wash = np.clip((v-edge)*16,0,1)*np.clip((.965-v)*14,0,1)
+        ink = mix([38,22,24],[73,51,48],wash)
+        arch = bell((u-.403-.068*side)/.14)
+        stroke = bell((v-.43-.52*u)/.108)*arch
+        fleck = bell((v-.94+.64*u)/.069)*bell((u-.67+.019*side)/.09)
+        ink = mix(ink,[143,109,98],.40*stroke+.20*fleck)
+        trace = bell((v-.49+.37*u)/.063)*bell((u-.49)/.226)
+        ink = mix(ink,[37,20,22],.81*trace+.17*bell((u-.73)/.095))
+        return mix(ink,[192,117,91],.69*(1-u)**12)
+    feature(model,'Upper lashes',side,liner,graphite,92,14)
 
-    # Sweep the lashes outward from a shared root on the liner. Curve
-    # each stroke toward its tip, keeping the breaks between tufts uneven.
-    for start,reach,height in ((.51,.165,9.75),(.782,.167,8.78),(.85,.184,5.1)):
-        def lashes(u,v,cue):
-            t = start+reach*(.71*u+.29*u**2)+.094*v*(1-u)**1.30
-            y,_ = wing(t,cue)
-            reach_y = height*(.42 if cue in ('happy','blink') else 1)
-            return inner+width*t, y+1.5+u**1.14*reach_y,2.5
-        feature(model,'Lash tip',side,lashes,'#412625',18,2)
+    # Draw in lid space so the base stays in the painted line as the
+    # eyelid moves. One edge rises early, the other follows into the tip.
+    def tuft(root,control,tip,height,spread):
+        def strand(u,v,cue):
+            t = root*(1-u)**2 + 2*control*u*(1-u) + tip*u*u
+            edge,pressure = liner_shape(t,cue)
+            curl = height*u**1.70 + spread*(v-.5)*(.59+1.72*u)*(1-u)**1.24
+            scale = .46 if cue in ('happy','blink') else 1
+            return inner+width*t, edge+.65*pressure+scale*curl, 2.54
+        def paint(u,v):
+            ink = mix([46,26,29],[96,65,57],.66*bell((v-.53)/.27))
+            return mix(ink,[130,78,60],.34*u**4)
+        feature(model,'Lash tip',side,strand,paint,22,4)
+
+    # The two fans accent different parts of the arch. The small outward
+    # sweep breaks the contour just before the longer wing tapers off.
+    if side < 0:
+        tuft(.482,.558,.606,7.1,3.22)
+        tuft(.666,.808,.911,8.77,6.1)
+        tuft(.858,.954,1.041,3.78,2.10)
+    else:
+        tuft(.421,.603,.652,8.17,5.83)
+        tuft(.744,.858,.928,8.72,3.6)
+        tuft(.877,.98,1.057,3.15,2.15)
 
     def flick(u,v,cue):
-        # Finer strand breaking away just above the outer corner.
-        t = .80+.205*u
-        y,_ = wing(t,cue)
-        slope = .36 if cue in ('happy','blink') else 1
-        return inner+width*t,y+slope*(2.35+4.5*u**2)+v*2.6*(1-u)**1.35,2.51
-    feature(model,'Lash flick',side,flick,'#593533',18,2)
+        # A fine return stroke above the inner corner, leaving a narrow
+        # crescent of skin before it meets the body of the line.
+        t = .435-(.394-.012*side)*u
+        edge,pressure = liner_shape(t,cue)
+        lift = (3.78+.23*side)*u**1.43
+        weight = 1.22*np.sin(np.pi*u)**.86
+        offset = 0 if cue in ('happy','blink') else lift+(v-.5)*weight
+        return inner+width*t,edge+.79*pressure+offset,2.55
+    feature(model,'Lash flick',side,flick,lambda u,v:mix([57,33,30],[160,92,68],u**2),32,2)
 
     def lower(u,v,cue):
-        t = .12+.88*u
+        t = .30+.65*u
         lo,_ = lids(t,cue)
-        w = (.41+1.21*u**7)*np.sin(np.pi*u)**.44
+        w = (.42+.55*u**6)*np.sin(np.pi*u)**.57
         return inner+width*t,lo+w*(v-.31),1.97
-    feature(model,'Lower lashes',side,lower,lambda u,v:mix([249,197,173],[173,95,71],u),44,2)
+    def lower_ink(u,v):
+        touch = .51*bell((u-.29)/.15)+.76*bell((u-.86-.04*side)/.16)
+        return mix([254,207,183],[159,82,65],touch)
+    feature(model,'Lower lashes',side,lower,lower_ink,44,2)
+
     def waterline(u,v,cue):
         t = .24+.42*u
         lo,_ = lids(t,cue)
@@ -312,25 +349,37 @@ def eye(model, side):
         return inner+width*t,lo-depth,1.13
     feature(model,'Lid light',side,waterline,'#ffe3d6',32,2)
     def tail(u,v,cue):
-        t = .73+.27*u
+        t = .766+.234*u
         lo,_ = lids(t,cue)
         hi = lo if cue in ('happy','blink') else wing(t,cue)[0]
-        return inner+width*t,lo+(hi-lo)*v*u**1.59,2.38
-    feature(model,'Outer corner',side,tail,lambda u,v:mix([237,157,132],[51,28,27],np.minimum(1,.31*u+.90*v)),24,2)
-    for start,reach,depth in ((.49,.043,1.55),(.676,.057,1.82),(.77,.041,1.25)):
+        return inner+width*t,lo+(hi-lo)*v*u**(1.53+.11*side),2.38
+    def corner_ink(u,v):
+        # Let the line curl around the white and fade into the lower lid.
+        ink = mix([217,122,97],[70,35,32],np.minimum(1,.56*u+.74*v))
+        edge = .82*v**2+.18*bell((u-.953)/.05)
+        return mix(ink,[46,25,27],edge)
+    feature(model,'Outer corner',side,tail,corner_ink,28,6)
+
+    for start,reach,drop in ((.56+.018*side,.032,1.87),(.702-.017*side,.039,1.88),(.786,.032,1.23)):
         def lower_tip(u,v,cue):
             t = start+reach*u
             lo,_ = lids(t,cue)
-            drop = .58 if cue in ('blink','happy') else depth
-            return inner+width*t,lo-drop*u**.8+.99*v*(1-u),2.1
-        feature(model,'Lower lash tip',side,lower_tip,'#c88876',8,1)
+            stroke = 0 if cue in ('blink','happy') else 1
+            return inner+width*t,lo+stroke*(.86*(v-.45)*(1-u)-drop*u**.74),2.1
+        feature(model,'Lower lash tip',side,lower_tip,lambda u,v:mix([183,103,88],[242,176,154],u),10,1)
+
     def crease(u,v,cue):
-        t = .03+.75*u
+        t = .035+(.754-.012*side)*u
         _,base = lids(t,cue)
         if cue in ('happy','blink'):
             base = 122+7*np.sin(np.pi*t)
-        return inner+width*t,base+9.5+.52*bell((u-.37)/.23)+(v-.5)*1.10*np.sin(u*np.pi)**.84,1.3
-    feature(model,'Eyelid',side,crease,lambda u,v:mix([232,179,154],[172,111,91],np.sin(u*np.pi)))
+        depth = 8.62+1.62*bell((u-.31-.07*side)/.35)
+        weight = 2.4*bell((u-.555-.08*side)/.54)*np.sin(u*np.pi)**.64
+        return inner+width*t,base+depth+(v-.5)*weight,1.3
+    def crease_ink(u,v):
+        return mix([238,174,153],[169,96,78],.74*np.sin(u*np.pi)**.73*bell((v-.51)/.32))
+    feature(model,'Eyelid',side,crease,crease_ink,48,6)
+
     def brow(u,v,cue):
         tilt = 0 if cue!='puzzled' else 10*side*(1-u)
         y = 166.5+5.8*np.sin(np.pi*u)-8*u+tilt+{'surprised':8,'happy':3,'blink':-4}.get(cue,0)
