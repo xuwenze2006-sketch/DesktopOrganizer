@@ -220,7 +220,7 @@
 
 ## 源码目录边界
 
-- 源码按职责存放在 `src/` 子目录：`App`、`Desktop`、`Layout`、`Pet`、`Inbox`、`Rules`、`Files`、`Persistence`、`ShellInterop`；全部文件继续使用同一个 `DesktopOrganizer` 命名空间，目录只表达职责，不改变类型全名。
+- 源码按职责存放在 `src/` 子目录：`App`、`Desktop`、`Focus`、`Study`、`Search`、`Layout`、`Pet`、`Inbox`、`Rules`、`Files`、`Persistence`、`ShellInterop`；全部文件继续使用同一个 `DesktopOrganizer` 命名空间，目录只表达职责，不改变类型全名。
 - `DesktopOrganizer.csproj`、`DesktopOrganizer.slnx`、`App.xaml`、`App.xaml.cs` 必须留在仓库根目录：WPF 默认 `ApplicationDefinition` 只在项目根目录生效，把 `App.xaml` 移入子目录会失去生成的入口点 `Main`。
 - 编译项继续依赖 SDK 默认通配符递归收集，`.csproj` 只登记非默认资源；`app.manifest` 的路径随源码位置同步为 `src\App\app.manifest`。
 - 契约测试读取源码时统一通过 `TestProjectFiles.SourcePath`/`ReadSource` 解析位置，并由 `TestProjectFilesTests` 校验登记文件真实存在；移动源码必须同步该定位表。

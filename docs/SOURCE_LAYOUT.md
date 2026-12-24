@@ -11,19 +11,22 @@
 
 | 目录 | 内容 |
 |---|---|
-| `src/App/` | 主窗口的大部分分部类、专注工作台、计划和聊天界面、主题、`app.manifest` 与发布配置 |
-| `src/Desktop/` | 桌面宿主、图标布局与几何、搜索、回收站与剪贴板、专注计时与计划协调、学习助手客户端 |
+| `src/App/` | 主窗口公共逻辑、共享样式与主题、`app.manifest` 与发布配置 |
+| `src/Desktop/` | 桌面宿主、图标布局与几何、回收站与剪贴板 |
+| `src/Focus/` | 专注计时、任务、工作台、提示音和专注记录 |
+| `src/Study/` | 学习计划、桌面日程、提醒、助手及其设置和存储 |
+| `src/Search/` | 搜索窗口、索引、筛选、定位与计算器 |
 | `src/Layout/` | 工作区布局、布局序列化与恢复、网格与分组放置策略 |
 | `src/Pet/` | 桌宠目录、素材库、场景与动画 |
 | `src/Inbox/` | 待整理收件箱队列、窗口与标签策略 |
 | `src/Rules/` | 整理规则引擎、用户规则与自动分类 |
 | `src/Files/` | 文件操作、操作日志与文件夹门户 |
-| `src/Persistence/` | `MainWindow.Persistence.cs`、`AppDiagnostics.cs`、桌面路径、启动项、托盘、专注记录、计划和助手设置 |
+| `src/Persistence/` | `MainWindow.Persistence.cs`、`AppDiagnostics.cs`、桌面路径、启动项、托盘 |
 | `src/ShellInterop/` | `NativeMethods` 系列 P/Invoke 与 Shell 图标/命名空间互操作 |
 | `docs/` | 架构、变更日志、实机清单、开源参考与历史报告 |
 | `scripts/` | 构建、发布、测试与工作区维护脚本，另含桌宠制作工具和三维显示资源 |
 
-跨目录修改可先查[按功能查找代码和测试](MAINTENANCE.md#按功能查找代码和测试)。例如，专注工作台的界面在 `src/App/`，倒计时和任务控制器在 `src/Desktop/`，保存及重启恢复涉及 `src/Persistence/FocusWorkspaceStore.cs`。
+跨目录修改可先查[按功能查找代码和测试](MAINTENANCE.md#按功能查找代码和测试)。例如，从今日计划启动专注时，先查 `src/Study/StudyDayCoordinator.cs` 的时段预留，再查 `src/Focus/FocusWorkspaceController.cs` 的会话处理和 `src/Focus/FocusWorkspaceStore.cs` 的检查点存储。共享样式保留在 `src/App/`，跨目录的 XAML 使用程序集资源路径引用。
 
 `scripts/pet-animation/realtime/` 中由项目文件指定的 `desktop.html`、脚本和资源会复制到 `Assets/Pets/Realtime/`，需要随程序发布。`index.html` 是独立工作室，`silver/` 是银发模型预览。缓存清理和备份查询见 [WORKSPACE.md](WORKSPACE.md)。
 

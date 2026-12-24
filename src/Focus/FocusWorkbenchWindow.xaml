@@ -5,7 +5,7 @@
         WindowStartupLocation="CenterOwner" Style="{DynamicResource WarmDialogWindowStyle}">
     <Window.Resources>
         <ResourceDictionary>
-            <ResourceDictionary.MergedDictionaries><ResourceDictionary Source="WarmDialogResources.xaml"/></ResourceDictionary.MergedDictionaries>
+            <ResourceDictionary.MergedDictionaries><ResourceDictionary Source="/DesktopOrganizer;component/src/App/WarmDialogResources.xaml"/></ResourceDictionary.MergedDictionaries>
             <Style x:Key="WorkbenchTabStyle" TargetType="TabItem">
                 <Setter Property="Padding" Value="13,6"/>
                 <Setter Property="Margin" Value="0,0,4,0"/>

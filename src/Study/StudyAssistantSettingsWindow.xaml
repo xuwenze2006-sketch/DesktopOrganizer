@@ -5,7 +5,7 @@
         WindowStartupLocation="CenterOwner" Style="{DynamicResource WarmDialogWindowStyle}">
     <Window.Resources>
         <ResourceDictionary>
-            <ResourceDictionary.MergedDictionaries><ResourceDictionary Source="WarmDialogResources.xaml"/></ResourceDictionary.MergedDictionaries>
+            <ResourceDictionary.MergedDictionaries><ResourceDictionary Source="/DesktopOrganizer;component/src/App/WarmDialogResources.xaml"/></ResourceDictionary.MergedDictionaries>
         </ResourceDictionary>
     </Window.Resources>
     <Grid Margin="18">

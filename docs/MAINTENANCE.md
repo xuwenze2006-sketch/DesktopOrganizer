@@ -33,17 +33,17 @@
 | 需要改什么 | 从哪里开始 | 核心逻辑和数据 | 代表测试类 | 修改时注意 |
 |---|---|---|---|---|
 | 收件箱与标签 | `MainWindow.Inbox.cs`、`InboxWindow.xaml.cs` | `InboxQueueManager`、`ItemTagPolicy`、根布局 | `InboxActionIdentityTests`、`InboxBatchSelectionTests` | 保留未保存的标签。批量归组逐项核对身份，区分选中项和全部可靠建议。 |
-| 搜索、筛选与定位 | `MainWindow.Search.cs`、`DesktopSearchWindow.Filters.cs` | `DesktopSearchIndex`、`DesktopSearchIndexCache` | `DesktopSearchFilterFlowTests`、`DesktopSearchLocateTests` | 筛选项消失时保留原条件，避免悄悄扩大搜索范围。 |
+| 搜索、筛选与定位 | `src/Search/MainWindow.Search.cs`、`DesktopSearchWindow.Filters.cs` | `DesktopSearchIndex`、`DesktopSearchIndexCache` | `DesktopSearchFilterFlowTests`、`DesktopSearchLocateTests` | 筛选项消失时保留原条件，避免悄悄扩大搜索范围。 |
 | 自动分类与规则 | `MainWindow.AutoClassification.cs`、`MainWindow.Rules.cs` | `DesktopCategoryClassifier`、`OrganizationRuleEngine`、根布局 | `RulePreviewIdentityTests`、`OrganizationRuleEngineTests` | 执行前重新核对已确认的计划与身份，尊重手工归组。 |
 
 ### 专注、学习与桌宠
 
 | 需要改什么 | 从哪里开始 | 核心逻辑和数据 | 代表测试类 | 修改时注意 |
 |---|---|---|---|---|
-| 专注计时、任务和记录 | `MainWindow.FocusTimer.cs`、`MainWindow.FocusWorkspace.cs`、`FocusWorkbenchWindow.xaml.cs` | `FocusCountdown`、`FocusWorkspaceController`、`FocusWorkspaceStore` | `FocusWorkspaceControllerTests`、`FocusWorkspaceStoreTests` | 专注资料与视觉布局分开保存。按轮次 ID 去重，重启不补算离线时长。 |
-| 今日计划与桌面日程 | `DailyStudyPlanView.xaml.cs`、`MainWindow.DesktopAgenda.cs` | `StudyDayCoordinator`、`DesktopAgendaSnapshot`、`Focus/Plans/yyyy-MM-dd.json` | `StudyDayCoordinatorTests`、`StudyPlanReservationTests`、`DesktopAgendaHostTests` | 工作台和聊天共享草稿。采用后才写入计划，启动学习段时先预留，再用专注检查点确认。 |
-| 到点提醒 | `MainWindow.StudyReminders.cs`、`StudyReminderWindow.xaml.cs` | `StudyReminderSchedule`、`Focus/study-reminder-choices.json` | `StudyReminderCoordinatorTests`、`StudyReminderHostTests` | 开始、延后或关闭前核对当前时段。计时或暂停期间不弹出其他时段。 |
-| 学习助手和桌宠聊天 | `MainWindow.StudyAssistant.cs`、`StudyPetChatWindow.xaml.cs` | `StudyAssistantClient`、`Focus/Assistant/assistant-settings.json` | `StudyAssistantSettingsTests`、`StudyPetChatTests` | 密钥由 Windows 凭据管理器保存。测试使用隔离凭据和模拟响应。 |
+| 专注计时、任务和记录 | `src/Focus/MainWindow.FocusTimer.cs`、`src/Focus/MainWindow.FocusWorkspace.cs`、`FocusWorkbenchWindow.xaml.cs` | `FocusCountdown`、`FocusWorkspaceController`、`FocusWorkspaceStore` | `FocusWorkspaceControllerTests`、`FocusWorkspaceStoreTests` | 专注资料与视觉布局分开保存。按轮次 ID 去重，重启不补算离线时长。 |
+| 今日计划与桌面日程 | `DailyStudyPlanView.xaml.cs`、`src/Study/MainWindow.DesktopAgenda.cs` | `StudyDayCoordinator`、`DesktopAgendaSnapshot`、`Focus/Plans/yyyy-MM-dd.json` | `StudyDayCoordinatorTests`、`StudyPlanReservationTests`、`DesktopAgendaHostTests` | 工作台和聊天共享草稿。采用后才写入计划，启动学习段时先预留，再用专注检查点确认。 |
+| 到点提醒 | `src/Study/MainWindow.StudyReminders.cs`、`StudyReminderWindow.xaml.cs` | `StudyReminderSchedule`、`Focus/study-reminder-choices.json` | `StudyReminderCoordinatorTests`、`StudyReminderHostTests` | 开始、延后或关闭前核对当前时段。计时或暂停期间不弹出其他时段。 |
+| 学习助手和桌宠聊天 | `src/Study/MainWindow.StudyAssistant.cs`、`StudyPetChatWindow.xaml.cs` | `StudyAssistantClient`、`Focus/Assistant/assistant-settings.json` | `StudyAssistantSettingsTests`、`StudyPetChatTests` | 密钥由 Windows 凭据管理器保存。测试使用隔离凭据和模拟响应。 |
 | 桌宠素材、动作与陪读 | `MainWindow.DesktopPet.cs`、`DesktopPetPicker.xaml.cs` | `DesktopPetLibrary`、`DesktopPetWidget.Companion.cs`、`PetLibrary/library.json` | `DesktopPetLibraryTests`、`PetCompanionMotionTests` | 素材导入保留源文件，测试使用隔离素材库。 |
 | 三维黑发伙伴 | `DesktopPetWidget.Realtime.cs`、`DesktopPetRealtimeRenderer.cs` | `scripts/pet-animation/realtime/desktop.html` 与项目文件声明的随包资源 | `RealtimePetTests`、`RealtimePetGroundTests` | 发布需保留 `Assets/Pets/Realtime/`。同时检查 WebView2 不可用时的二维回退。 |
 

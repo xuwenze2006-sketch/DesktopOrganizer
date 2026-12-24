@@ -22,7 +22,7 @@ internal static class TestProjectFiles
             ["RulePreviewWindow.xaml"] = "src/App",
             ["SimpleInputDialog.xaml"] = "src/App",
             ["WorkspaceManagerWindow.xaml"] = "src/App",
-            ["DesktopSearchWindow.xaml"] = "src/Desktop",
+            ["DesktopSearchWindow.xaml"] = "src/Search",
             ["NativeMethods.cs"] = "src/ShellInterop",
             ["NativeMethods.DesktopLayer.cs"] = "src/ShellInterop",
             ["NativeMethods.WindowEvents.cs"] = "src/ShellInterop",
