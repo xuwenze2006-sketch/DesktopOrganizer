@@ -13,11 +13,11 @@
   // Dimensions in metres. Detail views retain their own centre on zoom.
   const frames = {
     body:  {span: 1.70, y: .77},
-    torso: {span: .63, y: .86, detailY: .97},
-    face:  {span: .751, y: 1.23, detailY: 1.242},
-    skirt: {span: .47, y: .635, width: .55},
-    hands: {span: .18},
-    shoes: {span: .25, y: .079, width: .36}
+    torso: {span: .652, y: .99, detailY: 1.112},
+    face:  {span: .534, y: 1.31, detailY: 1.319},
+    skirt: {span: .50, y: .703, width: .55},
+    hands: {span: .195},
+    shoes: {span: .31, y: .104, width: .37}
   };
   const views = {front: 0, angle: 45, left: 90, right: -90, back: 180};
   const expressions = ["happy", "blink", "puzzled", "surprised"];
@@ -61,7 +61,7 @@
       float grain = (.018*stroke+.018*fine+.012*tooth)*(.72+.31*brush);
       // A diffuse wash and a much shorter broken stroke over it. Fewer,
       // brighter tips survive as the light runs across the crown.
-      float band = vLock.z-1.372 + .004*brush + .0014*fine;
+      float band = (vLock.z-1.232)/.71-.252 + .004*brush + .0014*fine;
       float wash = exp(-band*band/.00032);
       float glint = 1.0-smoothstep(.001,.012,abs(band+.002*stroke));
       float flecks = smoothstep(.05,1.32,stroke+.49*fine+.28*brush);
@@ -238,9 +238,9 @@
 
     function updateModel() {
       // Pose the rig in 3D. The camera stays upright in both viewports.
-      vrm.scene.rotation.y = tilt ? .435 : 0;
+      vrm.scene.rotation.y = tilt ? .286 : 0;
       neck.rotation.z = tilt ? .055 : 0;
-      head.rotation.set(0, tilt ? -.274 : 0, tilt ? .15 : 0, "YXZ");
+      head.rotation.set(0, tilt ? -.401 : 0, tilt ? .12 : 0, "YXZ");
       for (const name of expressions)
         vrm.expressionManager?.setValue(name, Number(name === expression));
       vrm.expressionManager?.update();
@@ -286,9 +286,9 @@
       const focus = frame === "body" ? frames.torso : preset;
       if (frame === "hands") {
         vrm.humanoid.getRawBoneNode(hand + "Hand").getWorldPosition(target);
-        target.y -= .046;
+        target.y -= .054;
       } else if (frame === "shoes") {
-        target.set(-.044, focus.y, .02).applyQuaternion(vrm.scene.quaternion);
+        target.set(-.071, focus.y, .00).applyQuaternion(vrm.scene.quaternion);
       } else {
         target.set(0, T.MathUtils.lerp(focus.detailY ?? focus.y, focus.y, Math.min(1, span / focus.span)), 0);
       }

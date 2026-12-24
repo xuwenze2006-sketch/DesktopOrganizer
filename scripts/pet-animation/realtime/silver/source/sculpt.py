@@ -2,6 +2,15 @@
 import numpy as np
 
 
+# Preserve the finished portrait and all expression deltas in a common scale.
+CHIN = 1.232
+HEAD_SCALE = .71
+
+
+def portrait(points):
+    return points * (.001 * HEAD_SCALE) + [0, CHIN, 0]
+
+
 def grid(n, m):
     """n by m grid squares. The first parameter runs along each row."""
     return np.meshgrid(np.linspace(0, 1, n+1), np.linspace(0, 1, m+1))
@@ -189,9 +198,9 @@ class Sculpt:
         if not isinstance(color, str):
             colors = np.broadcast_to(color, p.shape).reshape(-1,3)
             color = '#ffffff'
-        morphs = {cue: (dest-p).reshape(-1,3) * .001 for cue, dest in (poses or {}).items()}
+        morphs = {cue: (dest-p).reshape(-1,3) * (.001 * HEAD_SCALE) for cue, dest in (poses or {}).items()}
         points = p.reshape(-1,3)
-        mesh = dict(name=name, vertices=(points+[0,1120,0])*.001, triangles=tri, color=color,
+        mesh = dict(name=name, vertices=portrait(points), triangles=tri, color=color,
                     bone='head', morphs=morphs, unlit=ink,
                     uv=None if uv is None else uv.reshape(-1,2),
                     normals=None if normals is None else normals.reshape(-1,3))

@@ -76,12 +76,18 @@ def check_outfit(parts, read):
         p,q = surface(a)[0],surface(b)[0]
         return np.linalg.norm(p[:,None]-q,axis=2).min()
 
-    chin, crown = height("Porcelain")
-    assert abs(crown/(crown-chin)-4.5) < .01
+    chin, skull = height("Porcelain")
+    crown = height("Hair crown")[1]
+    # Measure what is visible in the standing concept. Exclude the loose tuft.
+    assert chin < skull < crown < height("Crown tuft")[1]
+    assert 6.02 < crown/(crown-chin) < 6.2
+    assert .12 < np.ptp(surface("Porcelain")[0][:,0])/crown < .132
+    assert .52 < height("Back fall 0")[0]/crown < .56
     hem, shoulders = height("Knit pullover")
     collar, throat = height("Sailor collar and neck")
     skirt, waist = height("Skirt folds")
-    assert .48 < skirt < .53 and .74 < hem < waist < .81
+    assert .365 < skirt/crown < .38 and .57 < hem/crown < .58
+    assert .012 < waist-hem < .035
     check_closed("Skirt folds")
     folds = surface("Skirt folds")[0]
     assert np.ptp(folds[folds[:,1] < skirt+.025,0]) > .32
@@ -89,6 +95,8 @@ def check_outfit(parts, read):
     assert collar < shoulders < chin < throat
     knot, top = height("Ribbon knot")
     assert knot < top < chin and top < shoulders
+    assert .745 < (knot+top)/(2*crown) < .765
+    assert gap("Ribbon knot","Knit pullover") < .005
     for part, sign in (("left",1), ("right",-1)):
         sleeve, shoulder = height(part+" sleeve")
         cuff, seam = height(part+" cuff")
@@ -104,20 +112,30 @@ def check_outfit(parts, read):
         # fittings must be close to their mounts, on the outside of the foot.
         sole = surface(part+" shoe")[0]
         contact = sole[sole[:,1] < 1e-5]
-        assert np.ptp(contact[:,2]) > .09 and np.ptp(contact[:,0]) > .05
-        assert height(part+" strap")[1] > height(part+" vamp")[1]+.012
+        assert abs(sole[:,1].min()) < 1e-6 and len(contact)
+        if sign > 0:
+            assert np.ptp(contact[:,2]) > .09 and np.ptp(contact[:,0]) > .05
+        else:
+            assert contact[:,2].min() > sole[:,2].max()-.01
+            assert sole[sole[:,2].argmin(),1] > .065  # lifted heel
+        # The instep strap crosses above the front opening, even when tilted.
+        vamp = surface(part+" vamp")[0]
+        assert height(part+" strap")[1] > vamp[vamp[:,2] > vamp[:,2].max()-.04,1].max()+.012
         assert sign*(surface(part+" clasp")[0][:,0].mean()-sole[:,0].mean()) > .02
         assert gap(part+" clasp",part+" strap") < .001
         assert gap(part+" pin",part+" clasp") < .001
         tip = min(tips)
         assert skirt < tip < palm < cuff < wrist < sleeve < seam < shoulder < shoulders
-        assert abs(shoulders-shoulder) < .04 and height(part+" shoe")[0] == 0
+        assert .443 < tip/crown < .467 and abs(shoulders-shoulder) < .04
         assert height(part+" tights")[1] > skirt
+        shin = surface(part+" tights")[0]
+        thigh = shin[(shin[:,1] > skirt+.01) & (shin[:,1] < hem)]
+        assert thigh[:,2].max() < .084 and thigh[:,2].min() > -.08
         for piece in ("Bow loop ", "Ribbon "):
             points = surface(piece+str(sign))[0]
             assert (points[:,0]*sign > 0).all()
             assert points[:,1].min() < knot < points[:,1].max()
-            assert points[:,2].min() > .07
+            assert points[:,2].min() > .055
         # Contrasting yarn runs down the front and sides, including the cuffs.
         for name in (part+" sleeve",part+" cuff","Knit pullover"):
             _, rgb = surface(name)
@@ -252,7 +270,7 @@ def check_details(doc, data):
         bottom = np.full(len(x), np.inf)
         np.minimum.at(bottom, columns.reshape(-1), mouth[:,1])
         gap = np.interp(gloss[:,0], x, bottom)-gloss[:,1]
-        assert np.all((gap > .001) & (gap < .004)), (cue, gap.min(), gap.max())
+        assert np.all((gap > .00071) & (gap < .00284)), (cue, gap.min(), gap.max())
     for name in ("Smile","Lip line","Lower lip"):
         assert np.array_equal(posed(parts[name], ""), posed(parts[name], "blink"))
     skin = parts["Porcelain"]

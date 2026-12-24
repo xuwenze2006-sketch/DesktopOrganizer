@@ -156,7 +156,7 @@ class Avatar:
         # Let the roots turn with the skull without swinging the full length
         # of the hair through the collar. Both bind transforms use world space.
         if name.startswith("Back fall") or name == "Sidelock":
-            t = np.clip((v[:, 1] - .96) / .28, 0, 1)
+            t = np.clip((v[:, 1] - 1.045) / .24, 0, 1)
             joints[:, 1] = self.joints["chest"]
             weights[:, 0] = np.rint(255 * t**2 * (3 - 2*t))
             weights[:, 1] = 255 - weights[:, 0]

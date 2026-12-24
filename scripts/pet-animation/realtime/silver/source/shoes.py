@@ -22,23 +22,57 @@ def _sock(y):
     return width,(toe+heel)/2,(toe-heel)/2
 
 
+def _sole_profile(c, z):
+    arch = 7.3*np.clip((z+2)/8,0,1)*np.clip((56-z)/31,0,1)
+    rise = 2.4*np.clip((c-.4)/.6,0,1)**4 + arch
+    rim = 13.4+7.4*np.minimum(c,0)**2+1.8*np.maximum(c,0)**8+1.7*arch/7
+    return rise,rim
+
+
+_SOLE = np.array([(0,.914),(.06,.966),(.15,.988),(.34,1),(.78,1),
+                  (.84,.998),(.9,.996),(.93,.984),(.96,.972),(1,.958)])
+
+
+def _pitch(sign):
+    return 0 if sign>0 else .55
+
+
+def ankle_height(sign):
+    # Roll the free foot onto its toe. Compute the joint height from the
+    # actual sole, including the rounded edge, so it just meets the floor.
+    angle = _pitch(sign)
+    if not angle:
+        return .078
+    _,z = _last(0)
+    rise, rim = _sole_profile(1, z)
+    t,scale = _SOLE.T
+    y = rise*(1-t)+rim*t
+    return .001*np.max((78-y)*np.cos(angle)+(46+(z-46)*scale)*np.sin(angle))
+
+
 def leg(add, side, sign, bones):
     ankle, knee, thigh = (np.array(bones[side+b])*1000 for b in ('Foot','LowerLeg','UpperLeg'))
-    turn = -.085 if sign>0 else -.24
+    turn = -.23 if sign>0 else .15
     ct,st = np.cos(turn),np.sin(turn)
+    cp,sp = np.cos(_pitch(sign)),np.sin(_pitch(sign))
 
     def world(x,y,z):
-        return xyz(ankle[0]+ct*x+st*z, y, ankle[2]+ct*z-st*x)
+        forward = cp*z+sp*(y-78)
+        return ankle + xyz(ct*x+st*forward, cp*(y-78)-sp*z, ct*forward-st*x)
 
     a = np.arange(48)[None,:]*np.pi/24
     s,c = np.sin(a),np.cos(a)
     h = np.array([29,37,44,48,52,56,60,64,67,70,74,78,82,86,91,99,108,125])[:,None]
     w,cz,d = _sock(h)
     foot = world(w*s,h,cz+d*c)
-    # The shin follows the actual bent knee instead of staying vertical.
-    start = np.maximum(0,(h-85)/(knee[1]-85))
-    start *= np.clip((h-85)/25,0,1)
-    foot += xyz((knee[0]-ankle[0])*start,0,(knee[2]-ankle[2]-31)*start)
+    # Blend the tilted opening of the shoe into the shin. Above the instep
+    # the stocking sections become horizontal in the plane of the calf.
+    start = np.maximum(0,(h-78)/(knee[1]-ankle[1]))
+    center = ankle+(knee-ankle)*start
+    calf = center[:,None,:]+xyz(w*s,0,d*c-12*np.sin(np.pi*start))
+    blend = np.clip((h-89)/36,0,1)
+    foot = mix(foot,calf,blend*blend*(3-2*blend))
+
     shade = .22*bell((h-51)/7)*c**4+.13*bell((h-53)/22)
     shade += .22*bell((h-86)/8)*np.maximum(c,0)**2+.16*(1-c)*bell((h-72)/12)
     shade += .24*bell((h-60-26*c)/8)*bell((c-.45)/.53)
@@ -46,15 +80,18 @@ def leg(add, side, sign, bones):
 
     # Carry the stocking over the calf and the knee in one continuous surface.
     controls = []
-    for t,r in ((.25,32.8),(.4,37),(.55,43),(.65,44),(.76,42),(.89,38.7),(.96,39),(1,40)):
+    for t,r in ((.19,30),(.37,34),(.56,42),(.66,44),(.77,43),(.89,39.5),(.96,39.4),(1,40)):
         x,y,z = ankle+(knee-ankle)*t
-        controls.append((x,y,z-12*np.sin(np.pi*t),r))
+        controls.append((x+sign*8*bell((t-.69)/.205),y,z-10*np.sin(np.pi*t)-4*bell((1-t)/.095),r))
     for t,r in ((.06,41),(.14,43),(.24,48),(.35,53),(.48,56),(.75,60)):
-        controls.append((*((1-t)*knee+t*thigh),r))
+        x,y,z = (1-t)*knee+t*thigh
+        controls.append((x,y,z-5*bell(t/.11),r))
     x,y,z,r = np.moveaxis(spline(controls,np.linspace(0,1,42)[:,None]),-1,0)
-    points = xyz(x+r*s,y,z+r*1.055*c)
+    # Keep the patella round where the free leg bends forward.
+    knee_band = bell((y-knee[1])/37)
+    points = xyz(x+r*s,y,z+(r*1.055+2.6*knee_band)*c)
     color = tint(y,(140,[255,247,245]),(300,[255,247,244]),(375,[252,238,236]),
-                 (412,[255,247,243]),(495,[235,212,212]),(540,[182,152,156]),(610,[146,113,120]))
+                 (466,[255,247,243]),(534,[235,212,212]),(582,[182,152,156]),(680,[146,113,120]))
     rgb = mix(color,[213,182,183],.21*(1-c)+.09*s*s)
     shell(add,side+' tights',side+'UpperLeg',np.vstack([foot,points]),np.vstack([sock,rgb]))
     _leather(add,side,world)
@@ -66,12 +103,8 @@ def _leather(add,side,world):
     s,c = np.sin(a),np.cos(a)
     x,z = _last(a)
     toe,heel = np.maximum(c,0),np.maximum(-c,0)
-    # The outsole lifts slightly under the arch and rolls upward at the toe.
-    arch = 7.3*np.clip((z+2)/8,0,1)*np.clip((56-z)/31,0,1)
-    rise = 2.4*np.maximum((toe-.4)/.6,0)**4 + arch
-    rim = 13.4+7.4*heel**2+1.8*toe**8+1.7*arch/7
-    t,scale = np.array([(0,.914),(.06,.966),(.15,.988),(.34,1),(.78,1),
-                        (.84,.998),(.9,.996),(.93,.984),(.96,.972),(1,.958)]).T[:,:,None]
+    rise,rim = _sole_profile(c,z)
+    t,scale = _SOLE.T[:,:,None]
     sole = world(x*scale, rise*(1-t)+rim*t, 46+(z-46)*scale)
     rubber = tint(t,(0,[38,29,36]),(.12,[49,38,44]),(.33,[61,49,53]),
                   (.78,[63,51,56]),(.84,[84,64,60]),(.90,[51,35,39]),(1,[29,21,27]))

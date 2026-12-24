@@ -39,12 +39,14 @@ def skirt(add):
     a = u+.009*v+.016*v*np.sin(3*u+.8)
     s,c = np.sin(a),np.cos(a)
     drape = 11*s*s-4.8*s+1.3*np.sin(3*a-.4)+.6*np.cos(5*a)
-    y = 502+h+v*(drape+rise)+2*s*(1-v)
+    y = 548+1.145*h+v*(drape+rise)+2*s*(1-v)
     r = (.55+.45*v)*depth-inset+1.45*v*np.cos(3*a+.4)
-    w = 123+58*v-7*v*v
-    d = 80+32*v-7*v*v
+    w = 115+68*v-9*v*v
+    d = 72+36*v-7*v*v
     x = 7-2*v+(w+r)*s
     z = 1+11*v+(d+r)*c
+    # Let the front pleats drape over the slightly advanced knee.
+    z += 7*bell((x+53)/62)*bell((h-104)/106)*np.maximum(c,0)
     shade = .19*bell((h-262-2*s)/17)+.10*bell((h-281)/31)
     shade += .075*s**2+.048*bell((h-145)/90)*s**10
     light = .058*bell((h-95)/112)*c**2
@@ -74,8 +76,8 @@ def _knit(add, name, bone, controls, stripes, side=0):
         radius *= np.minimum(1,w/34)
         drape = 2.3*gather*np.sin(5*a)+3.7*np.sin(a*side+.4)*bell((h-39)/65)
         shadow = .22*bell((h-1.5)/6)+.118*pinch+.049*gather*(1-fold)
-        shadow += .17*bell((y-994)/80)*np.maximum(-side*np.sin(a),0)**3
-        shadow += .16*bell((y-1037)/35)
+        shadow += .17*bell((y-1125)/80)*np.maximum(-side*np.sin(a),0)**3
+        shadow += .16*bell((y-1171)/35)
     else:
         # Several folds meet the waistband at different heights. The centre
         # stays quiet while the two sides turn under the loose knit.
@@ -93,10 +95,10 @@ def _knit(add, name, bone, controls, stripes, side=0):
         shadow += .15*bell((h-2)/3)+.11*flank*bell((h-140)/100)
         x = w*np.sin(a)
         # Contact under the collar, pressed loops and the two loose tails.
-        shadow += front*(.20*bell((y-994-.49*np.abs(x))/16)+
-                         .24*bell((y-960)/26)*bell(x/76)+
-                         .18*bell((np.abs(x)-34)/22)*bell((y-920)/36))
-        shadow += .24*front*bell((np.abs(x)-95)/22)*bell((y-968)/67)
+        shadow += front*(.20*bell((y-1031-.20*np.abs(x))/16)+
+                         .24*bell((y-995)/26)*bell(x/76)+
+                         .18*bell((np.abs(x)-34)/22)*bell((y-960)/30))
+        shadow += .24*front*bell((np.abs(x)-91)/20)*bell((y-967)/69)
         shadow += .13*flank*bell((h-145)/92)
     x = cx+(w+radius)*np.sin(a)
     z = cz+(d+radius)*np.cos(a)
@@ -116,9 +118,9 @@ def _collar(add):
     turn = np.maximum(0,v-1)
     x = (54+79*f)*s*(1+.49*f*back**2)
     tip = (1-np.abs(s)) * front
-    y = 1090-31*f-(72-16*f)*tip-(13+64*f)*back**1.5
+    y = 1090-31*f-(36-12*f)*tip-(13+64*f)*back**1.5
     y += 3.6*np.sin(np.pi*f)-196*turn+2*s
-    z = (52+17*f)*c+(28+6*f)*front**4-(5+22*f)*back
+    z = (52+15*f)*c+(17+2*f)*front**4-(5+22*f)*back
     z += (4.6*np.sin(np.pi*f)-94*turn)*c
     red = tint(v,(0,[114,45,51]),(.13,[158,55,61]),(.48,[167,64,68]),
                (.95,[155,52,61]),(1,[122,42,53]),(1.03,[68,26,37]))
@@ -128,8 +130,8 @@ def _collar(add):
     # Continue the facing into a warm neckline and a shaded throat.
     neck,skin = [],[]
     for t in np.linspace(.01,1,10):
-        neck.append(xyz((54-15*t)*s,1090+20*t-(1-t)*(72*tip+13*back-2*s),
-                        (52-13*t)*c+(1-t)*(28*front**4-5*back)))
+        neck.append(xyz((54-15*t)*s,1090+20*t-(1-t)*(36*tip+13*back-2*s),
+                        (52-13*t)*c+(1-t)*(17*front**4-5*back)))
         skin.append(mix([255,213,190],[174,88,79],.04+.26*bell(t/.16)+.48*t**2))
     for height, tone in [(1130,[225,153,136]),(1160,[211,137,122]),(1176,[205,124,111])]:
         neck.append(xyz(39*s,height,40*c))
@@ -180,7 +182,22 @@ def _bow(add):
 
 
 def sweater(add):
-    _knit(add,'Knit pullover','chest',[
+    # Grade the bodice, bow, neckline and their inlaid threads together.
+    # The knitted hem sits at 850 mm and the collar at 1208 mm. Keep
+    # the neckline snug where the fabric turns into the neck.
+    def fitted(name, vertices, *args, **kwargs):
+        x,y,z = vertices.T
+        neck = np.clip((y-1.058)/.045,0,1)
+        if name.startswith(("Ribbon","Bow")):
+            # Sit the knot just below the V and taper the tails to mid-chest.
+            y = 1.000+(y-.968)*.84
+            # Follow the slope of the chest. The back of the knot must
+            # touch the knit even though the loops stand proud of it.
+            z += .008-.028*np.clip((y-.94)/.08,0,1)
+        add(name, xyz(x*(.89-.12*neck), .850+1.096*(y-.763),
+                      z*(.87-.07*neck)), *args, **kwargs)
+
+    _knit(fitted,'Knit pullover','chest',[
         (763,7,1,131,90),(765,7,1,140,96),(770,7,1,141,96),
         (788,6,1,138,93),(798,6,1,135,91),(801,6,1,135,91),
         (807,5,1,145,96),(819,4,1,145,97),(843,2,1,134,92),
@@ -188,20 +205,20 @@ def sweater(add):
         (993,0,3,131,85),(1020,0,1,136,74),(1041,0,0,127,60),
         (1055,0,0,114,51),(1064,0,0,79,44),(1069,0,0,44,33)
     ],16)
-    _collar(add)
-    _bow(add)
+    _collar(fitted)
+    _bow(fitted)
 
 
 def sleeve(add,side,s,wrist):
     cx,cy,cz = np.array(wrist)*1000
     _knit(add,side+' sleeve',side+'UpperArm',[
-        (cy+35,cx,cz,31,30),(cy+40,cx,cz,37,36),
-        (cy+47,cx-s,cz-4,44,43),(cy+63,cx-4*s,cz-10,47,46),
-        (cy+89,cx-10*s,cz-20,44,44),(840,164*s,(cz-20)*.53,42,42),
-        (878,157*s,6,40,43),(909,153*s,1,42,45),
-        (961,139*s,2,43,50),(997,127*s,0,45,53),
-        (1024,120*s,0,42,49),(1040,116*s,0,33,38),
-        (1050,112*s,0,17,21),(1052,109*s,0,4,5)
+        (cy+35,cx,cz,30,29),(cy+40,cx,cz,35,34),
+        (cy+48,cx-s,cz-3,41,39),(cy+66,cx-3*s,cz-9,43,41),
+        (cy+96,cx-10*s,cz-19,40,40),(941,146*s,(cz-20)*.53,38,39),
+        (986,138*s,6,37,39),(1025,135*s,1,38,41),
+        (1086,123*s,2,39,45),(1127,113*s,0,41,47),
+        (1157,105*s,0,39,43),(1170,102*s,0,31,34),
+        (1184,99*s,0,16,19),(1187,98*s,0,4,5)
     ],8,s)
     a = np.arange(48)[None,:]*np.pi/24
     h = np.array([-5,-3,0,4,23,24,30,31,37,40,42])[:,None]

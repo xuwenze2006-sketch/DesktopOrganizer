@@ -17,7 +17,7 @@ def _surface(add, name, side, wrist, sign, twist, points, colors):
     rgb = np.vstack([colors.reshape(-1,3), colors[[0,-1]].mean(axis=1)])
     x,y,z = p.T
     c,s = np.cos(twist), np.sin(twist)
-    vertices = wrist + .001*xyz(sign*(c*x-s*z),y,s*x+c*z)
+    vertices = wrist + .001*xyz(1.035*sign*(c*x-s*z),1.15*y,1.035*(s*x+c*z))
     # Blend the six separate surfaces into a continuous lit skin at their
     # junctions. Keep the creases only in the webs between the fingers.
     loop = np.roll(points,-1,axis=1)-np.roll(points,1,axis=1)

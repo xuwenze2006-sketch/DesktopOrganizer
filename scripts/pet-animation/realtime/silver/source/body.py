@@ -1,22 +1,23 @@
 """Standing silhouette for the silver companion, in metres, facing +Z."""
 from hands import hand
-from shoes import leg
+from sculpt import CHIN, HEAD_SCALE
+from shoes import ankle_height, leg
 from uniform import skirt, sleeve, sweater
 
 
 BONES = {
-    "hips": (.009, .694, 0), "spine": (.005, .822, 0), "chest": (0, .937, 0),
-    "neck": (0, 1.076, 0), "head": (0, 1.15, 0),
+    "hips": (.009, .791, 0), "spine": (.005, .928, 0), "chest": (0, 1.068, 0),
+    "neck": (0, 1.196, 0), "head": (0, CHIN+.030*HEAD_SCALE, 0),
 }
 for side, s in (("left", 1), ("right", -1)):
-    # Weight over the left foot, right knee forward and right toe turned out.
+    # Weight over the left foot, right knee forward and right heel lifted.
     BONES.update({
-        side + "UpperArm": (.118*s, 1.024, 0),
-        side + "LowerArm": (.157*s, .878, .006),
-        side + "Hand": (.184*s+.008, .711-.007*s, .044 if s>0 else .053),
-        side + "UpperLeg": (.009+.073*s, .696, 0),
-        side + "LowerLeg": (.047, .378, .019) if s>0 else (-.043, .367, .032),
-        side + "Foot": (.034, .078, .009) if s>0 else (-.122, .078, -.041),
+        side + "UpperArm": (.105*s, 1.157, 0),
+        side + "LowerArm": (.138*s, .986, .006),
+        side + "Hand": (.169*s+.008, .791-.007*s, .037 if s>0 else .046),
+        side + "UpperLeg": (.009+.07*s, .792, 0),
+        side + "LowerLeg": (.041, .481, .012) if s>0 else (-.044, .477, .04),
+        side + "Foot": (.002 if s>0 else -.153, ankle_height(s), .009 if s>0 else -.128),
     })
 
 
