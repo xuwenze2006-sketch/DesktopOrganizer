@@ -46,7 +46,7 @@ namespace DesktopOrganizer
             out FileIdInfo fileInformation,
             uint bufferSize);
 
-        internal static bool TryGetFileIdentity(string fullPath, out string? identity)
+        internal static bool TryGetFileIdentity(string fullPath, out string? identity, bool openReparsePoint = false)
         {
             identity = null;
             if (string.IsNullOrWhiteSpace(fullPath))
@@ -62,7 +62,7 @@ namespace DesktopOrganizer
                     FileShareRead | FileShareWrite | FileShareDelete,
                     IntPtr.Zero,
                     OpenExisting,
-                    FileFlagBackupSemantics,
+                    FileFlagBackupSemantics | (openReparsePoint ? FileFlagOpenReparsePoint : 0u),
                     IntPtr.Zero);
 
                 return TryGetFileIdentity(handle, out identity);

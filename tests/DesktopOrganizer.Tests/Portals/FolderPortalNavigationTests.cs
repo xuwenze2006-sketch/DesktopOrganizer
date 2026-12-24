@@ -13,6 +13,92 @@ namespace DesktopOrganizer.Tests;
 public sealed class FolderPortalNavigationTests
 {
     [STATestMethod]
+    public void EntryCommand_UnchangedMenuCopiesOnlyWhileCurrentAndVerified()
+    {
+        using var fixture = new Fixture();
+        fixture.Read("A");
+        fixture.Select(@"A\one.txt");
+        var row = (ListBoxItem)fixture.List.SelectedItem;
+        var menu = GroupContextMenuTests.MenuForRightClick(((Grid)row.Content).Children[1]);
+        void Copy() => ((MenuItem)menu.Items[2]).RaiseEvent(new RoutedEventArgs(MenuItem.ClickEvent));
+
+        fixture.Read("A", () =>
+        {
+            Copy();
+            Assert.IsEmpty(fixture.Copies);
+        });
+        Copy();
+        string path = fixture.PathOf(@"A\one.txt");
+        CollectionAssert.AreEqual(new[] { path }, fixture.Copies);
+        File.AppendAllText(path, "edited");
+        fixture.Read("A");
+        Assert.AreEqual(path, fixture.SelectedPath, "同一文件被编辑后仍可保持选择。");
+        File.Move(path, fixture.PathOf("original.txt"));
+        File.WriteAllText(path, "new");
+        Copy();
+        Assert.HasCount(1, fixture.Copies);
+        StringAssert.Contains(fixture.Window.StatusText.Text, "刷新");
+    }
+
+    [STATestMethod]
+    public void EntryCommand_SameNameAndTimestampReplacementDoesNotInheritSelectionOrRow()
+    {
+        using var fixture = new Fixture();
+        fixture.Read("A");
+        fixture.Select(@"A\one.txt");
+        object row = fixture.List.SelectedItem;
+        string path = fixture.SelectedPath!;
+        DateTime time = File.GetLastWriteTimeUtc(path);
+        File.Move(path, fixture.PathOf("original.txt"));
+        File.WriteAllText(path, "new");
+        File.SetLastWriteTimeUtc(path, time);
+        Assert.AreEqual(time, File.GetLastWriteTimeUtc(path));
+
+        fixture.Read("A");
+
+        Assert.IsNull(fixture.SelectedPath, "同路径的新文件不得继承旧选择。");
+        Assert.IsFalse(fixture.List.Items.Contains(row));
+        fixture.Select(@"A\one.txt");
+        Assert.AreNotSame(row, fixture.List.SelectedItem);
+    }
+
+    [STATestMethod]
+    [DataRow("replaced")]
+    [DataRow("stale")]
+    [DataRow("navigated")]
+    [DataRow("returned")]
+    public void EntryCommand_OldDirectoryMenuCannotNavigateAfterTargetChanged(string change)
+    {
+        using var fixture = new Fixture();
+        fixture.Read("A");
+        fixture.Select(@"A\Nested");
+        var row = (ListBoxItem)fixture.List.SelectedItem;
+        var menu = GroupContextMenuTests.MenuForRightClick(((Grid)row.Content).Children[1]);
+        var open = (MenuItem)menu.Items[0];
+        switch (change)
+        {
+            case "replaced":
+                Directory.Move(fixture.PathOf(@"A\Nested"), fixture.PathOf("original"));
+                Directory.CreateDirectory(fixture.PathOf(@"A\Nested"));
+                break;
+            case "stale":
+                fixture.FailRead = true;
+                fixture.Read("A");
+                fixture.FailRead = false;
+                break;
+            default:
+                fixture.Read("B");
+                if (change == "returned") fixture.Read("A");
+                break;
+        }
+        string current = fixture.Portal.CurrentRelativePath;
+        fixture.Window.StatusText.Text = "";
+        fixture.CompleteRead(() => open.RaiseEvent(new RoutedEventArgs(MenuItem.ClickEvent)));
+        Assert.AreEqual(current, fixture.Portal.CurrentRelativePath);
+        StringAssert.Contains(fixture.Window.StatusText.Text, "刷新");
+    }
+
+    [STATestMethod]
     public void SameDirectoryRefresh_FiveHundredIdenticalRowsKeepTheirMenusAndSelection()
     {
         using var fixture = new Fixture();
@@ -654,6 +740,7 @@ public sealed class FolderPortalNavigationTests
         private readonly ManualResetEventSlim _readEntered = new(false);
         public string Root { get; } = Path.Combine(Path.GetTempPath(), "DesktopOrganizer.Tests", Guid.NewGuid().ToString("N"));
         public MainWindow Window { get; }
+        public List<string> Copies { get; } = [];
         public FolderPortalInfo Portal { get; }
         public bool FailRead { get; set; }
         private object State => Field<IDictionary>("_folderPortalRuntimeStates")[Portal.Id]!;
@@ -669,7 +756,7 @@ public sealed class FolderPortalNavigationTests
             File.WriteAllText(PathOf(@"A\one.txt"), "one");
             File.WriteAllText(PathOf(@"A\two.txt"), "two");
             Assert.IsTrue(FileOperationIdentityGuard.TryCapture(Root, out string identity));
-            Window = new MainWindow(false, backgroundLayoutWriter: _ => { });
+            Window = new MainWindow(false, backgroundLayoutWriter: _ => { }, writeClipboardText: Copies.Add);
             Set("_layoutWriteProtected", true);
             Set("_isSafeModeActive", true);
             Field<ShellIconLoadService>("_shellIconLoadService").Dispose();

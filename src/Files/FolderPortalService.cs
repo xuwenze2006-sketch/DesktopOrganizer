@@ -21,13 +21,19 @@ namespace DesktopOrganizer
         string FullPath,
         bool IsDirectory,
         bool IsReparsePoint,
-        DateTime LastWriteTimeUtc)
+        DateTime LastWriteTimeUtc,
+        string? Identity = null)
     {
         /// <summary>
         /// 重解析点可以显示和交给资源管理器打开，但 Portal 不得继续进入，
         /// 避免 junction/symlink 把枚举边界带到用户指定的根目录之外。
         /// </summary>
         public bool CanNavigate => IsDirectory && !IsReparsePoint;
+
+        public bool IsSameItem(PortalDirectoryEntry other) =>
+            !string.IsNullOrWhiteSpace(Identity) && Identity == other.Identity &&
+            IsDirectory == other.IsDirectory && IsReparsePoint == other.IsReparsePoint &&
+            string.Equals(FullPath, other.FullPath, StringComparison.OrdinalIgnoreCase);
     }
 
     /// <summary>Portal 的一次只读页面查询结果。</summary>
@@ -150,6 +156,7 @@ namespace DesktopOrganizer
         public const int MaximumEntryCount = 500;
 
         private readonly PortalIdentityReader _tryReadIdentity;
+        private readonly PortalIdentityReader _tryReadEntryIdentity;
         private readonly Func<string, bool> _directoryExists;
         private readonly Func<string, IEnumerable<string>> _enumerateTopLevelEntries;
         private readonly Func<string, FileAttributes> _getAttributes;
@@ -164,7 +171,8 @@ namespace DesktopOrganizer
                     "*",
                     SearchOption.TopDirectoryOnly),
                 File.GetAttributes,
-                File.GetLastWriteTimeUtc)
+                File.GetLastWriteTimeUtc,
+                TryReadEntryIdentity)
         {
         }
 
@@ -173,15 +181,47 @@ namespace DesktopOrganizer
             Func<string, bool> directoryExists,
             Func<string, IEnumerable<string>> enumerateTopLevelEntries,
             Func<string, FileAttributes> getAttributes,
-            Func<string, DateTime> getLastWriteTimeUtc)
+            Func<string, DateTime> getLastWriteTimeUtc,
+            PortalIdentityReader? tryReadEntryIdentity = null)
         {
             _tryReadIdentity = tryReadIdentity ?? throw new ArgumentNullException(nameof(tryReadIdentity));
+            _tryReadEntryIdentity = tryReadEntryIdentity ?? _tryReadIdentity;
             _directoryExists = directoryExists ?? throw new ArgumentNullException(nameof(directoryExists));
             _enumerateTopLevelEntries = enumerateTopLevelEntries ??
                 throw new ArgumentNullException(nameof(enumerateTopLevelEntries));
             _getAttributes = getAttributes ?? throw new ArgumentNullException(nameof(getAttributes));
             _getLastWriteTimeUtc = getLastWriteTimeUtc ??
                 throw new ArgumentNullException(nameof(getLastWriteTimeUtc));
+        }
+
+        // 列表展示的是链接本身。读取其身份时不沿链接打开外部目标。
+        private static bool TryReadEntryIdentity(string path, out string identity)
+        {
+            bool ok = NativeMethods.TryGetFileIdentity(path, out string? id, openReparsePoint: true);
+            identity = id ?? string.Empty;
+            return ok;
+        }
+
+        // 根配置和根身份由入口统一核对，命令还需验证当前目录及直属项。
+        public bool IsCurrentEntry(FolderPortalInfo portal, PortalDirectoryEntry entry)
+        {
+            if (string.IsNullOrWhiteSpace(entry.Identity) ||
+                !TryResolveRelativePath(portal.RootPath, portal.CurrentRelativePath, out string directory,
+                    out string relative, out _) || !IsDirectChild(directory, entry.FullPath) ||
+                !TryValidateNavigablePath(portal.RootPath, relative, CancellationToken.None, out _))
+                return false;
+
+            try
+            {
+                var attributes = _getAttributes(entry.FullPath);
+                return attributes.HasFlag(FileAttributes.Directory) == entry.IsDirectory &&
+                    attributes.HasFlag(FileAttributes.ReparsePoint) == entry.IsReparsePoint &&
+                    _tryReadEntryIdentity(entry.FullPath, out string id) && id == entry.Identity;
+            }
+            catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or ArgumentException or NotSupportedException)
+            {
+                return false;
+            }
         }
 
         public PortalReadResult Read(
@@ -309,12 +349,15 @@ namespace DesktopOrganizer
                         throw new InvalidDataException("Portal 枚举器返回了没有名称的项目。");
                     }
 
+                    cancellationToken.ThrowIfCancellationRequested();
+                    string? identity = _tryReadEntryIdentity(fullPath, out string id) ? id : null;
                     entries.Add(new PortalDirectoryEntry(
                         itemName,
                         fullPath,
                         isDirectory,
                         isReparsePoint,
-                        lastWriteTimeUtc));
+                        lastWriteTimeUtc,
+                        identity));
                 }
 
                 IReadOnlyList<PortalDirectoryEntry> ordered = entries

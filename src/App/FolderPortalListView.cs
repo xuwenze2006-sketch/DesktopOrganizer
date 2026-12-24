@@ -82,7 +82,7 @@ internal sealed class FolderPortalListView
 
     private void UpdateRows(IReadOnlyList<PortalDirectoryEntry> entries, int first)
     {
-        string? selected = ((List.SelectedItem as ListBoxItem)?.Tag as PortalDirectoryEntry)?.FullPath;
+        var selected = (List.SelectedItem as ListBoxItem)?.Tag as PortalDirectoryEntry;
         bool focused = List.IsKeyboardFocusWithin;
         var scroll = FindScrollViewer(List);
         int top = (int)(scroll?.VerticalOffset ?? 0);
@@ -103,8 +103,11 @@ internal sealed class FolderPortalListView
         }
         while (List.Items.Count > entries.Count) List.Items.RemoveAt(List.Items.Count - 1);
 
-        if (selected != null && ((List.SelectedItem as ListBoxItem)?.Tag as PortalDirectoryEntry)?.FullPath != selected)
-            List.SelectedIndex = FindIndex(entries, selected);
+        if (selected != null)
+        {
+            int index = FindIndex(entries, selected.FullPath);
+            List.SelectedIndex = index >= 0 && selected.IsSameItem(entries[index]) ? index : -1;
+        }
         if (focused && !List.IsKeyboardFocusWithin) List.Focus();
         if (scroll != null && anchor != null)
         {

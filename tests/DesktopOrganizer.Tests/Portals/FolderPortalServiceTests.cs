@@ -8,6 +8,40 @@ namespace DesktopOrganizer.Tests;
 public sealed class FolderPortalServiceTests
 {
     [TestMethod]
+    [DataRow("missing")]
+    [DataRow("parent-link")]
+    [DataRow("file-link")]
+    [DataRow("unverified")]
+    public void EntryCommand_RefusesUnreadableOrRedirectedTarget(string change)
+    {
+        var portal = CreatePortal(@"C:\Root", "root-id");
+        portal.CurrentRelativePath = "inside";
+        bool afterRead = false;
+        int targetLookups = 0;
+        var service = new FolderPortalService(ReadExpectedIdentity, _ => true,
+            path => [Path.Combine(path, "note.txt")],
+            path =>
+            {
+                if (path.EndsWith("inside", StringComparison.Ordinal))
+                    return afterRead && change == "parent-link"
+                        ? FileAttributes.Directory | FileAttributes.ReparsePoint : FileAttributes.Directory;
+                if (afterRead && change == "missing") throw new FileNotFoundException();
+                return afterRead && change == "file-link" ? FileAttributes.ReparsePoint : FileAttributes.Normal;
+            },
+            _ => DateTime.UnixEpoch,
+            (string _, out string identity) =>
+            {
+                targetLookups++;
+                identity = "entry-id";
+                return change != "unverified";
+            });
+        var entry = service.Read(portal).Entries.Single();
+        afterRead = true;
+        Assert.IsFalse(service.IsCurrentEntry(portal, entry));
+        Assert.AreEqual(1, targetLookups);
+    }
+
+    [TestMethod]
     public void Read_ItemDisappearsDuringEnumeration_PreservesSurvivingEntries()
     {
         string root = Path.Combine(Path.GetTempPath(), "portal-vanishing-entry");

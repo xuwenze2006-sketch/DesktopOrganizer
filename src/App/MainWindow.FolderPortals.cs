@@ -351,7 +351,7 @@ namespace DesktopOrganizer
                         entry != null))
                 {
                     eventArgs.Handled = true;
-                    CopyFolderPortalPath(portal, entry!.FullPath);
+                    CopyFolderPortalPath(portal, entry!);
                     return;
                 }
 
@@ -480,7 +480,7 @@ namespace DesktopOrganizer
 
             var copy = DesktopContextMenuAppearance.CreateItem("复制路径", "\uE8C8");
             copy.InputGestureText = "Ctrl+C";
-            copy.Click += (_, _) => CopyFolderPortalPath(portal, entry.FullPath);
+            copy.Click += (_, _) => CopyFolderPortalPath(portal, entry);
             menu.Items.Add(copy);
             return menu;
         }
@@ -804,7 +804,7 @@ namespace DesktopOrganizer
             FolderPortalInfo portal,
             PortalDirectoryEntry entry)
         {
-            if (!CanUseFolderPortalPath(portal, entry.FullPath))
+            if (!CanUseFolderPortalEntry(portal, entry))
             {
                 return;
             }
@@ -903,26 +903,39 @@ namespace DesktopOrganizer
             return true;
         }
 
+        private bool CanUseFolderPortalEntry(FolderPortalInfo portal, PortalDirectoryEntry entry)
+        {
+            if (!CanUseFolderPortalPath(portal, entry.FullPath)) return false;
+            // 菜单可能比原行活得更久。只接受当前列表仍在使用的那条记录。
+            if (FindFolderPortalState(portal) is { IsStale: false, IsLoading: false, CurrentList: { } list } &&
+                list.Items.Cast<ListBoxItem>().Any(row => ReferenceEquals(row.Tag, entry)) &&
+                _folderPortalService.IsCurrentEntry(portal, entry))
+                return true;
+
+            StatusText.Text = "入口内容已变化或暂时无法确认，请刷新后重新选择";
+            return false;
+        }
+
         private void RevealFolderPortalEntry(
             FolderPortalInfo portal,
             PortalDirectoryEntry entry)
         {
-            if (CanUseFolderPortalPath(portal, entry.FullPath))
+            if (CanUseFolderPortalEntry(portal, entry))
             {
                 RevealInExplorer(entry.FullPath);
             }
         }
 
-        private void CopyFolderPortalPath(FolderPortalInfo portal, string path)
+        private void CopyFolderPortalPath(FolderPortalInfo portal, PortalDirectoryEntry entry)
         {
-            if (!CanUseFolderPortalPath(portal, path))
+            if (!CanUseFolderPortalEntry(portal, entry))
             {
                 return;
             }
 
             try
             {
-                Clipboard.SetText(path);
+                _writeClipboardText(entry.FullPath);
                 StatusText.Text = "已复制真实路径";
             }
             catch (Exception exception)
