@@ -65,6 +65,7 @@ def _fade(height, base, top):
 class Avatar:
     def __init__(self, bones):
         self.data = bytearray()
+        self.bones = bones
         self.joints = {}
         self.expressions = {}
         self.materials = {}
@@ -147,8 +148,8 @@ class Avatar:
         return self.materials[key]
 
     def add(self, name, vertices, triangles, color, bone="hips", colors=None,
-            morphs=None, normals=None, unlit=False, uv=None):
-        """Attach one indexed surface. Expression values are position deltas."""
+            morphs=None, normals=None, unlit=False, uv=None, normal_morphs=None):
+        """Attach one indexed surface. Expressions use position and optional normal deltas."""
         v = np.asarray(vertices, dtype=float)
         f = np.asarray(triangles, dtype=int)
         if (v.ndim != 2 or v.shape[1] != 3 or f.ndim != 2 or f.shape[1] != 3
@@ -166,6 +167,24 @@ class Avatar:
             weights[:,0] = 255-_fade(v[:,1],1.212,1.251)
             weights[:,2] = _fade(v[:,1],1.24,1.284)
             weights[:,1] = 255-weights[:,0]-weights[:,2]
+        elif name == "Knit pullover":
+            # Keep the folded hem against the skirt as the torso leans in.
+            joints[:,1] = self.joints["hips"]
+            weights[:,0] = _fade(v[:,1],.899,1.014)
+            weights[:,1] = 255-weights[:,0]
+        elif name in ("left sleeve", "right sleeve"):
+            # The cuff and the gathered hem travel together. Let the elbow
+            # flex over several knit rings, keeping the inner shoulder seated
+            # in the pullover while the outside follows the lifted arm.
+            forearm = name.split()[0]+"LowerArm"
+            elbow = self.bones[forearm]
+            shoulder = self.bones[bone]
+            inset = (shoulder[0]-v[:,0])*np.sign(shoulder[0])
+            joints[:,1] = self.joints[forearm]
+            joints[:,2] = self.joints["chest"]
+            weights[:,1] = 255-_fade(v[:,1]-elbow[1],-.052,.052)
+            weights[:,2] = _fade(v[:,1]-shoulder[1]+.65*inset,-.054,.027)
+            weights[:,0] = 255-weights[:,1]-weights[:,2]
         elif name.startswith("Back fall") or name == "Sidelock":
             # Keep the roots on the skull. Let the locks settle on the
             # shoulder before their tips approach the front of the collar.
@@ -201,7 +220,13 @@ class Avatar:
             for i, (cue, delta) in enumerate(morphs.items()):
                 if np.shape(delta) != v.shape:
                     raise ValueError(f"Invalid {cue} deltas for {name}")
-                primitive["targets"].append({"POSITION": self._store(delta, "VEC3", bounds=True)})
+                target = {"POSITION": self._store(delta, "VEC3", bounds=True)}
+                if normal_morphs and cue in normal_morphs:
+                    change = normal_morphs[cue]
+                    if np.shape(change) != v.shape:
+                        raise ValueError(f"Invalid {cue} normal deltas for {name}")
+                    target["NORMAL"] = self._store(change, "VEC3")
+                primitive["targets"].append(target)
                 group = "preset" if cue in ("happy", "blink", "surprised", "relaxed") else "custom"
                 entry = self.expressions.setdefault(group, {}).setdefault(cue, {"morphTargetBinds": []})
                 entry["morphTargetBinds"].append({"node": node, "index": i, "weight": 1})

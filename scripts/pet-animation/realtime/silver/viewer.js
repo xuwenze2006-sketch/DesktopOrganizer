@@ -189,8 +189,10 @@
     const initialFrame = Object.hasOwn(frames, params.get("frame")) ? params.get("frame") : "body";
     let frame = initialFrame, span = frames[frame].span;
     const view = params.get("view");
-    const head = vrm.humanoid.getRawBoneNode("head");
-    const neck = vrm.humanoid.getRawBoneNode("neck");
+    const motion = window.StudyPet3D.createSilverMotion(T, vrm);
+    const fixed = params.has("t") || params.get("motion") === "0";
+    let playing = !fixed && !clean && !matchMedia("(prefers-reduced-motion: reduce)").matches;
+    let slow = false, lastFrame, lastProof = -Infinity, nextFrame;
     const defaultTilt = params.get("tilt") === "1";
     let tilt = defaultTilt;
     let yaw = Object.hasOwn(views, view) ? views[view] : Number.isFinite(+view) ? wrap(+view) : 0;
@@ -236,19 +238,18 @@
         }
       }
       document.documentElement.dataset.backdrop = bg;
+      byId("motion").setAttribute("aria-pressed", playing);
+      byId("motion-label").textContent = playing ? "暂停" : "播放";
+      byId("slow").setAttribute("aria-pressed", slow);
+      for (const b of buttons) {
+        if (b.dataset.action) b.setAttribute("aria-pressed", b.dataset.action === motion.action);
+      }
       byId("tilt").setAttribute("aria-pressed", tilt);
       byId("magnification").value = Math.round(frames[frame].span / span * 100) + "%";
     }
 
     function updateModel() {
-      // Pose the rig in 3D. The camera stays upright in both viewports.
-      vrm.scene.rotation.y = tilt ? .286 : 0;
-      // Distribute the turn between the base of the neck and the skull.
-      neck.rotation.set(tilt ? -.025 : 0, tilt ? -.128 : -.016, tilt ? .066 : .019, "YXZ");
-      head.rotation.set(tilt ? -.017 : -.015, tilt ? -.273 : -.039, tilt ? .108 : .037, "YXZ");
-      for (const name of expressions)
-        vrm.expressionManager?.setValue(name, Number(name === expression));
-      vrm.expressionManager?.update();
+      motion.advance(0);
       const shade = light === "shade";
       sky.color.setHex(shade ? 0xdfeaff : 0xffffff);
       sky.groundColor.setHex(shade ? 0xf8e1de : 0xf6ecee);
@@ -260,20 +261,24 @@
       rim.color.setHex(shade ? 0xffeacc : 0xfff1e8);
       rim.intensity = shade ? 2.05 : 1.32;
       renderer.shadowMap.needsUpdate = true;
-      if (clean) return;
-      // Only lights and expressions invalidate the fixed desktop proof. Reuse
-      // the same WebGL context and restore the main frame before repaint.
-      renderer.setSize(512, 512, false);
-      renderer.render(scene, desk);
-      proof.drawImage(portrait, 0, 0, 256, 256);
+      lastProof = -Infinity;
     }
 
-    function draw() {
+    function draw(now = performance.now()) {
       const width = viewport.clientWidth, height = viewport.clientHeight;
       if (!width || !height) return;
       const ratio = Math.min(Math.max(1.5, devicePixelRatio || 1), 2, 2800 / Math.max(width, height));
       const w = Math.round(width * ratio), h = Math.round(height * ratio);
       if (portrait.width !== w || portrait.height !== h) renderer.setSize(w, h, false);
+      if (!clean && now - lastProof >= 125) {
+        // Reuse the drawing buffer without reallocating it twice per tick.
+        const side = Math.min(w, h, 512);
+        renderer.setViewport(0, h-side, side, side);
+        renderer.render(scene, desk);
+        proof.drawImage(portrait, 0, 0, side, side, 0, 0, 256, 256);
+        renderer.setViewport(0, 0, w, h);
+        lastProof = now;
+      }
       const aspect = w / h;
       // Leave room for the floating controls on narrow displays. The clean
       // view uses the entire viewport for reproducible, uncropped captures.
@@ -290,8 +295,7 @@
       // throughout the orbit. Zooming out returns to the full figure.
       const focus = frame === "body" ? frames.torso : preset;
       if (frame === "hands") {
-        vrm.humanoid.getRawBoneNode(hand + "Hand").getWorldPosition(target);
-        target.y -= .054;
+        vrm.humanoid.getRawBoneNode(hand + "Hand").localToWorld(target.set(0, -.054, 0));
       } else if (frame === "shoes") {
         target.set(-.071, focus.y, .00).applyQuaternion(vrm.scene.quaternion);
       } else {
@@ -305,6 +309,24 @@
       camera.lookAt(target);
       renderer.render(scene, camera);
     }
+
+    function tick(now) {
+      const dt = lastFrame === undefined ? 0 : Math.min(.065, (now - lastFrame) / 1000);
+      lastFrame = now;
+      const action = motion.action;
+      motion.advance(dt * (slow ? .35 : 1));
+      if (action !== motion.action) syncControls();
+      renderer.shadowMap.needsUpdate = true;
+      draw(now);
+      nextFrame = requestAnimationFrame(tick);
+    }
+
+    function playback() {
+      cancelAnimationFrame(nextFrame);
+      lastFrame = undefined;
+      if (playing && !document.hidden) nextFrame = requestAnimationFrame(tick);
+    }
+    document.addEventListener("visibilitychange", playback);
 
     function refresh(modelChanged = false) {
       syncControls();
@@ -333,7 +355,25 @@
     for (const button of buttons) {
       button.addEventListener("click", () => {
         const data = button.dataset;
-        if (data.view) {
+        if (data.action) {
+          if (frame === "hands" && data.action === "wave" && hand !== "right") {
+            hand = "right";
+            yaw = views.right;
+          } else if (frame === "shoes" || frame === "skirt" ||
+                     (frame === "hands" && data.action === "listen")) {
+            frame = "body";
+            span = frames.body.span;
+            frameDetail();
+          }
+          motion.play(data.action);
+          playing = true;
+          if (lastFrame === undefined) playback();
+        } else if (button.id === "motion") {
+          playing = !playing;
+          lastProof = -Infinity;
+          playback();
+        } else if (button.id === "slow") slow = !slow;
+        else if (data.view) {
           if (data.view === "left" || data.view === "right") hand = data.view;
           detailView = false;
           yaw = viewAngle(data.view);
@@ -360,7 +400,9 @@
           expression = light = "neutral";
           bg = "light";
         }
-        refresh(Boolean(data.light || data.expression || button.id === "reset" || button.id === "tilt"));
+        const poseChanged = Boolean(data.expression || button.id === "reset" || button.id === "tilt");
+        if (poseChanged) motion.select(tilt, expression, !playing);
+        refresh(poseChanged || Boolean(data.light));
       });
     }
 
@@ -401,8 +443,13 @@
       e.preventDefault();
     });
 
-    new ResizeObserver(draw).observe(viewport);
+    new ResizeObserver(() => draw()).observe(viewport);
+    motion.select(tilt, expression, true);
+    if (params.has("action")) motion.play(params.get("action"));
+    else if (playing && frame === "body") motion.play("wave", .62);
+    motion.advance(T.MathUtils.clamp(Number(params.get("t")) || 0, 0, 3600));
     refresh(true);
+    playback();
     status.hidden = true;
     disabled(false);
     viewport.dataset.ready = "true";

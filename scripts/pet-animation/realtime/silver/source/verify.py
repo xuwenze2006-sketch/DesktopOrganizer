@@ -41,6 +41,20 @@ def check_pose(doc, data):
             assert np.all(weights[y > 1.284,2] == 255)
             assert weights[:,1].max() > 200
             assert np.any((weights[:,:3] > 0).all(axis=1))
+        elif mesh["name"] == "Knit pullover":
+            assert np.all(bone[:,:2] == [chest, joints.index(bones["hips"]["node"])])
+            assert np.any(weights[:,1] == 255) and np.any(weights[:,0] == 255)
+            assert np.any((weights[:,0] > 0) & (weights[:,1] > 0))
+        elif mesh["name"] in {"left sleeve", "right sleeve"}:
+            side = mesh["name"].split()[0]
+            upper, lower = (joints.index(bones[side+name]["node"]) for name in ("UpperArm","LowerArm"))
+            assert np.all(bone[:,:3] == [upper, lower, chest])
+            assert np.any((weights[:,0] > 0) & (weights[:,1] > 0))
+            assert np.any((weights[:,0] > 0) & (weights[:,2] > 0))
+            acc = doc["accessors"][attrs["POSITION"]]
+            offset = doc["bufferViews"][acc["bufferView"]]["byteOffset"]
+            y = np.frombuffer(data, "<f4", 3*acc["count"], offset).reshape(-1,3)[:,1]
+            assert np.all(weights[y < y.min()+.058,1] == 255)
         elif mesh["name"].startswith(("Back fall", "Sidelock")):
             assert np.all(bone[:, 0] == head) and np.all(bone[:, 1] == chest)
             assert np.any((weights[:, 0] > 0) & (weights[:, 0] < 255))
@@ -278,6 +292,12 @@ def check_details(doc, data):
         glints = [m for m in doc["meshes"] if m["name"] == "Catchlight"
                   and np.mean(posed(m, "")[:,0])*centre > 0]
         assert glints
+        for cue, sign in (("glanceLeft",1),("glanceRight",-1)):
+            offset = posed(iris, cue)[:,0] - x
+            assert np.all((offset*sign > .003) & (offset*sign < .005))
+            for glint in glints:
+                delta = posed(glint, cue)[:,0] - posed(glint, "")[:,0]
+                assert np.allclose(delta, offset.mean(), atol=1e-7, rtol=0)
         for glint in glints:
             rest = posed(glint, "")[:,0]
             expanded = posed(glint, "surprised")[:,0]
@@ -335,7 +355,7 @@ def check(raw):
     check_details(doc, data)
     cues = vrm["expressions"]
     expressions = {**cues["preset"], **cues["custom"]}
-    assert set(expressions) == {"blink", "happy", "puzzled", "surprised"}
+    assert set(expressions) == {"blink", "happy", "puzzled", "surprised", "openHand", "glanceLeft", "glanceRight"}
     for cue, expression in expressions.items():
         affected = []
         for bind in expression["morphTargetBinds"]:
@@ -347,6 +367,13 @@ def check(raw):
             delta = doc["accessors"][surface["targets"][i]["POSITION"]]
             assert points["count"] == delta["count"]
             affected.append(mesh["name"])
+        if cue in ("glanceLeft", "glanceRight"):
+            assert affected.count("Honey iris") == 2 and affected.count("Catchlight") >= 2
+            assert set(affected) == {"Honey iris", "Catchlight"}
+            continue
+        if cue == "openHand":
+            assert sorted(affected) == [f"right finger {i}" for i in range(4)] + ["right thumb"]
+            continue
         assert affected.count("Honey iris") == affected.count("Upper lashes") == 2
         assert {"Smile","Lip line","Lower lip"} <= set(affected)
         assert affected.count("Lid light") == affected.count("Outer corner") == 2

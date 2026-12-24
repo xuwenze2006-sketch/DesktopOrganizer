@@ -131,13 +131,16 @@ def skin(model):
 
 
 POSES = ('happy','blink','puzzled','surprised')
+# Offset both eyes in the same world direction. The visible iris and its
+# reflections must still conform to the resting globe and eyelid edges.
+GLANCE = {'glanceLeft': 5., 'glanceRight': -5.}
 
 
 def feature(model, name, side, surface, color, n=32, m=3, cues=POSES):
     u,v = grid(n,m)
     def coords(cue):
         x,y,h = surface(u,v,cue)
-        return xyz(side*x,y,front(x,y,cue)+h)
+        return xyz(side*x,y,front(x,y,'' if cue in GLANCE else cue)+h)
     p = coords('')
     poses = {cue:coords(cue) for cue in cues}
     if callable(color):
@@ -176,7 +179,7 @@ def eye(model, side):
         return inner+width*u,lo+(hi-lo)*v
 
     def globe(u,v,cue):
-        x,y = plane(u,v,cue)
+        x,y = plane(u,v,'' if cue in GLANCE else cue)
         # Collapse depth too, so closed eyes leave no white fin in profile.
         bulge = 0 if cue in ('blink','happy') else 1.67*np.sin(u*np.pi)*np.sin(v*np.pi)
         return x,y,1.12+bulge
@@ -195,7 +198,9 @@ def eye(model, side):
         # Reflections and their painted halos stay in the same iris space
         # when the eye widens. Clip both to the moving eyelids.
         shrink = .84 if cue=='surprised' else 1
-        column = (center+dx*17.2*shrink-inner)/width
+        column = (center+side*GLANCE.get(cue,0.)+dx*17.2*shrink-inner)/width
+        if cue in GLANCE:
+            cue = ''
         lo,hi = lids(column,cue)
         y = np.clip(119.45+dy*20.1*shrink,lo,hi)
         return column, (y-lo)/np.maximum(hi-lo,.001)
@@ -239,7 +244,7 @@ def eye(model, side):
         a,b = iris_point(*disk(u,v),cue)
         x,y,h = globe(a,b,cue)
         return x,y,h+.48
-    feature(model,'Honey iris',side,gem,pigment,78,60)
+    feature(model,'Honey iris',side,gem,pigment,78,60,POSES+tuple(GLANCE))
 
     for x0,y0,w,h,color in [(-.065,.323,.062,.063,'#fff1dd'),
                              (.565,.323,.114,.057,'#d6c6b8'),
@@ -251,7 +256,7 @@ def eye(model, side):
             a,b = iris_point(x0*side+w*dx,y0+h*dy-.16*side*w*dx,cue)
             x,y,depth = globe(a,b,cue)
             return x,y,depth+.72
-        feature(model,'Catchlight',side,glint,color,14,4)
+        feature(model,'Catchlight',side,glint,color,14,4,POSES+tuple(GLANCE))
 
     # The longer fringe on the left needs a shorter, earlier turn.
     wing_end = 1.118 if side < 0 else 1.223

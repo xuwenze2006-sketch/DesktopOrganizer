@@ -4,7 +4,7 @@ import numpy as np
 from sculpt import bell, mix, ring_faces, spline, tint, unit, xyz
 
 
-def _surface(add, name, side, wrist, sign, twist, points, colors):
+def _surface(add, name, side, wrist, sign, twist, points, colors, opened=None):
     """Wind both hands outwards. Share the seam and close both ends."""
     rows, cols = points.shape[:2]
     triangles = [ring_faces(rows,cols)]
@@ -13,9 +13,7 @@ def _surface(add, name, side, wrist, sign, twist, points, colors):
     faces = np.vstack(triangles)
     if sign < 0:
         faces = faces[:,::-1]
-    p = np.vstack([points.reshape(-1,3), points[[0,-1]].mean(axis=1)])
     rgb = np.vstack([colors.reshape(-1,3), colors[[0,-1]].mean(axis=1)])
-    x,y,z = p.T
     c,s = np.cos(twist), np.sin(twist)
     # The forward wrist flexes a little, the trailing hand settles back
     # toward the skirt. Apply the same rotation to the shading normals.
@@ -26,28 +24,49 @@ def _surface(add, name, side, wrist, sign, twist, points, colors):
         forward = s*x+c*z
         return xyz(sign*(c*x-s*z),cp*y+sp*forward,cp*forward-sp*y)
 
-    vertices = wrist + .001*flex(1.035*x,1.15*y,1.035*z)
-    # Blend the six separate surfaces into a continuous lit skin at their
-    # junctions. Keep the creases only in the webs between the fingers.
-    loop = np.roll(points,-1,axis=1)-np.roll(points,1,axis=1)
-    normal = unit(np.cross(loop,np.gradient(points,axis=0)))
-    normal = np.vstack([normal.reshape(-1,3), unit(normal[[0,-1]].mean(axis=1))])
-    edge = (z-4)/23
-    palm = unit(xyz((x-5)/12, -.09, edge**3))
-    join = bell(((-y-55+4*edge**2)/12)**2) if name != "thumb" else 0
-    web = bell(((-y-34)/12)**2)*bell((z-17)/14)*bell((x+5)/13)
-    blend = np.maximum(join,web)
-    # Only exposed surfaces share the palm normal. The inner finger walls
-    # face each other, so their normals must retain the local direction.
-    facing = np.clip(.77+np.sum(normal*palm, axis=1),0,1)
-    normal = unit(mix(normal,palm,blend*facing))
+    def pose(rings):
+        x,y,z = np.vstack([rings.reshape(-1,3), rings[[0,-1]].mean(axis=1)]).T
+        vertices = wrist + .001*flex(1.035*x,1.15*y,1.035*z)
+        # Blend the six surfaces into continuous lit skin at their junctions.
+        loop = np.roll(rings,-1,axis=1)-np.roll(rings,1,axis=1)
+        normal = unit(np.cross(loop,np.gradient(rings,axis=0)))
+        normal = np.vstack([normal.reshape(-1,3), unit(normal[[0,-1]].mean(axis=1))])
+        edge = (z-4)/23
+        palm = unit(xyz((x-5)/12, -.09, edge**3))
+        join = bell(((-y-55+4*edge**2)/12)**2) if name != "thumb" else 0
+        web = bell(((-y-34)/12)**2)*bell((z-17)/14)*bell((x+5)/13)
+        blend = np.maximum(join,web)
+        # Only exposed surfaces share the palm normal. The inner finger walls
+        # face each other, so their normals must retain the local direction.
+        facing = np.clip(.77+np.sum(normal*palm, axis=1),0,1)
+        normal = unit(mix(normal,palm,blend*facing))
+        warmth = .34*bell((y+66)/9)*np.abs(normal[:,2])**3
+        nx,ny,nz = normal.T
+        return vertices, unit(flex(nx,ny*1.035/1.15,nz)), blend, warmth
+
+    vertices, normal, blend, warmth = pose(points)
     rgb = mix(rgb,[255,214,193],.8*blend)
     if name != "palm":
-        # The webbing stays warm where neighbouring fingers turn inward.
-        rgb = mix(rgb,[182,91,77],.34*bell((y+66)/9)*np.abs(normal[:,2])**3)
-    nx,ny,nz = normal.T
-    normal = unit(flex(nx,ny*1.035/1.15,nz))
-    add(side+' '+name,vertices,faces,'#ffdac9',bone=side+'Hand',colors=rgb,normals=normal)
+        rgb = mix(rgb,[182,91,77],warmth)
+    morphs = normals = None
+    if opened is not None:
+        spread, facing, _, _ = pose(opened)
+        morphs = {"openHand": spread-vertices}
+        normals = {"openHand": facing-normal}
+    add(side+' '+name,vertices,faces,'#ffdac9',bone=side+'Hand',colors=rgb,
+        normals=normal,morphs=morphs,normal_morphs=normals)
+
+
+def _extend(axis, t, fan):
+    """Uncurl from the knuckle out, preserving each segment's length in model space."""
+    scale = np.array([1.035,1.15,1.035])
+    steps = np.diff(axis,axis=0)*scale
+    u = (t[1:]+t[:-1])/2
+    direction = (xyz(-.22,-.52,.82) if fan is None else xyz(-.025-.16*u**2,-1.,fan))
+    blend = np.clip((u-.1)/.24,0,1)
+    heading = unit(mix(unit(steps),unit(direction),blend*blend*(3-2*blend)))
+    moved = heading*np.linalg.norm(steps,axis=1,keepdims=True)/scale
+    return np.vstack([axis[0],axis[0]+np.cumsum(moved,axis=0)])
 
 
 def hand(add, side, s, wrist):
@@ -75,29 +94,34 @@ def hand(add, side, s, wrist):
     colors = mix(skin,[202,112,98],.12*np.maximum(-c,0)+.076*(1-ridge)*bell((d-58)/7))
     _surface(add,'palm',side,wrist,s,twist,xyz(x,y,z),colors)
 
-    def digit(name, controls, thumb=False):
+    def digit(name, controls, fan=None):
         # Carry the section along the tangent so a curled tip stays rounded.
         t = np.linspace(0,1,28)
         d,x,z,w,h = spline(controls,t).T
         axis = xyz(x,-d,z)
-        tangent = unit(np.gradient(axis,axis=0))
-        lateral = unit(np.cross(tangent,[1,0,0]))
-        dorsal = np.cross(lateral,tangent)
         angle = np.arange(16)[None,:]*np.pi/8
         c,r = np.cos(angle),np.sin(angle)
-        points = (axis[:,None,:] + dorsal[:,None,:]*(w[:,None]*c)[...,None]
-                  + lateral[:,None,:]*(h[:,None]*r)[...,None])
+
+        def sections(path):
+            tangent = unit(np.gradient(path,axis=0))
+            lateral = unit(np.cross(tangent,[1,0,0]))
+            dorsal = np.cross(lateral,tangent)
+            return (path[:,None,:] + dorsal[:,None,:]*(w[:,None]*c)[...,None]
+                    + lateral[:,None,:]*(h[:,None]*r)[...,None])
+
+        points = sections(axis)
+        opened = sections(_extend(axis,t,fan)) if side == 'right' else None
         # Blush at the joints, a warm contact shade between digits, and
         # a translucent nail bed on the outer side of the last phalanx.
         u = t[:,None]
         joints = bell((u-.4)/.071)+.62*bell((u-.6)/.056)
         shade = .14*np.maximum(-c,0) + .41*r**4*(1-.45*u) + .22*joints + .34*u**7
         colors = mix([255,216,197],[206,109,96],shade)
-        face = np.cos(angle-(1.31 if thumb else 0))
+        face = np.cos(angle-(1.31 if name == 'thumb' else 0))
         nail = bell(((u-.76)/.115)**2)*np.maximum(face,0)**3
         colors = mix(colors,[237,157,145],nail)
         colors = mix(colors,[255,238,224],.86*nail*bell((u-.78)/.095))
-        _surface(add,name,side,wrist,s,twist,points,colors)
+        _surface(add,name,side,wrist,s,twist,points,colors,opened)
 
     # Little to index. The shorter fingers curl more closely into the palm.
     # Advance the index slightly, leaving a little air between the two tips.
@@ -115,8 +139,8 @@ def hand(add, side, s, wrist):
             (54+.76*reach,4-.42*curl,z0+fan*.78,5.05,width*.87),
             (length-5,3-.70*curl,z0+fan*.9,4.68,width*.87),
             (length-2,3-.88*curl,z0+fan*.96,3.44,width*.70),
-            (length,3-curl,z0+fan,.48,.48)])
+            (length,3-curl,z0+fan,.48,.48)],fan=(-.39,-.14,.047,.27)[i])
     digit('thumb',[(24,0,11,5,6), (34,-3.1,15,8.6,9), (43,-6,21,9,9),
                    (50,-9,26,7.3,7.1), (57,-9.3,29,6.4,6.2),
                    (63,-9,30.5,6.5,6), (69,-9.6,31.1,5.9,5.9),
-                   (72,-10.7,31.4,4.3,4), (74,-11.7,31.5,.6,.6)],thumb=True)
+                   (72,-10.7,31.4,4.3,4), (74,-11.7,31.5,.6,.6)])
