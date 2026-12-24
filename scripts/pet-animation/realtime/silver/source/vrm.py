@@ -1,0 +1,197 @@
+"""Small VRM 1.0 writer for the silver portrait study.
+
+The model is authored in metres in world space (+Y up, +Z front). Each part
+belongs to one joint. The source pose is also the bind pose, so a viewer can
+inspect the authored silhouette without running the desktop animation rig.
+"""
+import json
+import struct
+
+import numpy as np
+
+
+def _hierarchy(bones):
+    """Resolve optional joints by walking each chain from the torso outward."""
+    def chain(parent, names, optional=()):
+        for joint in names:
+            if joint not in bones:
+                if joint in optional:
+                    continue
+                raise ValueError(f"Missing humanoid bone: {joint}")
+            yield joint, parent
+            parent = joint
+
+    yield from chain(None, ("hips", "spine", "chest", "upperChest", "neck", "head"),
+                     ("chest", "upperChest", "neck"))
+    torso = next(name for name in ("upperChest", "chest", "spine") if name in bones)
+    for side in ("left", "right"):
+        yield from chain(torso, [side + name for name in ("Shoulder", "UpperArm", "LowerArm", "Hand")],
+                         (side + "Shoulder",))
+        yield from chain("hips", [side + name for name in ("UpperLeg", "LowerLeg", "Foot", "Toes")],
+                         (side + "Toes",))
+        yield from chain("head", (side + "Eye",), (side + "Eye",))
+
+
+def _linear(colors):
+    """Convert artist sRGB swatches to glTF linear colour."""
+    values = np.asarray(colors)
+    if values.dtype.kind in "UO":
+        values = np.array([list(bytes.fromhex(c.removeprefix("#"))) for c in values])
+    c = np.clip(values, 0, 255).astype(float) / 255
+    return np.where(c <= .04045, c / 12.92, ((c + .055) / 1.055) ** 2.4)
+
+
+def _normals(points, faces, supplied):
+    if supplied is None:
+        a, b, c = points[faces].transpose(1, 0, 2)
+        area = np.cross(b - a, c - a)
+        result = np.zeros_like(points)
+        for indices in faces.T:
+            np.add.at(result, indices, area)
+    else:
+        result = np.array(supplied, dtype=float)
+        if result.shape != points.shape:
+            raise ValueError("Expected one normal per vertex")
+    # Coincident end rings can leave an unused pole vertex.
+    result[np.linalg.norm(result, axis=1) < 1e-15] = (0, 0, 1)
+    return result / np.linalg.norm(result, axis=1, keepdims=True)
+
+
+class Avatar:
+    def __init__(self, bones):
+        self.data = bytearray()
+        self.joints = {}
+        self.expressions = {}
+        self.materials = {}
+        self.doc = {
+            "asset": {"version": "2.0", "generator": "DesktopOrganizer / Silver portrait"},
+            "scene": 0, "scenes": [{"nodes": [0]}], "nodes": [], "meshes": [],
+            "materials": [], "accessors": [], "bufferViews": [],
+            "extensionsUsed": ["VRMC_vrm"],
+        }
+        nodes = self.doc["nodes"]
+        for name, parent in _hierarchy(bones):
+            i = self.joints[name] = len(nodes)
+            offset = np.asarray(bones[name], dtype=float)
+            if parent:
+                nodes[self.joints[parent]].setdefault("children", []).append(i)
+                offset = offset - bones[parent]
+            nodes.append({"name": name, "translation": offset.tolist()})
+
+        # All rest rotations are identity. Translation occupies the last column
+        # of each column-major inverse bind matrix, even for non-root joints.
+        inverse = np.tile(np.eye(4).ravel(), (len(nodes), 1))
+        inverse[:, 12:15] = -np.array([bones[name] for name in self.joints], dtype=float)
+        self.doc["skins"] = [{"joints": list(self.joints.values()), "skeleton": self.joints["hips"],
+                              "inverseBindMatrices": self._store(inverse, "MAT4")}]
+        self.doc["extensions"] = {"VRMC_vrm": {
+            "specVersion": "1.0",
+            "meta": {"name": "Silver study companion", "version": "1.0",
+                     "authors": ["DesktopOrganizer"], "licenseUrl": "https://vrm.dev/licenses/1.0/"},
+            "humanoid": {"humanBones": {k: {"node": i} for k, i in self.joints.items()}},
+            "expressions": self.expressions,
+        }}
+
+    def _store(self, values, kind, *, component=5126, bounds=False, normalized=False):
+        a = np.ascontiguousarray(values, dtype={5126: "<f4", 5125: "<u4", 5123: "<u2", 5121: "u1"}[component])
+        if not np.isfinite(a).all():
+            raise ValueError("Non-finite mesh data")
+        views = self.doc["bufferViews"]
+        self.data.extend(bytes(-len(self.data) % 4))
+        views.append({"buffer": 0, "byteOffset": len(self.data), "byteLength": a.nbytes})
+        self.data.extend(a.tobytes())
+        accessor = {"type": kind, "componentType": component, "count": len(a), "bufferView": len(views) - 1}
+        if normalized:
+            accessor["normalized"] = True
+        if bounds:
+            accessor.update(min=a.min(axis=0).tolist(), max=a.max(axis=0).tolist())
+        self.doc["accessors"].append(accessor)
+        return len(self.doc["accessors"]) - 1
+
+    def _material(self, color, unlit, toon):
+        key = color, unlit, toon
+        if key not in self.materials:
+            rgb = _linear([color])[0].tolist()
+            material = {"name": ("Ink " if unlit else "Satin ") + color, "doubleSided": True,
+                        "pbrMetallicRoughness": {"baseColorFactor": rgb + [1],
+                                                 "metallicFactor": 0, "roughnessFactor": .95}}
+            if unlit:
+                material["extensions"] = {"KHR_materials_unlit": {}}
+                if "KHR_materials_unlit" not in self.doc["extensionsUsed"]:
+                    self.doc["extensionsUsed"].append("KHR_materials_unlit")
+            elif toon:
+                # Use soft cel shadows on the portrait. Ink is unaffected by the key light.
+                ext = "VRMC_materials_mtoon"
+                if ext not in self.doc["extensionsUsed"]:
+                    self.doc["extensionsUsed"].append(ext)
+                material["name"] = toon
+                material["extensions"] = {ext: {
+                    "specVersion": "1.0", "shadeColorFactor":
+                        [.68,.52,.56] if toon == "Skin" else [.49,.42,.50],
+                    "shadingToonyFactor": .53, "shadingShiftFactor": -.12,
+                    "giEqualizationFactor": .65,
+                    "parametricRimColorFactor": [.08,.056,.046],
+                    "parametricRimFresnelPowerFactor": 4,
+                    "outlineWidthMode": "worldCoordinates",
+                    "outlineWidthFactor": .00088 if toon == "Skin" else .00072,
+                    "outlineColorFactor": [.29,.095,.079] if toon == "Skin" else [.135,.076,.091],
+                }}
+            self.materials[key] = len(self.doc["materials"])
+            self.doc["materials"].append(material)
+        return self.materials[key]
+
+    def add(self, name, vertices, triangles, color, bone="hips", colors=None,
+            morphs=None, normals=None, unlit=False):
+        """Attach one indexed surface. Expression values are position deltas."""
+        v = np.asarray(vertices, dtype=float)
+        f = np.asarray(triangles, dtype=int)
+        if (v.ndim != 2 or v.shape[1] != 3 or f.ndim != 2 or f.shape[1] != 3
+                or not f.size or f.min() < 0 or f.max() >= len(v)):
+            raise ValueError(f"Invalid vertices or triangles: {name}")
+        joints = np.zeros((len(v), 4), dtype=np.uint8)
+        joints[:, 0] = self.joints[bone]
+        weights = np.zeros_like(joints)
+        weights[:, 0] = 255
+        attrs = {
+            "POSITION": self._store(v, "VEC3", bounds=True),
+            "NORMAL": self._store(_normals(v, f, normals), "VEC3"),
+            "JOINTS_0": self._store(joints, "VEC4", component=5121),
+            "WEIGHTS_0": self._store(weights, "VEC4", component=5121, normalized=True),
+        }
+        if colors is not None:
+            rgb = _linear(colors)
+            if rgb.shape != v.shape:
+                raise ValueError(f"Expected one RGB swatch per vertex: {name}")
+            attrs["COLOR_0"] = self._store(rgb, "VEC3")
+            color = "#ffffff"
+        toon = None
+        if bone == "head" and not unlit and colors is not None and name != "Amber L":
+            toon = "Skin" if name == "Porcelain" else "Silver"
+        primitive = {"attributes": attrs, "material": self._material(color, unlit, toon),
+                     "indices": self._store(f.ravel(), "SCALAR", component=5123 if len(v) < 65536 else 5125)}
+        mesh = {"name": name, "primitives": [primitive]}
+        node = len(self.doc["nodes"])
+        if morphs:
+            mesh.update(weights=[0] * len(morphs), extras={"targetNames": list(morphs)})
+            primitive["targets"] = []
+            for i, (cue, delta) in enumerate(morphs.items()):
+                if np.shape(delta) != v.shape:
+                    raise ValueError(f"Invalid {cue} deltas for {name}")
+                primitive["targets"].append({"POSITION": self._store(delta, "VEC3", bounds=True)})
+                group = "preset" if cue in ("happy", "blink", "surprised", "relaxed") else "custom"
+                entry = self.expressions.setdefault(group, {}).setdefault(cue, {"morphTargetBinds": []})
+                entry["morphTargetBinds"].append({"node": node, "index": i, "weight": 1})
+        self.doc["scenes"][0]["nodes"].append(node)
+        self.doc["nodes"].append({"name": name, "mesh": len(self.doc["meshes"]), "skin": 0})
+        self.doc["meshes"].append(mesh)
+
+    def bytes(self):
+        """Serialize GLB 2.0 with 4-byte aligned chunks and no external URIs."""
+        if not self.doc["meshes"]:
+            raise ValueError("Empty avatar")
+        doc = dict(self.doc, buffers=[{"byteLength": len(self.data)}])
+        metadata = json.dumps(doc, separators=(",", ":"), allow_nan=False).encode()
+        metadata += b" " * (-len(metadata) % 4)
+        binary = bytes(self.data) + bytes(-len(self.data) % 4)
+        return (struct.pack("<4sIII4s", b"glTF", 2, 28 + len(metadata) + len(binary), len(metadata), b"JSON")
+                + metadata + struct.pack("<I4s", len(binary), b"BIN\0") + binary)

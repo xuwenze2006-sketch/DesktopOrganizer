@@ -1,0 +1,24 @@
+# 银发伙伴 · 头部预览
+
+用 Edge 或 Chrome 打开 [三维展示台](index.html)。页面离线读取同目录的 `avatar.js` 和上级目录的 `avatar-loader.js`、`vendor/`，无需启动桌面整理。移动网页时保留这几个文件的相对位置。桌面整理继续使用原来的黑发伙伴。
+
+拖动旋转，滚轮缩放。画面获得键盘焦点后，也可用方向键转动、加减键缩放、Home 键回正。「保存画面」导出当前视角的透明 PNG。右侧小图使用固定镜头模拟桌面大小，只跟随表情和光照。
+
+这一阶段只评审头部。全身采用约 4.5 头身的站立样模，头高从下巴量到颅顶，发束和呆毛另算。衣服与四肢用于观察比例，暂时用单关节绑定。没有接入桌宠动作、聊天或日程。
+
+## 模型源文件
+
+- `source/head.py` 定义面部轮廓、眉眼、嘴和表情。虹膜与上下眼线共用眼睑曲线。
+- `source/hair.py` 用发束控制点描述发型，含独立的金色发夹。
+- `source/sculpt.py` 将头部的毫米坐标转换为米。原点位于下巴高度，正面朝 +Z。
+- `source/body.py` 提供站立样模和骨架。`source/vrm.py` 负责编码 VRM 1.0 网格、材质、骨架和表情。
+
+在仓库根目录用安装了 NumPy 的 Python 运行以下命令。第一行只校验，最后一行会更新 `avatar.js` 并额外写出可导入 Blender 的 VRM。省略输出路径即可只更新展示台。
+
+```powershell
+python -B scripts/pet-animation/realtime/silver/source/verify.py
+New-Item -ItemType Directory -Force artifacts/silver-review
+python -B scripts/pet-animation/realtime/silver/source/build.py artifacts/silver-review/silver.vrm
+```
+
+当前建模环境为 Python 3.14 和 NumPy 2.4。离线包使用 gzip 和 Base64 封装同一份 VRM。展示台显式启用了 MToon 顶点色，其他查看器若忽略顶点色，头发与皮肤的颜色可能偏白。以展示台为配色参照。

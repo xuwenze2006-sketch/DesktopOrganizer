@@ -1,0 +1,102 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>银发伙伴 · 三维展示台</title>
+  <link rel="stylesheet" href="viewer.css">
+  <script defer src="../vendor/three.min.js"></script>
+  <script defer src="../vendor/vrm-runtime.min.js"></script>
+  <script defer src="avatar.js"></script>
+  <script defer src="../avatar-loader.js"></script>
+  <script defer src="viewer.js"></script>
+</head>
+<body>
+  <header>
+    <div class="brand">
+      <svg class="emblem" viewBox="0 0 36 36" aria-hidden="true">
+        <path d="M18 6C11 2 5 6 9 14 1 15 2 24 11 23 8 31 16 35 20 27 27 33 33 26 27 20 35 15 29 7 22 11 23 7 21 5 18 6Z"/>
+        <path d="M18 12Q19 17 24 18Q19 19 18 24Q17 19 12 18Q17 17 18 12Z"/>
+      </svg>
+      <h1>银发伙伴</h1><span>三维展示台</span>
+    </div>
+    <div class="tools">
+      <button id="reset" title="恢复初始视角、表情与灯光" aria-label="重置">
+        <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M3 10a9 9 0 1 1 1.8 7M3 4v6h6"/></svg><span>重置</span>
+      </button>
+      <button id="save" aria-label="保存画面" title="保存当前视角的 PNG 图片">
+        <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M3 7h4l2-3h6l2 3h4v13H3Z"/><circle cx="12" cy="13" r="4"/></svg>
+        <span>保存画面</span>
+      </button>
+    </div>
+  </header>
+  <main>
+    <section class="stage" aria-label="模型视图">
+      <div class="stage-tools">
+        <div class="frame" role="group" aria-label="取景">
+          <button data-frame="face"><svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="9" r="4"/><path d="M5 20c1-7 13-7 14 0M3 8V3h5m8 0h5v5"/></svg>特写</button>
+          <button data-frame="body"><svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="5" r="2"/><path d="M7 14V9h10v5M10 10v11m4-11v11"/></svg>全身</button>
+        </div>
+        <div class="zoom" role="group" aria-label="缩放">
+          <button id="zoom-out" title="缩小" aria-label="缩小"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M5 12h14"/></svg></button>
+          <output id="magnification" aria-label="缩放比例">100%</output>
+          <button id="zoom-in" title="放大" aria-label="放大"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M5 12h14m-7-7v14"/></svg></button>
+        </div>
+      </div>
+      <div id="viewport" data-ready="false" aria-busy="true">
+        <canvas id="portrait" tabindex="0" role="img" aria-label="银发伙伴，拖动或按方向键旋转，滚轮或加减键缩放，Home 键恢复正面"></canvas>
+        <p id="status" role="status">正在载入模型…</p>
+      </div>
+      <div class="angles" role="group" aria-label="观察角度">
+        <button data-view="front">正面</button>
+        <button data-view="angle">45°</button>
+        <button data-view="left">左侧</button>
+        <button data-view="right">右侧</button>
+        <button data-view="back">背面</button>
+      </div>
+    </section>
+    <aside aria-label="展示设置">
+      <section>
+        <h2 id="expression">表情</h2>
+        <div class="expressions" role="group" aria-labelledby="expression">
+          <button data-expression="neutral">
+            <svg viewBox="0 0 32 32" aria-hidden="true"><circle cx="16" cy="16" r="13"/><path d="M11 13v1.6m10-1.6v1.6M13 20q3 1 6 0"/></svg>平静
+          </button>
+          <button data-expression="happy">
+            <svg viewBox="0 0 32 32" aria-hidden="true"><circle cx="16" cy="16" r="13"/><path d="M8.5 14q2.5-4 5 0m5 0q2.5-4 5 0M11 19q5 6 10 0"/></svg>微笑
+          </button>
+          <button data-expression="puzzled">
+            <svg viewBox="0 0 32 32" aria-hidden="true"><circle cx="16" cy="16" r="13"/><path d="m9 11 4-1m6 0 4 2m-12 2v1m10-1v1m-8 6 6-1"/></svg>疑惑
+          </button>
+          <button data-expression="blink">
+            <svg viewBox="0 0 32 32" aria-hidden="true"><circle cx="16" cy="16" r="13"/><path d="M8 13q2.5 3 5 0m6 0q2.5 3 5 0M14 20h4"/></svg>闭眼
+          </button>
+          <button data-expression="surprised">
+            <svg viewBox="0 0 32 32" aria-hidden="true"><circle cx="16" cy="16" r="13"/><path d="M11 12v2m10-2v2"/><ellipse cx="16" cy="20" rx="2.6" ry="3"/></svg>惊喜
+          </button>
+        </div>
+      </section>
+      <section>
+        <h2 id="lighting">光照</h2>
+        <div class="lights" role="group" aria-labelledby="lighting">
+          <button data-light="neutral">
+            <svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="4.5"/><path d="M12 1v3m0 16v3M1 12h3m16 0h3M4.2 4.2l2.1 2.1m11.4 11.4 2.1 2.1M4.2 19.8l2.1-2.1M17.7 6.3l2.1-2.1"/></svg>中性光
+          </button>
+          <button data-light="shade">
+            <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M21 3C17 6 4 3 5 14c2 8 17 8 16-11ZM3 22l12-12"/></svg>树荫柔光
+          </button>
+        </div>
+        <div class="backgrounds" role="group" aria-label="背景颜色">
+          <h2>背景</h2>
+          <button data-bg="light" aria-label="浅色背景" title="浅色背景"></button>
+          <button data-bg="dark" aria-label="深色背景" title="深色背景"></button>
+        </div>
+      </section>
+      <section class="proof">
+        <h2>桌面大小<span>168 × 168</span></h2>
+        <div class="sample"><canvas id="proof" width="256" height="256" role="img" aria-label="桌面默认视角的大小模拟"></canvas></div>
+      </section>
+    </aside>
+  </main>
+</body>
+</html>
