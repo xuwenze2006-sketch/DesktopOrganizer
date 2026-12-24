@@ -572,6 +572,77 @@ public sealed class DesktopPathRefreshTests
     }
 
     [STATestMethod]
+    [DataRow("startup")]
+    [DataRow("migration")]
+    [DataRow("rebind")]
+    public void Scan_BindingWatchersRecoversChangesAfterEnumerationExactlyOnce(string scenario)
+    {
+        using var fixture = new Fixture(safeMode: false);
+        if (scenario != "startup")
+        {
+            fixture.Refresh();
+            fixture.Invoke("CancelScheduledDesktopRefresh");
+            if (scenario == "migration")
+                fixture.UserPath = fixture.UserB;
+            else
+                fixture.Invoke("StopDesktopWatchers");
+        }
+
+        var recorder = new DesktopRefreshPerformanceRecorder();
+        fixture.Window.RefreshPerformanceRecorder = recorder;
+        fixture.Invoke("RequestDesktopRefresh", false, null);
+        Assert.IsTrue(SpinWait.SpinUntil(() => recorder.Samples.Any(sample => sample.Stage == "scan"),
+            TimeSpan.FromSeconds(8)), "先等后台枚举完成，此时尚未泵送绑定监听的 UI 回调。");
+        Assert.IsFalse(fixture.Watchers.Any(watcher => watcher.Path == fixture.UserPath));
+        string missed = Path.Combine(fixture.UserPath, "during-bind.txt");
+        File.WriteAllText(missed, "created before monitoring");
+
+        fixture.WaitForWatcherRecovery();
+
+        Assert.IsTrue(fixture.Items.TryGetValue("during-bind.txt", out string? accepted),
+            "健康监听的后续路径巡检不会再次读取目录，必须在首次绑定时补读。");
+        Assert.AreEqual(missed, accepted);
+        Assert.HasCount(2, fixture.Watchers);
+        Assert.AreEqual(2, recorder.Samples.Count(sample => sample.Stage == "scan"));
+        Assert.IsFalse(fixture.HasPendingRefresh);
+    }
+
+    [STATestMethod]
+    public void Scan_UnchangedHealthyWatchersDoNotScheduleAnotherRead()
+    {
+        using var fixture = new Fixture(safeMode: false);
+        fixture.Refresh();
+        fixture.Invoke("CancelScheduledDesktopRefresh");
+        var watchers = fixture.Watchers.ToArray();
+
+        fixture.Refresh();
+
+        CollectionAssert.AreEqual(watchers, fixture.Watchers.ToArray());
+        Assert.IsFalse(fixture.HasPendingRefresh);
+    }
+
+    [STATestMethod]
+    public void ApplyDesktopPaths_DirectoryGoneBeforeBindingKeepsOtherWatcherAndRecoversOnProbe()
+    {
+        using var fixture = new Fixture(safeMode: false);
+        DesktopPathSnapshot available = fixture.Resolver.Refresh();
+        Directory.Delete(fixture.UserA);
+
+        Assert.IsTrue(fixture.Apply(available));
+        Assert.AreEqual(fixture.Common, fixture.Watchers.Single().Path);
+        Assert.IsFalse(fixture.HasPendingRefresh, "监听未完整建立时不能触发反复补读。");
+
+        Directory.CreateDirectory(fixture.UserA);
+        File.WriteAllText(Path.Combine(fixture.UserA, "recovered.txt"), "available again");
+        fixture.Probe();
+        fixture.WaitForRefreshIdle();
+
+        Assert.HasCount(2, fixture.Watchers);
+        Assert.IsTrue(fixture.Items.ContainsKey("recovered.txt"));
+        Assert.IsFalse(fixture.HasPendingRefresh, "路径巡检主动补读后不应再启动延时扫描。");
+    }
+
+    [STATestMethod]
     public void BackgroundProbe_RebindsFailedWatcherAndRecoversChangesWithoutAPathRevision()
     {
         using var fixture = new Fixture(safeMode: false);
@@ -616,6 +687,7 @@ public sealed class DesktopPathRefreshTests
     {
         using var fixture = new Fixture(safeMode: false);
         fixture.Refresh();
+        fixture.WaitForWatcherRecovery();
         FileSystemWatcher[] watchers = fixture.Watchers.ToArray();
         var recorder = new DesktopRefreshPerformanceRecorder();
         fixture.Window.RefreshPerformanceRecorder = recorder;

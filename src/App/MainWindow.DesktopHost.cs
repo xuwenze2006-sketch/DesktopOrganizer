@@ -156,11 +156,8 @@ namespace DesktopOrganizer
                 ControlPanel.Visibility = Visibility.Visible;
             }
             ScheduleControlPanelClamp(DispatcherPriority.Loaded);
-            if (!_isSafeModeActive)
-            {
-                StartDesktopWatchers();
-            }
 
+            // 首份扫描应用桌面路径时已绑定监听，避免再次拆装造成新的事件盲区。
             // Explorer 在登录后的早期阶段可能尚未建立最终 Progman Z 序。Loaded 时再验证一次，
             // 只有真正定位到可靠桌面层后才隐藏原生图标，避免定位失败时
             // 留下“只有壁纸、没有任何图标或整理面板”的空白桌面。

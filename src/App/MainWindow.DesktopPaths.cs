@@ -23,7 +23,10 @@ namespace DesktopOrganizer
         }
 
         // 所有调用均在 UI 线程；迟到的旧扫描不能覆盖新位置或重绑回旧监听器。
-        private bool ApplyDesktopPaths(DesktopPathSnapshot paths)
+        private bool ApplyDesktopPaths(DesktopPathSnapshot paths) =>
+            TryApplyDesktopPaths(paths, fromProbe: false);
+
+        private bool TryApplyDesktopPaths(DesktopPathSnapshot paths, bool fromProbe)
         {
             if (paths.Revision < _desktopPathResolver.Current.Revision ||
                 (_desktopPaths is not null && paths.Revision < _desktopPaths.Revision))
@@ -37,6 +40,16 @@ namespace DesktopOrganizer
             {
                 StartDesktopWatchers();
                 SetStatusDetails(GetDesktopPathDescription());
+
+                // 位置巡检还未枚举目录。即使监听启动失败，也要低频同步盲区中的变更。
+                if (fromProbe)
+                    RequestDesktopRefresh(clearIconCache: false, statusMessage: null);
+                // 扫描先于监听绑定。只在监听完整恢复后补读一次，合并后续事件。
+                // 不完整的监听留给下一轮巡检，避免持续失败时反复触发扫描。
+                // 监听错误恢复流程在重启后已有一次即时刷新。
+                else if (!_isSafeModeActive && paths.IsAvailable &&
+                    Volatile.Read(ref _watcherRestartQueued) == 0 && DesktopWatchersMatchPaths())
+                    ScheduleDesktopRefresh();
             }
             return true;
         }
@@ -92,10 +105,7 @@ namespace DesktopOrganizer
                 {
                     if (_isClosing || _isSafeModeActive)
                         return;
-                    // 监听曾创建失败时，位置不变也要补读盲区；仅由低频巡检发起，避免扫描自激。
-                    bool refreshNeeded = _desktopPaths?.Revision != paths.Revision || !DesktopWatchersMatchPaths();
-                    if (ApplyDesktopPaths(paths) && refreshNeeded)
-                        RequestDesktopRefresh(clearIconCache: false, statusMessage: null);
+                    TryApplyDesktopPaths(paths, fromProbe: true);
                 }, DispatcherPriority.Background, _lifetimeCts.Token);
             }
             catch (OperationCanceledException) when (_lifetimeCts.IsCancellationRequested)

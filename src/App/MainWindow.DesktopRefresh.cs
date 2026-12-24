@@ -768,9 +768,10 @@ namespace DesktopOrganizer
 
             foreach (string path in GetDesktopWatcherPaths())
             {
+                FileSystemWatcher? watcher = null;
                 try
                 {
-                    var watcher = new FileSystemWatcher(path)
+                    watcher = new FileSystemWatcher(path)
                     {
                         IncludeSubdirectories = false,
                         NotifyFilter = NotifyFilters.FileName | NotifyFilters.DirectoryName
@@ -783,13 +784,11 @@ namespace DesktopOrganizer
                     watcher.EnableRaisingEvents = true;
                     _watchers.Add(watcher);
                 }
-                catch (IOException)
+                catch (Exception exception) when (
+                    exception is IOException or UnauthorizedAccessException or ArgumentException)
                 {
-                    // 无法监听时仍可使用手动刷新。
-                }
-                catch (UnauthorizedAccessException)
-                {
-                    // 公共桌面可能受策略限制，忽略该监听器。
+                    // 从探测到启动之间目录可能消失。保留其他路径的监听，后续巡检再试。
+                    watcher?.Dispose();
                 }
             }
         }
