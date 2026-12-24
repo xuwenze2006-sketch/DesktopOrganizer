@@ -35,6 +35,8 @@
 # 快速检查源码与文档，跳过文件内容比对
 $report = .\scripts\get-project-health.ps1 -Json -MinimumLines 1000 -MaxHashBytes 0 | ConvertFrom-Json
 $report.ArtifactAreas
+$report.VerificationTasks | Select-Object -First 10
+$report.VerificationTasks | Where-Object BuildBytes -gt 0 | Select-Object Path, BuildBytes, BuildFolders
 $report.LargeSources
 $report.BrokenLinks
 $report.GuideIssues
@@ -46,6 +48,14 @@ $report.Skipped
 - `GuideIssues` 会额外检查 README、`docs/SOURCE_LAYOUT.md`、`docs/MAINTENANCE.md` 里的简单表格列数和反引号标注的 `src/`、`scripts/`、`tests/` 下具体的 C#、XAML、PowerShell 文件路径。表格中含有竖线字符时需要手动核对。
 - 默认只比对 `artifacts/` 下 `build/`、`publish/`、`verification/`、`handoff/` 及其根目录 ZIP 中至少 1 MiB 的文件。可用 `-MinimumDuplicateBytes` 调整下限。先按大小分组，按组从大到小在 512 MiB 预算内计算 SHA-256。余量不足的整组计入 `DeferredHashFiles`。
 - `DuplicateArtifacts` 只说明本次读到的内容相同。磁盘占用、文件用途和历史交付关系需另行核实，报告不授权删除任何文件。
+
+### 核对历史验证任务
+
+`VerificationTasks` 将 `artifacts/verification/` 中已统计的文件按第一层目录汇总，直属文件记入 `artifacts/verification/.`。控制台显示最大的十项，JSON 包含全部有文件的任务。每项的 `BuildBytes` 与 `OtherBytes` 之和等于该项的 `Bytes`。
+
+`BuildFolders` 列出有构建线索的目录。脚本在同一项目内查找 C# 项目文件、同名 NuGet 还原记录、`project.assets.json` 和对应配置的编译清单。识别 `bin` 时还要求同配置的 `bin` 与 `obj` 均有同名 DLL，且 `bin` 内有匹配的 `.deps.json`。只按文件名和非零长度核对这些标记，不打开历史清单中记录的路径。
+
+`BuildBytes` 只统计上述常规 .NET 输出目录及其直属 `R2R`、`ref`、`refint` 子目录内的 DLL、EXE、PDB 和 `.resources`。日志、截图、发布子目录、标记不全的项目及其他文件归入 `OtherBytes`。即使存在构建线索，也可能混有历史证据或依赖已失效，无法据此确认可以重建或删除。工作区清理脚本不处理这些目录。
 
 ## 日常清理
 

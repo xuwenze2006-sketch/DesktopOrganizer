@@ -21,6 +21,7 @@ $pending.Push($root)
 $known = [Collections.Generic.HashSet[string]]::new([StringComparer]::OrdinalIgnoreCase)
 $areas = @{}
 $artifactAreas = @{}
+$verificationFiles = @{}
 $large = [Collections.Generic.List[object]]::new()
 $candidates = [Collections.Generic.List[object]]::new()
 $docs = [Collections.Generic.List[object]]::new()
@@ -76,6 +77,7 @@ while ($pending.Count) {
                 }
                 $artifactAreas[$bucket].Files++
                 $artifactAreas[$bucket].Bytes += $bytes
+                if ($bucket -eq 'artifacts/verification') { $verificationFiles[$path] = $bytes }
             }
             if ($path -match '^(src/.+\.(cs|xaml)|App\.xaml(\.cs)?)$') {
                 $lines = [IO.File]::ReadAllLines($item.FullName).Length
@@ -89,6 +91,53 @@ while ($pending.Count) {
         } catch { Add-SkippedPath $path 'Cannot read' }
     }
 }
+
+# Classify only conventional .NET outputs with matching project, restore and build markers.
+# Never read historical file lists or follow the absolute paths recorded inside them.
+$buildFolders = @{}
+$pairedOutputs = @{}
+$configPattern = '((?:Debug|Release)/net\d+\.\d+[\w.-]*(?:/win-[\w-]+)?)'
+foreach ($path in $verificationFiles.Keys) {
+    if (-not $verificationFiles[$path]) { continue }
+    if ($path -match ('^(artifacts/verification/[^/]+(?:/.*)?)/obj/' + $configPattern + '/([^/]+\.csproj)\.FileListAbsolute\.txt$')) {
+        $project, $config, $name = $Matches[1], $Matches[2], $Matches[3]
+        if ($verificationFiles["$project/$name"] -and $verificationFiles["$project/obj/project.assets.json"] -and
+            $verificationFiles["$project/obj/$name.nuget.dgspec.json"]) {
+            $buildFolders["$project/obj/$config"] = $true
+        }
+    } elseif ($path -match ('^(artifacts/verification/[^/]+(?:/.*)?)/bin/' + $configPattern + '/([^/]+)\.deps\.json$')) {
+        $project, $config, $assembly = $Matches[1], $Matches[2], $Matches[3]
+        if ($verificationFiles["$project/bin/$config/$assembly.dll"] -and
+            $verificationFiles["$project/obj/$config/$assembly.dll"]) {
+            $pairedOutputs["$project/bin/$config"] = "$project/obj/$config"
+        }
+    }
+}
+foreach ($bin in $pairedOutputs.Keys) {
+    if ($buildFolders[$pairedOutputs[$bin]]) { $buildFolders[$bin] = $true }
+}
+
+$verification = @{}
+foreach ($path in $verificationFiles.Keys) {
+    $task = if ($path -match '^(artifacts/verification/[^/]+)/') { $Matches[1] } else { 'artifacts/verification/.' }
+    if (-not $verification.ContainsKey($task)) {
+        $verification[$task] = [pscustomobject]@{
+            Path = $task; Files = 0; Bytes = 0L; BuildBytes = 0L; OtherBytes = 0L; BuildFolders = @()
+        }
+    }
+    $row = $verification[$task]
+    $row.Files++
+    $row.Bytes += $verificationFiles[$path]
+    if ($path -match '^(.+?)(?:/(?:R2R|refint|ref))?/[^/]+\.(?:dll|exe|pdb|resources)$' -and
+        $buildFolders[$Matches[1]]) {
+        $row.BuildBytes += $verificationFiles[$path]
+        $folder = $Matches[1]
+        if ($row.BuildFolders -notcontains $folder) { $row.BuildFolders += $folder }
+    } else {
+        $row.OtherBytes += $verificationFiles[$path]
+    }
+}
+foreach ($row in $verification.Values) { $row.BuildFolders = @($row.BuildFolders | Sort-Object) }
 
 # Resolve ordinary inline Markdown links against the inventory only. Never probe external paths.
 $checked = 0
@@ -183,6 +232,7 @@ foreach ($size in $sizes) {
 $report = [pscustomobject]@{
     Areas = @($areas.Values | Sort-Object -Property @{Expression='Bytes'; Descending=$true}, Path)
     ArtifactAreas = @($artifactAreas.Values | Sort-Object -Property @{Expression='Bytes'; Descending=$true}, Path)
+    VerificationTasks = @($verification.Values | Sort-Object -Property @{Expression='Bytes'; Descending=$true}, Path)
     LargeSources = @($large | Sort-Object -Property @{Expression='Lines'; Descending=$true}, Path)
     GuideIssues = @($guideIssues | Sort-Object Source, Reference)
     LinksChecked = $checked
@@ -197,6 +247,8 @@ if ($Json) { $report | ConvertTo-Json -Depth 5; return }
 $report.Areas | Format-Table -AutoSize
 'Breakdown of artifacts (already included above)'
 $report.ArtifactAreas | Format-Table -AutoSize
+'Largest verification tasks (top 10 by size, BuildBytes is an estimate)'
+$report.VerificationTasks | Select-Object -First 10 | Format-Table Path, Files, Bytes, BuildBytes, OtherBytes -AutoSize -Wrap
 "Source files with at least $MinimumLines lines"
 $report.LargeSources | Format-Table -AutoSize
 "Relative links checked: $checked. Missing: $($broken.Count)"

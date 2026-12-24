@@ -120,6 +120,70 @@ public sealed class ProjectHealthTests
         Assert.IsTrue(issues.EnumerateArray().Any(item => Text(item, "Problem") == "Table width"));
     }
 
+    [TestMethod]
+    public void Report_SeparatesBuildBinariesFromEvidenceAndReconcilesVerificationTotals()
+    {
+        using var fixture = new Fixture();
+        const string task = "artifacts/verification/验证 A";
+        const string project = task + "/source";
+        const string obj = project + "/obj/Release/net10.0-windows/win-x64";
+        const string bin = project + "/bin/Release/net10.0-windows/win-x64";
+        fixture.Write(project + "/Sample.csproj", "p");
+        fixture.Write(project + "/obj/project.assets.json", "{}");
+        fixture.Write(project + "/obj/Sample.csproj.nuget.dgspec.json", "{}");
+        fixture.Write(obj + "/Sample.csproj.FileListAbsolute.txt", "list");
+        fixture.Write(obj + "/App.dll", "ab");
+        fixture.Write(obj + "/R2R/App.r2r.dll", "abc");
+        fixture.Write(bin + "/App.dll", "abcd");
+        fixture.Write(bin + "/App.deps.json", "{}");
+        fixture.Write(bin + "/notes.txt", "keep");
+        fixture.Write(project + "/bin/Debug/net10.0-windows/App.dll", "keep");
+        fixture.Write(project + "/bin/Debug/net10.0-windows/App.deps.json", "{}");
+        fixture.Write(bin + "/publish/App.exe", "keep");
+        fixture.Write(project + "/release/App.exe", "keep");
+        fixture.Write("artifacts/verification/report.txt", "abc");
+        fixture.Write("artifacts/verification/other/log.txt", "abcde");
+        fixture.Write(task + "/userdata/layout.json", "private");
+        fixture.Write("artifacts/backups/other/log.txt", "private");
+        var before = fixture.Inventory();
+
+        JsonElement report = fixture.Run();
+
+        var tasks = report.GetProperty("VerificationTasks").EnumerateArray().ToArray();
+        CollectionAssert.AreEqual(new[] { task, "artifacts/verification/other", "artifacts/verification/." },
+            tasks.Select(row => Text(row, "Path")).ToArray());
+        Assert.AreEqual(13, tasks[0].GetProperty("Files").GetInt32());
+        Assert.AreEqual(9, tasks[0].GetProperty("BuildBytes").GetInt32());
+        Assert.AreEqual(29, tasks[0].GetProperty("OtherBytes").GetInt32());
+        CollectionAssert.AreEqual(new[] { bin, obj },
+            tasks[0].GetProperty("BuildFolders").EnumerateArray().Select(value => value.GetString()).ToArray());
+        var area = report.GetProperty("ArtifactAreas").EnumerateArray().Single(row => Text(row, "Path") == "artifacts/verification");
+        Assert.AreEqual(46, area.GetProperty("Bytes").GetInt32());
+        Assert.AreEqual(46, tasks.Sum(row => row.GetProperty("Bytes").GetInt32()));
+        CollectionAssert.AreEqual(before, fixture.Inventory());
+    }
+
+    [TestMethod]
+    public void Report_UnrelatedOrMismatchedMarkersDoNotPromoteHistoricalBinaries()
+    {
+        using var fixture = new Fixture();
+        const string project = "artifacts/verification/incomplete";
+        fixture.Write(project + "/Sample.csproj", "p");
+        fixture.Write(project + "/obj/project.assets.json", "{}");
+        fixture.Write(project + "/obj/Other.csproj.nuget.dgspec.json", "{}");
+        fixture.Write(project + "/obj/Release/net10.0/Sample.csproj.FileListAbsolute.txt", "list");
+        fixture.Write(project + "/obj/Release/net10.0/App.dll", "abc");
+        fixture.Write(project + "/bin/Release/net10.0/App.dll", "abc");
+        fixture.Write(project + "/bin/Release/net10.0/App.deps.json", "{}");
+        fixture.Write(project + "/nested/obj/Sample.csproj.nuget.dgspec.json", "{}");
+
+        JsonElement task = fixture.Run().GetProperty("VerificationTasks").EnumerateArray().Single();
+
+        Assert.AreEqual(0, task.GetProperty("BuildBytes").GetInt32());
+        Assert.AreEqual(0, task.GetProperty("BuildFolders").GetArrayLength());
+        Assert.AreEqual(task.GetProperty("Bytes").GetInt32(), task.GetProperty("OtherBytes").GetInt32());
+    }
+
     private static string Text(JsonElement item, string field) => item.GetProperty(field).GetString()!;
 
     private sealed class Fixture : IDisposable
