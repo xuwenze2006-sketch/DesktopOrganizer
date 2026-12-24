@@ -25,7 +25,7 @@
 | 真实移动、回收站与撤销 | `MainWindow.FileOperations.cs`、`MainWindow.OperationJournal.cs`、`MainWindow.RecycleBinWidget.cs` | `FileOperationService`、`FileOperationJournalStore`、`operation-journal.json` | `FileOperationJournalTests`、`PhysicalFolderDropTests` | 分别处理磁盘结果、账本保存和布局回填。恢复只核验，不重做文件操作。 |
 | 文件剪贴板 | `MainWindow.Clipboard.cs` | `DesktopFileClipboard`、`NativeMethods.FileClipboard.cs` | `DesktopFileClipboardTests` | 粘贴交给 Windows Shell，不进入应用撤销账本。 |
 | 布局恢复与工作区 | `src/Persistence/MainWindow.Persistence.cs`、`MainWindow.Workspaces.cs` | `PendingExitLayoutRecovery`、`WorkspaceLayoutManager`、`layout.json` | `PendingExitLayoutRecoveryTests`、`WorkspaceLayoutManagerTests` | 读失败时保护原文件。工作区切换只替换约定的视觉字段。 |
-| 只读文件夹入口 | `MainWindow.FolderPortals.cs`、`MainWindow.FolderPortalNavigation.cs` | `FolderPortalService`、`FolderPortalNavigationHistory` | `FolderPortalNavigationTests`、`FolderPortalReadRecoveryTests` | 仅在当前请求读取成功后更新导航历史。阻止越界、目录联接和写入。 |
+| 只读文件夹入口 | `MainWindow.FolderPortals.cs`、`MainWindow.FolderPortalNavigation.cs` | `FolderPortalReadSession.cs`、`FolderPortalService.cs`、`FolderPortalWatcherCoordinator.cs`、`FolderPortalNavigationHistory.cs` | `FolderPortalNavigationTests`、`FolderPortalReadRecoveryTests`、`FolderPortalServiceTests`、`FolderPortalWatcherCoordinatorTests` | 仅当前请求成功时更新历史。排查取消、旧列表或重复刷新见[读取流程](#文件夹入口的读取与刷新)。 |
 | 入口选址和拖放 | `MainWindow.FolderPortals.cs` | `FolderPortalPlacementPolicy.cs`、`DesktopGeometry` | `FolderPortalPlacementTests` | 创建和松手时分别取当前障碍。放置入口保留间距，图标拖放与指针命中只看可见边界。 |
 
 ### 整理、查找与规则
@@ -81,15 +81,26 @@
 
 工作区只捕获指定视觉字段；标签、规则和收件箱属于根布局共享状态，桌宠配置也是全局状态。工作区切换不能描述为文件集合备份，也不会切换整套桌宠配置。
 
-### 规则、入口与桌宠
+### 规则与桌宠
 
 规则需要依次经过草稿、确认预览、成功执行一次、启用自动应用。手工执行一次前重新计算并比较已确认的计划；自动应用每次根据当前桌面构建计划。执行异常会恢复当前规则造成的布局变化；自动应用失败时停用该规则，不自动重试。首次完整扫描只给收件箱建立基线，可靠建议也必须尊重手工归组。
-
-Portal 是只读目录查看器：复核根身份，拒绝越界与重解析点导航，只枚举当前目录直属项且最多 500 项。异步结果要核对代次，失败保留上次成功内容并显示过期；监听不递归。
 
 个人桌宠素材库位于 `%AppData%\DesktopOrganizer\PetLibrary`。导入通过 STA 队列进行复制与解码验证，暂存完整后提交目录和索引，索引成功落盘后发布不可变快照。失败只回收本次自有副本，保留导入源文件。测试必须使用隔离素材库。
 
 二维桌宠用单计时器绘制背景、角色和前景，并按透明像素命中。三维黑发伙伴由 WebView2 加载随包的 `desktop.html`。排查三维显示时，同时检查发布目录中的资源、渲染器初始化和失败后的二维回退。
+
+### 文件夹入口的读取与刷新
+
+入口只读，复核根身份后只枚举当前目录的直属项，最多显示 500 项。禁止越界、进入重解析点和写入。区分以下几类现象。
+
+| 现象 | 先查哪里 | 离线回归 |
+|---|---|---|
+| 换工作区后旧列表闪回，或新入口停止刷新 | `PrepareFolderPortalRead` 与 `IsCurrentFolderPortal`。ID 相同也要核对入口实例、根路径和根身份。旧命令直接返回。 | `ReadingReplacementBeforeVisualRebuild`、`OldMenu_AfterWorkspaceSwitch` |
+| 快速切换后回到旧目录，或新选择被覆盖 | `FolderPortalReadSession.ReadAsync` 与 `CompleteFolderPortalRead`。核对当前请求与运行状态后才能提交结果。成功后才应用回访目标的选中项。 | `LateRead_AfterNewSuccess`、`OldCompletion_CannotFinish`、`CompletedRead_Invalidated` |
+| 取消后还在查下一个文件 | `FolderPortalService.Read`。Windows 正在执行的同步调用要先返回，再检查取消。空枚举结束也要检查。 | `Read_CancellationBetweenFileSystemCalls` |
+| 目录连续变化时漏刷或重复读取 | `FolderPortalWatcherRefreshRequested` 先验证通知版本。读取中收到的变更合并成一次补读，失败不自动补读。 | `PendingChanges_Coalesce`、`ReadCompletion_Rebinding` |
+
+表中用例名为可搜索的前缀。Release 构建后可用 `dotnet test tests/DesktopOrganizer.Tests/DesktopOrganizer.Tests.csproj -c Release --no-build --filter "FullyQualifiedName~FolderPortal"` 跑入口专项。复现回调乱序时，用导航测试的 `HoldCompletion` 暂存界面回调，在同一 STA 线程按指定顺序放行。
 
 ## 改动与验证
 
