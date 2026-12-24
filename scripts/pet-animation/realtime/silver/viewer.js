@@ -40,7 +40,18 @@
       vrm.scene.traverse(node => {
         // Silver and skin carry hand-authored vertex colour gradients.
         for (const m of [].concat(node.material || [])) {
-          if (m.isMToonMaterial && node.geometry?.attributes.color) m.ignoreVertexColor = false;
+          if (!m.isMToonMaterial || !node.geometry?.attributes.color) continue;
+          m.ignoreVertexColor = false;
+          if (m.name === "Silver" && !m.fragmentShader.includes("silverEdge")) {
+            // A broad key on the rim catches the outside curve of each
+            // strand. Use view-space normals so rotating changes the glint.
+            // Keep the VRM loader's own onBeforeCompile and define handling.
+            m.fragmentShader = m.fragmentShader.replace("col += rimMix * rim;", `
+              col += rimMix * rim;
+              float silverEdge = smoothstep(.34, .98, dot(normal, normalize(vec3(-.94, .46, .09))));
+              col += vec3(.50, .43, .37) * silverEdge * silverEdge;
+            `);
+          }
         }
       });
       vrm.update(0);
@@ -52,7 +63,18 @@
     const sky = new T.HemisphereLight();
     const key = new T.DirectionalLight();
     const rim = new T.DirectionalLight();
-    scene.add(vrm.scene, sky, key, rim);
+    key.target.position.set(0, 1.1, 0);
+    key.castShadow = true;
+    Object.assign(key.shadow.camera, {left: -.65, right: .65, top: .65, bottom: -.65, near: 1, far: 10});
+    key.shadow.camera.updateProjectionMatrix();
+    key.shadow.mapSize.set(1024, 1024);
+    key.shadow.normalBias = .002;
+    key.shadow.bias = -.00018;
+    vrm.scene.traverse(node => {
+      if (!node.isMesh || node.material.isMeshBasicMaterial) return;
+      node.castShadow = node.receiveShadow = true;
+    });
+    scene.add(vrm.scene, sky, key, key.target, rim);
     let renderer;
     try {
       renderer = new T.WebGLRenderer({canvas: portrait, antialias: true, alpha: true});
@@ -64,6 +86,9 @@
       reportError(new Error("图形显示已中断，恢复后将重新载入。"));
     });
     portrait.addEventListener("webglcontextrestored", () => location.reload());
+    renderer.shadowMap.enabled = true;
+    renderer.shadowMap.type = T.PCFSoftShadowMap;
+    renderer.shadowMap.autoUpdate = false;
 
     // Scale the desktop camera into model units rather than rescaling the rig.
     // desktop.js renders a 2.65-unit figure in a 3.02-unit square, then downsamples.
@@ -78,6 +103,10 @@
 
     let span = params.get("frame") === "body" ? BODY : FACE;
     const view = params.get("view");
+    const head = vrm.humanoid.getRawBoneNode("head");
+    const neck = vrm.humanoid.getRawBoneNode("neck");
+    const defaultTilt = params.has("tilt") ? params.get("tilt") === "1" : !params.has("view");
+    let tilt = defaultTilt;
     let yaw = Object.hasOwn(views, view) ? views[view] : Number.isFinite(+view) ? wrap(+view) : 0;
     let pitch = 0;
     let expression = expressions.includes(params.get("expression")) ? params.get("expression") : "neutral";
@@ -98,23 +127,29 @@
         }
       }
       document.documentElement.dataset.backdrop = bg;
+      byId("tilt").setAttribute("aria-pressed", tilt);
       byId("magnification").value = Math.round(FACE / span * 100) + "%";
     }
 
     function updateModel() {
+      // Pose the rig in 3D. The camera stays upright in both viewports.
+      vrm.scene.rotation.y = tilt ? .435 : 0;
+      neck.rotation.z = tilt ? .055 : 0;
+      head.rotation.set(0, tilt ? -.274 : 0, tilt ? .15 : 0, "YXZ");
       for (const name of expressions)
         vrm.expressionManager?.setValue(name, Number(name === expression));
       vrm.expressionManager?.update();
       const shade = light === "shade";
       sky.color.setHex(shade ? 0xdfeaff : 0xffffff);
-      sky.groundColor.setHex(shade ? 0xf8e1de : 0xfff3ed);
-      sky.intensity = shade ? 2.33 : 2.3;
-      key.position.set(shade ? 3 : -2, 4, shade ? 2 : 4);
-      key.color.setHex(shade ? 0xffe7bf : 0xfffaf5);
-      key.intensity = shade ? 1.33 : 1.4;
-      rim.position.set(shade ? -2 : 2, 2, -3);
-      rim.color.setHex(shade ? 0xffedce : 0xfff7f6);
-      rim.intensity = shade ? 1.48 : .70;
+      sky.groundColor.setHex(shade ? 0xf8e1de : 0xf6ecee);
+      sky.intensity = shade ? 2.17 : 1.98;
+      key.position.set(shade ? -2 : -3, 5, shade ? 2 : 4);
+      key.color.setHex(shade ? 0xffe7d6 : 0xfffaf7);
+      key.intensity = shade ? 1.65 : 1.52;
+      rim.position.set(-4, 3, -3);
+      rim.color.setHex(shade ? 0xffeacc : 0xfff1e8);
+      rim.intensity = shade ? 2.05 : 1.32;
+      renderer.shadowMap.needsUpdate = true;
       if (clean) return;
       // Only lights and expressions invalidate the fixed desktop proof. Reuse
       // the same WebGL context and restore the main frame before repaint.
@@ -126,7 +161,7 @@
     function draw() {
       const width = viewport.clientWidth, height = viewport.clientHeight;
       if (!width || !height) return;
-      const ratio = Math.min(devicePixelRatio || 1, 2, 3200 / Math.max(width, height));
+      const ratio = Math.min(Math.max(1.5, devicePixelRatio || 1), 2, 2800 / Math.max(width, height));
       const w = Math.round(width * ratio), h = Math.round(height * ratio);
       if (portrait.width !== w || portrait.height !== h) renderer.setSize(w, h, false);
       const aspect = w / h;
@@ -180,16 +215,18 @@
         else if (data.light) light = data.light;
         else if (data.expression) expression = data.expression;
         else if (data.bg) bg = data.bg;
+        else if (button.id === "tilt") tilt = !tilt;
         else if (button.id === "zoom-in") return zoom(.84);
         else if (button.id === "zoom-out") return zoom(1 / .84);
         else if (button.id === "save") return saveImage();
         else if (button.id === "reset") {
           yaw = pitch = 0;
+          tilt = defaultTilt;
           span = FACE;
           expression = light = "neutral";
           bg = "light";
         }
-        refresh(Boolean(data.light || data.expression || button.id === "reset"));
+        refresh(Boolean(data.light || data.expression || button.id === "reset" || button.id === "tilt"));
       });
     }
 

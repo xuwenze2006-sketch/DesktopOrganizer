@@ -1,7 +1,7 @@
 """Small VRM 1.0 writer for the silver portrait study.
 
-The model is authored in metres in world space (+Y up, +Z front). Each part
-belongs to one joint. The source pose is also the bind pose, so a viewer can
+The model is authored in metres in world space (+Y up, +Z front). Long hair
+blends head and chest weights. The source pose is the bind pose, so a viewer can
 inspect the authored silhouette without running the desktop animation rig.
 """
 import json
@@ -133,7 +133,7 @@ class Avatar:
                     "parametricRimColorFactor": [.08,.056,.046],
                     "parametricRimFresnelPowerFactor": 4,
                     "outlineWidthMode": "worldCoordinates",
-                    "outlineWidthFactor": .00088 if toon == "Skin" else .00072,
+                    "outlineWidthFactor": .0008 if toon == "Skin" else .00066,
                     "outlineColorFactor": [.29,.095,.079] if toon == "Skin" else [.135,.076,.091],
                 }}
             self.materials[key] = len(self.doc["materials"])
@@ -152,6 +152,13 @@ class Avatar:
         joints[:, 0] = self.joints[bone]
         weights = np.zeros_like(joints)
         weights[:, 0] = 255
+        # Let the roots turn with the skull without swinging the full length
+        # of the hair through the collar. Both bind transforms use world space.
+        if name.startswith("Back fall") or name == "Sidelock":
+            t = np.clip((v[:, 1] - .96) / .28, 0, 1)
+            joints[:, 1] = self.joints["chest"]
+            weights[:, 0] = np.rint(255 * t**2 * (3 - 2*t))
+            weights[:, 1] = 255 - weights[:, 0]
         attrs = {
             "POSITION": self._store(v, "VEC3", bounds=True),
             "NORMAL": self._store(_normals(v, f, normals), "VEC3"),

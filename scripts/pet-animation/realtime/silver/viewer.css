@@ -61,6 +61,7 @@ h1 { font-size: 22px; letter-spacing: .06em; font-weight: 650; }
 .brand span { color: var(--muted); margin-left: 4px; padding-left: 15px; border-left: 1px solid #d7d0cb; }
 .tools { gap: 10px; }
 .tools button { min-height: 39px; padding: 0 15px; font-weight: 500; }
+#tilt[aria-pressed=true] { color: var(--rose); background: var(--pale); }
 #save { background: var(--rose); color: #fff; }
 #save:hover:not(:disabled) { background: #883732; }
 
@@ -171,7 +172,7 @@ aside button[aria-pressed=true]:not([data-bg]) { border-color: #eac3bc; color: #
 @media (max-width: 540px) {
   header { height: 65px; }
   .brand { gap: 6px; }
-  .brand span, #reset span { display: none; }
+  .brand span, #reset span, #tilt svg { display: none; }
   h1 { font-size: 19px; }
   .emblem { width: 29px; height: 29px; }
   .tools { gap: 4px; }
@@ -182,6 +183,10 @@ aside button[aria-pressed=true]:not([data-bg]) { border-color: #eac3bc; color: #
   aside { display: flex; }
   aside .proof { padding-top: 17px; border-top: 1px solid var(--hairline); }
   .expressions, .lights { margin-top: 10px; }
+}
+@media (max-width: 390px) {
+  #save span { display: none; }
+  .tools button { padding-inline: 7px; }
 }
 
 /* A clean, deterministic view for checking model silhouettes at fixed sizes. */

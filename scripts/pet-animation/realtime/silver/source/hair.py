@@ -5,7 +5,8 @@ from sculpt import bell, grid, mix, spline, unit, xyz
 # A lock control point holds x, y, z, half breadth and depth (millimetres).
 # The optional sixth value is its outward azimuth in degrees, measured from +Z.
 def lock(model, name, points, shade=1., fine=False):
-    a,t = grid(12 if fine else 34, 20 if fine else 40)
+    n = 12 if fine else 32 if name.startswith('Back') else 54
+    a,t = grid(n, 24 if fine else 42)
     p = spline(points,t)
     c = p[:,:,:3]
     tangent = unit(np.gradient(c,axis=0))
@@ -22,49 +23,34 @@ def lock(model, name, points, shade=1., fine=False):
     radial = unit((pos-[0,175,-7])/[165,165,175])
     vertical = unit((pos-[0,0,-5])*[1,0,1])
     base = mix(vertical,radial,np.clip((pos[:,:,1]-150)/150,0,1))
-    normals = unit(normals*.3+base*.70)
-    light = .5+.5*z
-    s = np.clip(1.15*light-.17,0,1)
-    colors = mix([88,67,84],[188,184,193],s**1.25)
-    colors = mix(colors,[255,242,234],.29*bell((pos[:,:,1]-246+8*x)/18)*s)
-    colors = mix(colors,[255,250,245],.23*bell((x+.53)/.085)*s)
-    colors = mix(colors,[103,87,107],.24*bell((x-.68)/.056)*s)
-    colors = mix(colors,[135,112,122],.18*bell((pos[:,:,1]-99)/65))
-    colors = mix(colors,[88,66,74],.48*t**8)
-    # Gentle transverse highlights, a few dark separators and a sharper tip.
-    gleam = bell((pos[:,:,1]-241+7*x+3*np.sin(12*x))/5)
-    colors = mix(colors,[255,249,238],.29*gleam*s)
-    colors = mix(colors,[85,62,80],.57*bell((x+.884)/.075)*s)
-    colors = mix(colors,[222,208,211],.19*bell((pos[:,:,1]-40)/90)*s)
+    normals = unit(normals*.45+base*.55)
+    # Follow the cross section. The darker roots and inner surfaces remain
+    # visible from the back as well as through gaps in the front fringe.
+    s = np.clip(.575*(1+z)-.17,0,1)
+    colors = mix([71,55,57],[181,170,169],s**1.18)
+    along = x+.04*np.sin(t*6+3*x)
+    fibre = .013*np.cos(15*along)+.011*np.sin(40*along)+.018*np.sin(68*along)
+    colors *= 1+(fibre*s)[...,None]
+    colors = mix(colors,[245,218,211],.09*bell((along+.52)/.11)*s)
+    colors = mix(colors,[97,72,68],.24*bell((along-.79)/.065)*s)
+    colors = mix(colors,[102,83,83],.28*t**7)
+    colors = mix(colors,[79,59,56],.77*bell(t/.145))
+    y = pos[:,:,1]
+    gleam = bell((y-247+11*x+2*np.sin(14*x))/19)
+    colors = mix(colors,[253,226,222],.32*gleam*s*(.80+.2*np.cos(41*x)))
+    colors = mix(colors,[67,49,50],.54*bell((x+.95)/.034)*s)
     if name.startswith('Back'):
-        # Inside layers sit in the soft shadow of the face and nape.
-        colors = mix(colors, [69,52,64], .68*(1-s)*bell((pos[:,:,1]+8)/165))
-    colors *= shade
-    model.surface(name,pos,colors,normals=normals,flip=True)
-    # Paint fine strands on the moving lock itself. Re-use the exact surface
-    # samples to keep them tangent from the crown down to the pointed ends.
-    if fine or name in ('Temple','Flyaway'):
-        return
-    seed = sum(ord(ch) for ch in name)
-    u,v = grid(1,40)
-    for j,(offset,tone,stroke) in enumerate((
-            (-.98,'#75646e',.61),(.87,'#816c79',.61),(-.57,'#f6eae1',.65),
-            (.32,'#ab959f',.38),(.39,'#d9c8ca',.43))):
-        if name.startswith('Back') and j > 2:
-            break
-        q = .075+.055*np.cos(seed+j)*np.sin(v*np.pi)
-        k = v*(.88+.055*np.sin(seed+j)) + q
-        k = np.clip(k,0,.998)
-        line = spline(points,k)
-        b = spline(broad[:,0],k)
-        n = spline(out[:,0],k)
-        f = offset+.047*np.sin(6*k+seed+j)
-        f = np.clip(f,-.976,.976)
-        w = (u-.5)*stroke*np.sin(v*np.pi)**.55
-        x0 = np.maximum(.08,line[:,:,3])*(1-.92*bell(k/.043))*f+w
-        z0 = np.maximum(.08,line[:,:,4])*(1-.92*bell(k/.043))*np.sqrt(1-f*f)
-        ribbon = line[:,:,:3]+b*x0[...,None]+n*(z0+.46)[...,None]
-        model.surface('Strand', ribbon, tone, ink=True)
+        # The inner face of each lock is visible at the nape. Carry its
+        # strand pattern around the back instead of pooling into a solid tint.
+        inner = np.clip(.5-.5*z,0,1)
+        tones = mix([56,40,44],[118,99,99],inner**2.9)
+        tones *= 1+(fibre*1.6-.25*bell((y-34)/122))[...,None]
+        colors = mix(colors, tones, inner*.98)
+    if name == 'Parting flick':
+        colors = mix(colors,[245,220,208],.18*s)
+    if name == 'Crown tuft':
+        colors = mix(colors,[255,223,210],.36*bell((x-.2)/.38))
+    model.surface(name,pos,colors*shade,normals=normals,flip=True)
 
 
 def crown(model):
@@ -74,8 +60,8 @@ def crown(model):
     length = 2.26 - 1.34*np.clip((h-.18)/.75,0,1)**1.32
     k = .001 + t*length
     n = xyz(np.sin(k)*np.sin(phi),np.cos(k),np.sin(k)*h)
-    pos = n*[159,169,157]+[0,173,-10]
-    c = mix([190,183,187],[60,39,61],.9*t**2.7)
+    pos = n*[145,164,149]+[0,174,-10]
+    c = mix([173,154,152],[60,43,41],.9*t**2.7)
     model.surface('Hair crown',pos,c,flip=True,normals=n)
 
 
@@ -91,11 +77,11 @@ def waterfall(model):
         end = -372+offset+94*abs(s)**2
         lock(model,'Back fall '+str(i),[
             (s*7,331,-13-c*10,9,8,180-a),
-            (s*77,318,-11-c*76,29,15,180-a),
-            (s*135+sweep*.22,270,-10-c*138,37,21,180-a),
-            (s*162+sweep*.36,177,-12-c*164,38,22,180-a),
-            (s*159+sweep*.38,74,-16-c*159,36,26,180-a),
-            (s*161,-33,-41-c*132,41,28,180-a),
+            (s*71,310,-11-c*76,29,14,180-a),
+            (s*119+sweep*.22,265,-10-c*130,36,19,180-a),
+            (s*144+sweep*.36,177,-12-c*156,35,20,180-a),
+            (s*135+sweep*.38,74,-16-c*159,36,24,180-a),
+            (s*142,-33,-41-c*132,41,28,180-a),
             (s*177,-163,-52-c*120,36,28,180-a),
             (s*172+sweep,-238,-49-c*110,33,20,180-a+7),
             (s*157+sweep,end+28,-37-c*92,17,13,180-a+16),
@@ -105,99 +91,96 @@ def waterfall(model):
         # Each front tail slides outside the sleeve as it passes the shoulder.
         def strand(points, **kw):
             lock(model,'Sidelock',[(side*x,y,z,w,d,side*a) for x,y,z,w,d,a in points],**kw)
-        strand([(127,237,29,14,16,58),(153,153,52,28,25,53),
-                (151,58,46,26,25,41),(152,-2,55,28,22,24),
-                (165,-67,91,24,18,24),(181,-133,104,21,15,21),
-                (175,-193,120,14,10,16),(146,-227+side*12,129,.2,.2,8)])
-        strand([(147,231,31,12,10,52),(164,133,35,22,22,63),
-                (173,18,29,24,20,57),(193,-76,38,21,19,52),
-                (209,-186,47,18,12,42),(196+side*7,-265,59,.2,.2,25)],shade=.94)
-        strand([(151,124,68,8,7,39),(139,51,76,12,10,37),(134,-12,81,10,9,30),
-                (139,-74,94,7,5,26),(115,-119,96,.2,.2,24)])
-        strand([(170,117,24,4,4,46),(183,17,22,5,5,53),(215,-83,12,4,4,61),
-                (233,-169,11,2,2,50),(223,-224,22,.2,.2,55)],fine=True)
+        strand([(111,235,32,12,13,52),(132,153,47,23,18,50),
+                (126,65,40,21,18,40),(122,-3,48,19,13,22),
+                (124,-64,84,22,14,20),(108,-125,112,19,14,18),
+                (95,-182,116,15,10,16),(117,-224+side*11,126,.1,.1,8)])
+        strand([(132,227,38,10,8,57),(144,131,31,18,18,60),
+                (144,12,21,20,19,57),(174,-93,10,24,19,47),
+                (209,-201,14,20,13,39),(193+side*9,-316,43,.2,.2,22)],shade=.94)
+        strand([(113,117,60,10,9,41),(101,70,72,14,10,37),(86,14,83,10,9,30),
+                (63,-21,88,6,4,26),(37,-33,89,.1,.1,24)])
+        strand([(148,112,27,5,5,46),(161,24,20,6,6,53),(195,-94,12,5,4,61),
+                (226,-184,24,2,2,50),(217,-244,34,.2,.2,55)],fine=True)
 
 
 def fringe(model):
+    # The central sweep reaches below the eyebrows, between the eyes.
     lock(model,'Parting',[
-        (-7,336,6,11,8),(-17,323,79,39,14),(-18,285,130,46,17),
-        (-11,231,156,44,16),(-7,175,157,34,14),(5,135,149,20,11),
-        (26,106,129,.1,.1)])
+        (0,324,67,8,6),(-4,308,100,30,12),(-9,274,133,41,15),
+        (-8,225,145,44,12),(-5,167,143,33,11),(5,128,138,17,9),
+        (20,97,128,.1,.1)])
     lock(model,'Forelock wisp',[
-        (-17,300,98,9,7),(-34,256,145,15,10),(-34,196,154,14,11),
-        (-21,145,154,11,8),(-3,104,143,.2,.2)],.98)
+        (-6,316,89,7,6),(-27,264,125,15,10),(-32,202,139,13,8),
+        (-31,145,139,9,6),(-14,109,129,.1,.1)],.965)
     lock(model,'Left fringe',[
-        (-19,338,12,13,8,-23),(-49,317,75,33,12,-21),(-74,277,112,38,14,-22),
-        (-76,224,133,33,16,-24),(-85,179,129,22,13,-27),
-        (-108,140,104,.2,.2,-24)])
-    lock(model,'Inner fringe',[
-        (-19,335,7,7,6,-12),(-35,311,94,21,12,-14),(-48,263,137,21,13,-16),
-        (-51,208,156,18,12,-16),(-41,167,154,13,8,-12),(-23,133,147,.2,.2,-6)])
+        (-4,324,67,9,6,-15),(-36,308,92,29,12,-18),(-65,265,121,36,14,-23),
+        (-78,212,124,26,12,-25),(-92,164,112,15,11,-27),
+        (-102,123,95,.1,.1,-24)])
     lock(model,'Right fringe',[
-        (0,335,8,11,9,8),(32,323,81,33,16,12),(53,289,125,42,17,18),
-        (72,248,143,35,16,23),(84,207,138,24,14,27),
-        (97,165,107,11,9,32),(114,144,97,.2,.2,36)])
+        (4,324,67,8,6,8),(38,304,99,30,13,12),(58,269,116,34,14,18),
+        (74,219,123,29,12,22),(84,178,118,21,10,26),
+        (94,150,106,11,7,31),(100,129,94,.1,.1,35)])
     lock(model,'Parting flick',[
-        (-3,338,9,8,6),(12,319,99,18,10),(18,289,143,21,13),
-        (29,255,164,15,10),(57,222,153,.2,.2)])
-    for s in [-1,1]:
+        (3,324,77,3,3),(1,303,116,11,7),(2,266,153,13,6),
+        (9,221,159,8,4),(33,186,147,.1,.1)])
+    for s in (-1,1):
         def fan(points, label, **kw):
             lock(model,label,[(s*x,y,z,w,d,s*a) for x,y,z,w,d,a in points],**kw)
-        fan([(20,332,5,12,7,29),(72,320,60,30,14,34),
-             (115,277,84,36,19,40),(142,211,86,36,21,45),
-             (148,145,76,31,22,47),(134,94,81,25,17,43),
-             (93,67+4*s,104,.2,.2,40)],'Cheek curl')
-        fan([(33,332,-1,11,7,45),(97,310,37,30,14,51),
-             (144,253,47,36,17,61),(163,180,43,30,15,65),
-             (161,102,57,29,14,61),(134,54,79,19,14,44),
-             (94,40+s*7,94,.1,.1,31)],'Temple')
-        fan([(25,330,17,5,5,34),(77,315,83,15,10,36),
-             (104,259,127,19,12,32),(114,190,117,17,12,30),
-             (109,148,106,.2,.2,32)],'Framing lock')
-        fan([(46,330,1,6,5,52),(111,305,29,7,7,59),
-             (166,234,29,6,6,62),(183,159,19,5,5,58),
-             (188,100,24,3.4,3,49),(173,77,27,.15,.15,51)],'Flyaway',fine=True)
+        # A single continuous cheek curve with a much thinner inner curl.
+        fan([(7,323,69,9,6,22),(53,307,84,23,12,29),
+             (97,266,94,31,16,36),(118,209,95,28,16,39),
+             (129,155,89,27,17,38),(118,109,93,22,14,38),
+             (95,80,104,11,8,32),(66,69,112,.1,.1,26)],'Cheek curl')
+        fan([(9,324,54,9,5,38),(71,304,60,26,12,44),
+             (117,252,64,30,16,56),(141,185,67,24,14,56),
+             (143,123,57,21,14,54),(139,82,67,11,9,49),
+             (112,54,83,.1,.1,39)],'Temple',shade=.94)
+        fan([(72,289,69,6,5,33),(108,237,93,12,8,33),
+             (117,174,92,11,9,32),(112,120,92,7,6,30),
+             (78,86,104,.1,.1,27)],'Framing lock')
+        fan([(18,325,55,3,3,28),(80,305,58,11,6,38),
+             (134,250,37,11,7,54),(161,165,44,8,6,58),
+             (166,108,48,6,4,52),(151,76,53,.15,.15,49)],'Flyaway')
+        if s < 0:
+            fan([(46,320,31,3,2,25),(103,288,43,6,5,40),
+                 (168,217,81,7,5,50),(196,147,81,4,3,56),
+                 (182,105,84,.1,.1,49)],'Silk wisp',fine=True)
 
-    for side in [-1,1]:
-        lock(model,'Inner temple',[
-            (side*139,225,38,9,10,side*61),(side*151,141,29,31,20,side*66),
-            (side*141,79,19,30,18,side*70),(side*127,39,24,22,15,side*53),
-            (side*106,19,31,.2,.2,side*48)],.8)
-        lock(model,'Cheek wisp',[
-            (side*130,199,93,2,2),(side*139,146,100,4,4),
-            (side*126,93,102,3,3),(side*102,79,111,.1,.1)],fine=True)
-        lock(model,'Loose strand',[
-            (side*125,256,70,2,2),(side*164,202,70,2,1.6),
-            (side*180,120,60,2,1.5),(side*191,61,53,1,1),
-            (side*187,34,59,.1,.1)],fine=True)
-    lock(model,'Loose forelock',[
-        (6,309,112,1,1),(8,278,145,2,2),(18,240,160,2,2),
-        (31,217,162,.1,.1)],fine=True)
     lock(model,'Crown tuft',[
-        (-6,331,8,6,5),(-14,362,7,9,7),(-4,392,10,12,8),
-        (21,411,15,10,7),(50,416,18,5,4),(69,407,14,.12,.12)])
+        (5,313,70,5,5),(-8,342,60,11,6),(-5,365,61,11,7),
+        (13,382,71,8,6),(38,384,76,4,4),(55,377,78,.12,.12)])
 
 
 def clip(model):
     # Bevel the L, following the right temple. The corner is shared so the
     # metal reflects light along both legs without a seam on the front.
-    border = [(0,0),(39,0),(39,15),(15,15),(15,86),(0,86)]
-    inset = [(2,2),(37,2),(37,13),(13,13),(13,84),(2,84)]
+    border = [(0,0),(36,0),(36,14),(14,14),(14,89),(0,89)]
+    inset = [(2,2),(34,2),(34,12),(12,12),(12,87),(2,87)]
     def place(a,b,d):
-        return [127+.798*a-.226*b+.51*d,177+.205*a+.953*b+.11*d,126-.57*a+.185*b+.84*d]
+        return [121+.85*a-.11*b+.43*d,158-.04*a+.982*b+.06*d,115-.5*a+.018*b+.89*d]
     pts,colors,tri = [],[],[]
-    for ring,d,col in [(border,-12,'#492929'),(border,3,'#9e5828'),(inset,6,'#ffdb84'),
-                       (inset,6.15,'#ef9b32')]:
+    # Duplicate side vertices to keep the broad front plane free of side
+    # normals. Use warm enamel, a dark edge and a thin chamfer highlight.
+    for ring,d,col in [(border,-9,'#4c2e24'),(border,1,'#633c24'),
+                       (inset,3,'#ffd190'),(inset,3.15,'#df9c56')]:
         base = len(pts)
         for i,(a,b) in enumerate(ring):
             pts.append(place(a,b,d))
-            colors.append(col if i not in (0,5) or d<6 else '#ffe6a2')
+            if base == 12 and i in (0,5):
+                colors.append('#fff0b0')
+            elif base == 18 and i in (4,5):
+                colors.append('#ffc670')
+            else:
+                colors.append(col)
             if base:
                 k = base+i
                 j = base+(i+1)%6
                 tri.extend([(k-6,j-6,k),(k,j-6,j)])
+    pts.extend(pts[-6:])
+    colors.extend(colors[-6:])
     for face in [(0,1,2),(0,2,3),(0,3,5),(3,4,5)]:
-        tri.extend([tuple(18+i for i in face),face[::-1]])
+        tri.extend([tuple(24+i for i in face),face[::-1]])
     model.avatar.add('Amber L', (np.array(pts)+[0,1120,0])*.001,tri,'#ffffff','head',colors)
 
 
