@@ -45,8 +45,38 @@
 | `ARCHITECTURE.md`、`CHANGELOG.md`、`TEST_CHECKLIST.md`、`OPEN_SOURCE_REFERENCES.md` | `docs/` |
 | `build-and-start.cmd`、`ci-local.cmd`、`publish-win-x64.cmd`、`run-source.cmd`、`run-tests.cmd` | `scripts/` |
 
+## 按功能查找测试
+
+测试在 `tests/DesktopOrganizer.Tests/` 下按主要验证的行为归类。程序集设置 `TestAssemblyInfo.cs` 和项目文件留在根目录。新增测试沿用 `DesktopOrganizer.Tests` 命名空间，命令行仍按类名或方法名筛选。
+
+| 目录 | 主要覆盖范围 |
+|---|---|
+| `App/` | 启动策略、诊断、命令面板、对话框与主题 |
+| `Desktop/` | 桌面宿主、系统图标、Shell、键盘与窗口消息 |
+| `Refresh/` | 桌面路径、扫描、文件身份、同名替换与刷新性能 |
+| `Icons/` | 图标加载、缓存、失效处理和图标交互 |
+| `Layout/` | 多屏几何、放置、智能布局与布局撤销 |
+| `Groups/` | 分组、展开、拖放、滚动与虚拟化 |
+| `Files/` | 文件操作、账本、重命名、剪贴板与回收站 |
+| `Portals/` | 只读目录入口、导航、监听与读取恢复 |
+| `Inbox/` | 收件箱、批量归组、标签与未保存编辑 |
+| `Rules/` | 自动分类、规则预览和整理数据导入 |
+| `Search/` | 查找、筛选、结果定位与计算器 |
+| `Focus/` | 计时、方案、提示音、工作台与专注记录 |
+| `Study/` | 学习计划、日程、提醒、助手与排程对话 |
+| `Pet/` | 桌宠素材、动作、气泡、陪读和三维渲染 |
+| `Persistence/` | 布局读写、旧版迁移、退出恢复与工作区 |
+| `Build/` | 构建、发布、清理脚本与源码定位工具 |
+
+历史计划和报告保留当时的测试路径。遇到旧路径时，可按原文件名查找当前位置，再从新路径跟踪历史。例如：
+
+```powershell
+git ls-files -- 'tests/DesktopOrganizer.Tests/*/FocusCountdownTests.cs'
+git log --follow -- tests/DesktopOrganizer.Tests/Focus/FocusCountdownTests.cs
+```
+
 ## 契约测试的源码定位
 
-单元测试中的源码契约测试需要读取仓库内的 `.cs` 与 `.xaml` 文件。源码目录调整后，这些路径统一由 `tests/DesktopOrganizer.Tests/TestProjectFiles.cs` 的 `SourcePath`/`ReadSource` 解析，并通过 `TestProjectFilesTests` 校验登记的文件真实存在。
+源码契约测试会读取仓库内的 `.cs` 与 `.xaml` 文件。[Build/TestProjectFiles.cs](../tests/DesktopOrganizer.Tests/Build/TestProjectFiles.cs) 的 `SourcePath` 和 `ReadSource` 负责解析应用源码路径。[TestProjectFilesTests](../tests/DesktopOrganizer.Tests/Build/TestProjectFilesTests.cs) 校验登记的文件真实存在。
 
-**移动源码文件后必须同步该定位表**，否则契约测试会读取到不存在的路径而失败。
+移动已登记的应用源码时，同步更新 `SourceDirectories`。仅移动测试文件时，应用源码路径不变。
