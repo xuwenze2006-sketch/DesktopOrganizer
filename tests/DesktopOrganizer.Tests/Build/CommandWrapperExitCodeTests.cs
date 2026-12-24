@@ -80,7 +80,7 @@ public sealed class CommandWrapperExitCodeTests
         }
     }
 
-    private static string? FindPwshDirectory()
+    internal static string? FindPwshDirectory()
     {
         foreach (string directory in (Environment.GetEnvironmentVariable("PATH") ?? "").Split(Path.PathSeparator))
         {

@@ -3,7 +3,7 @@ param(
     [ValidateSet("Debug", "Release")]
     [string]$Configuration = "Release",
 
-    [ValidatePattern('^[a-z0-9]+(?:-[a-z0-9]+)+$')]
+    [ValidatePattern('\A[a-z0-9]+(?:-[a-z0-9]+)+\z')]
     [string]$RuntimeIdentifier = "win-x64",
 
     [switch]$SkipPublish,
@@ -82,13 +82,107 @@ function Assert-CiOutputPath {
     }
 }
 
-function Remove-CiOutput {
-    param([Parameter(Mandatory)][string]$Path)
-
-    Assert-CiOutputPath $Path
-    if (Test-Path -LiteralPath $Path) {
-        Remove-Item -LiteralPath $Path -Recurse -Force
+# Include empty directories. Never follow links or use paths supplied by a manifest.
+function Get-CiTree([string]$Root) {
+    foreach ($entry in Get-ChildItem -LiteralPath $Root -Force) {
+        if ($entry.Attributes -band [IO.FileAttributes]::ReparsePoint) {
+            throw "Unexpected link in CI output: $($entry.FullName)"
+        }
+        $entry
+        if ($entry.PSIsContainer) { Get-CiTree $entry.FullName }
     }
+}
+
+# A Windows PowerShell child can inherit a PowerShell 7 module path without Get-FileHash.
+function Get-CiFileHash([string]$Path) {
+    $sha = [Security.Cryptography.SHA256]::Create()
+    try {
+        $stream = [IO.File]::OpenRead($Path)
+        try { return [BitConverter]::ToString($sha.ComputeHash($stream)).Replace('-', '').ToLowerInvariant() }
+        finally { $stream.Dispose() }
+    }
+    finally { $sha.Dispose() }
+}
+
+function Get-CiManifest([string]$Root, [array]$Entries) {
+    [string[]]$lines = foreach ($entry in $Entries) {
+        $name = $entry.FullName.Substring($Root.Length + 1)
+        if ($name -ceq $manifestName) { continue }
+        $hash = if ($entry.PSIsContainer) { "DIR" } else {
+            Get-CiFileHash $entry.FullName
+        }
+        "$hash  $name"
+    }
+    [Array]::Sort($lines, [StringComparer]::Ordinal)
+    return [string]::Join([Environment]::NewLine, $lines)
+}
+
+function Remove-VerifiedCiBackup([string]$Root) {
+    Assert-CiOutputPath $Root
+    $manifest = Join-Path $Root $manifestName
+    Assert-CiOutputPath $manifest
+    if (-not [IO.File]::Exists($manifest)) { return }
+    $entries = @(Get-CiTree $Root)
+    # Require all expected old deliverables, even if a manifest exists.
+    foreach ($name in $RuntimeIdentifier, [IO.Path]::GetFileName($archivePath), [IO.Path]::GetFileName($hashPath)) {
+        if (-not (Test-Path -LiteralPath (Join-Path $Root $name))) { return }
+    }
+    $current = Get-CiManifest $Root $entries
+    if (-not [string]::Equals($current, [IO.File]::ReadAllText($manifest), [StringComparison]::Ordinal)) {
+        return
+    }
+
+    # Delete only the enumerated entries. A late addition prevents removing its parent.
+    [Array]::Reverse($entries)
+    foreach ($entry in $entries) {
+        Assert-CiOutputPath $entry.FullName
+        if ($entry.PSIsContainer) { [IO.Directory]::Delete($entry.FullName, $false) }
+        else { [IO.File]::Delete($entry.FullName) }
+    }
+    [IO.Directory]::Delete($Root, $false)
+}
+
+function Move-CiEntry([string]$From, [string]$To, [bool]$Directory) {
+    Assert-CiOutputPath $From
+    Assert-CiOutputPath $To
+    if ($Directory) { [IO.Directory]::Move($From, $To) }
+    else { [IO.File]::Move($From, $To) }
+}
+
+function Install-CiPackage {
+    $lockPath = Join-Path $artifacts "ci-$RuntimeIdentifier.lock"
+    Assert-CiOutputPath $lockPath
+    $lock = [IO.File]::Open($lockPath, 'OpenOrCreate', 'ReadWrite', 'None')
+    $undo = [Collections.Stack]::new()
+    try {
+        New-Item -ItemType Directory -Path $backup | Out-Null
+        foreach ($target in $publishDirectory, $archivePath, $hashPath, $manifestPath) {
+            $name = [IO.Path]::GetFileName($target)
+            $directory = $target -eq $publishDirectory
+            $source = Join-Path $staging $name
+            if (Test-Path -LiteralPath $target) {
+                if ((Get-Item -LiteralPath $target -Force).PSIsContainer -ne $directory) {
+                    throw "Unexpected CI output type: $target"
+                }
+                $saved = Join-Path $backup $name
+                Move-CiEntry $target $saved $directory
+                $undo.Push(@($saved, $target, $directory))
+            }
+            Move-CiEntry $source $target $directory
+            $undo.Push(@($target, $source, $directory))
+        }
+    }
+    catch {
+        $failure = $_
+        $errors = while ($undo.Count) {
+            $step = $undo.Pop()
+            try { Move-CiEntry @step }
+            catch { $_.Exception.Message }
+        }
+        if ($errors) { throw "CI activation failed: $failure. Recovery required in $backup and $staging. $errors" }
+        throw "CI activation failed, previous outputs restored. Staging: $staging. $failure"
+    }
+    finally { $lock.Dispose() }
 }
 
 Set-Location -LiteralPath $repositoryRoot
@@ -144,11 +238,21 @@ Invoke-DotNet -Arguments @(
     "--nologo"
 )
 
-# Only replace published outputs once the build, tests and runtime restore pass.
-Remove-CiOutput -Path $publishDirectory
-Remove-CiOutput -Path $archivePath
-Remove-CiOutput -Path $hashPath
-New-Item -ItemType Directory -Path $publishDirectory -Force | Out-Null
+# Prepare all deliverables on the same volume, without touching the active package.
+$manifestName = "DesktopOrganizer-$RuntimeIdentifier.ci-files"
+$manifestPath = Join-Path $artifacts $manifestName
+$id = [Guid]::NewGuid().ToString("N")
+$staging = Join-Path $artifacts "ci-staging-$RuntimeIdentifier-$id"
+$backup = Join-Path $artifacts "ci-previous-$RuntimeIdentifier-$id"
+foreach ($path in $staging, $backup, $publishDirectory, $archivePath, $hashPath, $manifestPath) {
+    Assert-CiOutputPath $path
+}
+$package = Join-Path $staging $RuntimeIdentifier
+$zip = Join-Path $staging ([IO.Path]::GetFileName($archivePath))
+$checksums = Join-Path $staging ([IO.Path]::GetFileName($hashPath))
+New-Item -ItemType Directory -Path $staging | Out-Null
+New-Item -ItemType Directory -Path $package | Out-Null
+Write-Host "CI staging: $staging"
 Invoke-DotNet -Arguments @(
     "publish", $appProject,
     "--configuration", $Configuration,
@@ -164,31 +268,46 @@ Invoke-DotNet -Arguments @(
     "-p:IncludeNativeLibrariesForSelfExtract=true",
     "-p:DebugType=None",
     "-p:DebugSymbols=false",
-    "--output", $publishDirectory
+    "--output", $package
 )
 
-$executable = Join-Path $publishDirectory "DesktopOrganizer.exe"
-if (-not (Test-Path -LiteralPath $executable -PathType Leaf)) {
+$executable = Join-Path $package "DesktopOrganizer.exe"
+Assert-CiOutputPath $executable
+if (-not (Test-Path -LiteralPath $executable -PathType Leaf) -or (Get-Item -LiteralPath $executable -Force).Length -eq 0) {
     throw "Publish completed without producing DesktopOrganizer.exe."
 }
 
-if (Test-Path -LiteralPath $archivePath) {
-    Remove-Item -LiteralPath $archivePath -Force
+# Check descendants before the archiver reads them.
+$null = Get-CiTree $package
+foreach ($path in $checksums, (Join-Path $staging $manifestName)) {
+    Assert-CiOutputPath $path
+    if (Test-Path -LiteralPath $path) { throw "Unexpected staging file: $path" }
 }
-Compress-Archive -Path (Join-Path $publishDirectory "*") -DestinationPath $archivePath -CompressionLevel Optimal
-
-$exeHash = (Get-FileHash -LiteralPath $executable -Algorithm SHA256).Hash.ToLowerInvariant()
-$zipHash = (Get-FileHash -LiteralPath $archivePath -Algorithm SHA256).Hash.ToLowerInvariant()
+Add-Type -AssemblyName System.IO.Compression.FileSystem
+[IO.Compression.ZipFile]::CreateFromDirectory($package, $zip)
+$exeHash = Get-CiFileHash $executable
+$zipHash = Get-CiFileHash $zip
 $hashLines = @(
     "$exeHash  artifacts/publish/$RuntimeIdentifier/DesktopOrganizer.exe",
     "$zipHash  artifacts/DesktopOrganizer-$RuntimeIdentifier.zip"
 )
-[System.IO.File]::WriteAllLines(
-    $hashPath,
-    $hashLines,
-    (New-Object -TypeName System.Text.UTF8Encoding -ArgumentList $false))
+[IO.File]::WriteAllLines($checksums, $hashLines, [Text.UTF8Encoding]::new($false))
+$inventory = Get-CiManifest $staging @(Get-CiTree $staging)
+[IO.File]::WriteAllText((Join-Path $staging $manifestName), $inventory)
+
+Assert-CiOutputPath $publishDirectory
+[IO.Directory]::CreateDirectory((Split-Path -Parent $publishDirectory)) | Out-Null
+Install-CiPackage
+# Cleanup failure must never roll back a successful activation.
+try {
+    [IO.Directory]::Delete($staging, $false)
+    if ([IO.Directory]::GetFileSystemEntries($backup).Length) { Remove-VerifiedCiBackup $backup }
+    else { [IO.Directory]::Delete($backup, $false) }
+    if (Test-Path -LiteralPath $backup) { Write-Warning "Previous CI output retained: $backup" }
+}
+catch { Write-Warning "CI cleanup skipped in $backup or $staging. $_" }
 
 Write-Host "Build, tests and publish completed successfully." -ForegroundColor Green
-Write-Host "Executable: $executable"
+Write-Host "Executable: $(Join-Path $publishDirectory 'DesktopOrganizer.exe')"
 Write-Host "Archive:    $archivePath"
 Write-Host "Checksums:  $hashPath"
