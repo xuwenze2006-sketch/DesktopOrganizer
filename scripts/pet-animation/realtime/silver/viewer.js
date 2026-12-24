@@ -27,6 +27,38 @@
     status.textContent = error.message || "模型未能显示，请重新载入。";
   }
 
+  // Keep the loader's MToon lighting and expression support. Parameterise
+  // the fine strokes on each lock, so they turn and bend with the hair.
+  function silverFinish(material) {
+    const varying = "varying vec3 vLock;\n";
+    if (material.vertexShader.includes(varying)) return;
+    material.vertexShader = varying + material.vertexShader.replace("void main() {", `
+      void main() {
+        vLock = vec3(uv, position.y);
+    `);
+    material.fragmentShader = varying + material.fragmentShader.replace("col += rimMix * rim;", `
+      col += rimMix * rim;
+      float phase = 6.2831853 * vLock.x;
+      float t = vLock.y;
+      phase += .034*sin(phase*3.0 + t*5.0) + .018*sin(phase*5.0 - 8.0*t);
+      // Fade detail below a pixel rather than aliasing in the desktop inset.
+      float pixel = fwidth(phase);
+      float broad = sin(phase*19.0 + 1.7*sin(phase*4.0 + 3.0*t));
+      float thin = sin(phase*55.0 + 1.9*cos(phase*9.0 - t*4.0));
+      float hairline = sin(phase*113.0 + 2.6*sin(phase*13.0 + t*3.0));
+      float detail = .031*broad*(1.0-smoothstep(1.0,3.0,pixel*19.0))
+                   + .026*thin*(1.0-smoothstep(1.0,3.0,pixel*55.0))
+                   + .024*hairline*(1.0-smoothstep(1.0,3.0,pixel*113.0));
+      float band = (vLock.z - 1.368 + .006*sin(phase) + .0018*broad) / .011;
+      float sheen = exp(-band*band) * max(0.0,normal.z);
+      col *= 1.0 + detail*(.8 + .72*sheen);
+      col += vec3(.118,.110,.108) * sheen * (.68+.32*broad);
+      float edge = smoothstep(.32,.96,dot(normal,normalize(vec3(-.94,.45,.13))));
+      col += vec3(.57,.50,.44) * edge * edge * (1.0-smoothstep(.55,.97,normal.z))
+             * smoothstep(.035,.26,col.r);
+    `);
+  }
+
   async function start() {
     const T = window.THREE;
     if (!T || !window.StudyPetVRMRuntime || !window.StudyPet3D?.loadAvatar)
@@ -42,16 +74,7 @@
         for (const m of [].concat(node.material || [])) {
           if (!m.isMToonMaterial || !node.geometry?.attributes.color) continue;
           m.ignoreVertexColor = false;
-          if (m.name === "Silver" && !m.fragmentShader.includes("silverEdge")) {
-            // A broad key on the rim catches the outside curve of each
-            // strand. Use view-space normals so rotating changes the glint.
-            // Keep the VRM loader's own onBeforeCompile and define handling.
-            m.fragmentShader = m.fragmentShader.replace("col += rimMix * rim;", `
-              col += rimMix * rim;
-              float silverEdge = smoothstep(.34, .98, dot(normal, normalize(vec3(-.94, .46, .09))));
-              col += vec3(.50, .43, .37) * silverEdge * silverEdge;
-            `);
-          }
+          if (m.name === "Silver") silverFinish(m);
         }
       });
       vrm.update(0);
@@ -70,6 +93,7 @@
     key.shadow.mapSize.set(1024, 1024);
     key.shadow.normalBias = .002;
     key.shadow.bias = -.00018;
+    key.shadow.radius = 3.6;
     vrm.scene.traverse(node => {
       if (!node.isMesh || node.material.isMeshBasicMaterial) return;
       node.castShadow = node.receiveShadow = true;
@@ -87,7 +111,7 @@
     });
     portrait.addEventListener("webglcontextrestored", () => location.reload());
     renderer.shadowMap.enabled = true;
-    renderer.shadowMap.type = T.PCFSoftShadowMap;
+    renderer.shadowMap.type = T.PCFShadowMap;
     renderer.shadowMap.autoUpdate = false;
 
     // Scale the desktop camera into model units rather than rescaling the rig.

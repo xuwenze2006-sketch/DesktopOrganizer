@@ -141,7 +141,7 @@ class Avatar:
         return self.materials[key]
 
     def add(self, name, vertices, triangles, color, bone="hips", colors=None,
-            morphs=None, normals=None, unlit=False):
+            morphs=None, normals=None, unlit=False, uv=None):
         """Attach one indexed surface. Expression values are position deltas."""
         v = np.asarray(vertices, dtype=float)
         f = np.asarray(triangles, dtype=int)
@@ -165,6 +165,10 @@ class Avatar:
             "JOINTS_0": self._store(joints, "VEC4", component=5121),
             "WEIGHTS_0": self._store(weights, "VEC4", component=5121, normalized=True),
         }
+        if uv is not None:
+            if uv.shape != (len(v), 2) or not np.all((uv >= 0) & (uv <= 1)):
+                raise ValueError(f"Expected one normalized UV pair per vertex: {name}")
+            attrs["TEXCOORD_0"] = self._store(np.rint(65535*uv), "VEC2", component=5123, normalized=True)
         if colors is not None:
             rgb = _linear(colors)
             if rgb.shape != v.shape:

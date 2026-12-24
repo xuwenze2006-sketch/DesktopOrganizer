@@ -4,8 +4,8 @@ from sculpt import bell, grid, mix, spline, tint, unit, xyz
 
 # Horizontal sections: height from chin, half-width, front and back profile.
 PROFILE = np.array([
-    [0,.1,98,97], [1.4,9.6,101,78], [8,26,104,38], [24,54,108,-9],
-    [43,79,113,-57], [66,98,118,-103], [88,107,121,-129],
+    [0,.1,98,97], [1.1,11.2,101,78], [8,29,104,38], [24,61,108,-9],
+    [43,83,113,-57], [66,99,118,-103], [88,107,121,-129],
     [108,112,122,-140], [132,118,122,-146], [157,122,124,-150],
     [184,127,126,-149], [210,129,122,-145], [241,125,110,-130],
     [265,118,95,-115], [286,99,75,-96], [305,72,48,-73],
@@ -41,16 +41,16 @@ def skin(model):
     p = xyz(x,y+bottom*43,z)
     # A warm, very soft gradient around the nose, cheeks and eye sockets.
     fade = np.clip(f*2,0,1)
-    c = mix([214,197,187],[177,142,130],np.clip(1-f,0,1)**1.55)
-    c = mix(c,[224,151,133],.25*fade*bell((np.abs(x)-71)/32)*bell((y-87)/18))
-    c = mix(c,[170,99,86],.46*fade*bell((np.abs(x)-66)/34)*bell((y-135)/14))
+    c = mix([220,204,192],[177,142,130],np.clip(1-f,0,1)**1.55)
+    c = mix(c,[224,151,133],.34*fade*bell((np.abs(x)-68)/35)*bell((y-85)/21))
+    c = mix(c,[170,99,86],.54*fade*bell((np.abs(x)-66)/36)*bell((y-135)/13))
     c = mix(c,[235,154,135],.14*fade*bell(x/11)*bell((y-79)/9))
-    c = mix(c,[175,117,106],.35*fade*bell((y-180)/34))
+    c = mix(c,[175,117,106],.20*fade*bell((y-180)/34))
     # Contact shade beneath the sweep of the fringe and at each temple.
     fringe = np.clip((y - (104 + 1.85*np.abs(x-12)))/20 + .48,0,1)
     edge = np.clip((np.abs(x) - 78 - .32*(y-72))/26,0,1)
-    c = mix(c,[161,93,80],(.16*fringe+.25*edge)*fade*bell((y-137)/70))
-    c = mix(c,[250,230,217],.5*fade*bell((x+3)/5)*bell((y-84)/6))
+    c = mix(c,[161,93,80],(.10*fringe+.14*edge)*fade*bell((y-137)/70))
+    c = mix(c,[250,230,217],.68*fade*bell((x+3)/6)*bell((y-84)/6))
     c = mix(c,[223,152,134],.32*fade*bell(x/12)*bell((y-38)/3.5))
     n = unit(np.cross(np.gradient(p,axis=1),np.gradient(p,axis=0)))
     n = unit(.25*n+.75*unit(xyz(x*.004,(y-119)*.002, .92*f)))
@@ -78,13 +78,13 @@ def feature(model, name, side, surface, color, n=32, m=3, cues=POSES):
 def eye(model, side):
     # u runs from the inner corner to the outer corner. Use the same map for
     # all shapes, so there is no gap between the eyeliner and a closing eyelid.
-    inner, width, center = 30., 61., 56.
+    inner, width, center = 30., 61., 55.5
 
     def lids(u,cue):
         a = np.clip(u,0,1)
         arc = np.sin(np.pi*a).clip(0)**.66
         high, low, tilt = {
-            '':(14.8,15.6,0),'blink':(-6,6,0),'happy':(8,-8,0),
+            '':(15.6,17.8,0),'blink':(-6,6,0),'happy':(8,-8,0),
             'puzzled':(14+side*3.6,14.5,1),'surprised':(23,16,1)
         }[cue]
         base = 117.2 + 5*a + tilt
@@ -92,7 +92,7 @@ def eye(model, side):
         hi = base+high*arc
         if cue not in ('blink','happy'):
             lo -= 11*a**4*arc
-            hi += 1.9*a*arc
+            hi += 2.3*a*arc + 1.6*a**4*arc
         return lo,hi
 
     def plane(u,v,cue):
@@ -101,50 +101,59 @@ def eye(model, side):
 
     def globe(u,v,cue):
         x,y = plane(u,v,cue)
-        return x,y,1.12+1.67*np.sin(u*np.pi)*np.sin(v*np.pi)
+        # Collapse depth too, so closed eyes leave no white fin in profile.
+        bulge = 0 if cue in ('blink','happy') else 1.67*np.sin(u*np.pi)*np.sin(v*np.pi)
+        return x,y,1.12+bulge
 
     def white(u,v):
-        shadow = .63*v**1.82 + .39*u**4 + .08*u
+        shadow = .82*v**2.3 + .42*u**4 + .06*u
         return mix([249,236,224],[125,72,66],shadow)
     feature(model,'Sclera',side,globe,white,44,12)
 
     def iris(u,v,cue):
         shrink = .84 if cue=='surprised' else 1
         dx = 2*u-1
-        column = (center+dx*17.6*shrink-inner)/width
+        column = (center+dx*17.9*shrink-inner)/width
         lo,hi = lids(column,cue)
-        ry = 19.2*np.sqrt(np.maximum(0,1-dx**2))*shrink
-        y = np.clip(122+(2*v-1)*ry,lo,hi)
+        ry = 20.1*np.sqrt(np.maximum(0,1-dx**2))*shrink
+        y = np.clip(119.3+(2*v-1)*ry,lo,hi)
         return column, (y-lo)/np.maximum(hi-lo,.001)
 
     def pigment(u,v):
         dx = 2*u-1
         dy = (2*v-1)*np.sqrt(np.maximum(0,1-dx**2))
         r = np.hypot(dx,dy)
-        # Fine radial fibres, dark limbus and refracted gold on the lower arc.
-        gold = tint(dy,(-1,[248,202,134]),(-.58,[227,167,99]),(.1,[171,123,74]),
-                    (.38,[94,65,48]),(.65,[65,42,36]),(1,[39,24,29]))
+        # Dark tea under the lid, with uneven amber rays and a transmitted
+        # crescent at the bottom. Keep the rim darker than the centre.
+        gold = tint(dy,(-1,[247,198,134]),(-.57,[218,152,82]),(0,[163,109,61]),
+                    (.23,[113,74,45]),(.46,[71,46,35]),(1,[45,24,30]))
         theta = np.arctan2(dx,dy)
-        grain = .078*np.cos(27*theta)+.049*np.cos(38*theta+2)
-        gold *= 1+(grain*bell((r-.67)/.29))[...,None]
-        gold = mix(gold,[255,213,160],.78*bell((r-.72)/.35)*bell((dy+.68)/.43))
-        gold = mix(gold,[87,54,39],np.clip((r-.878)*8,0,1))
-        # The corneal reflection crosses the upper shadow in a broken arc.
-        glint = bell((dy-.38-.10*dx)/.12)*(.3+.7*bell((np.abs(dx)-.58)/.34))
-        gold = mix(gold,[255,235,214],.36*glint)
-        pupil = np.hypot(dx/.206,(dy-.09)/.335)
-        return mix(gold,[76,49,32],np.clip((1.18-pupil)*4.9,0,1))
+        grain = .056*np.cos(19*theta+2*r)+.036*np.cos(36*theta+.8)+.024*np.sin(53*theta)
+        gold *= 1+(grain*bell((r-.64)/.31))[...,None]
+        arc = bell((r-.72)/.34)*bell((dy+.67)/.46)
+        gold = mix(gold,[255,220,153],arc*(.84+.14*np.cos(6*theta+.5)))
+        rim = np.clip((r-.64)*2.8,0,1)*np.clip(.69+dy,0,1)
+        gold = mix(gold,[72,40,29],rim)
+        gold = mix(gold,[65,38,29],np.clip((r-.885)*8.5,0,1))
+        pupil = np.hypot(dx/.22,(dy-.066)/.306)
+        tea = tint(dy,(-.32,[150,93,46]),(0,[112,74,46]),(.27,[80,53,38]))
+        tea = mix(tea,[61,34,24],.60*bell((pupil-1)/.14))
+        gold = mix(gold,tea,np.clip((1.19-pupil)*5.1,0,1))
+        # Broken reflection of the sky, curving over the pupil.
+        glint = bell((dy-.42+.13*dx**2)/.15)*(.29+.71*bell((np.abs(dx)-.57)/.33))
+        return mix(gold,[255,227,206],.5*glint)
 
     def gem(u,v,cue):
         a,b = iris(u,v,cue)
         x,y,h = globe(a,b,cue)
         return x,y,h+.48
-    feature(model,'Honey iris',side,gem,pigment,54,46)
+    feature(model,'Honey iris',side,gem,pigment,78,60)
 
-    for x0,y0,w,h,color in [(center-3*side,128,1.12,1.35,'#fff6ed'),
-                             (center+10*side,126,1.55,1.04,'#dec6ab'),
-                             (center+7*side,112,.93,1.15,'#ffe9bd'),
-                             (center-4*side,108,.7,.78,'#ffeacc')]:
+    for x0,y0,w,h,color in [(center-1.4*side,127.2,1.42,1.56,'#fff8f0'),
+                             (center+10.8*side,126,1.86,1.21,'#e8cfb3'),
+                             (center+7*side,112,.91,1.25,'#fff1ca'),
+                             (center-5*side,106,.87,.75,'#fff1d0'),
+                             (center+10*side,109,.53,.51,'#fff5e0')]:
         def glint(u,v,cue):
             a = (x0-inner+w*(2*u-1))/width
             lo,hi = lids(a,cue)
@@ -155,49 +164,60 @@ def eye(model, side):
         feature(model,'Catchlight',side,glint,color,14,4)
 
     def liner(u,v,cue):
-        t = u*1.22
+        t = u*1.21
         _,y = lids(t,cue)
-        up = np.clip((t-1)/.22,0,1)
-        weight = (5.5+3.7*t+2.2*bell((t-.88)/.15))*np.minimum(1,4*u)
+        up = np.clip((t-.93)/.28,0,1)
+        # Blend the last few millimetres into a swept tip instead of
+        # continuing the eyelid's near-vertical tangent past the corner.
+        if cue not in ('blink','happy'):
+            _,join = lids(.93,cue)
+            y = np.where(t>.93, join-13*up+12*up**2, y)
+        weight = (4.7+5.4*t+2.5*bell((t-.83)/.15))*np.minimum(1,4.5*u)
         if cue in ('happy','blink'):
             weight *= .61
-        return inner+width*t, y+(v-.26)*weight*(1-up)**1.3+2.7*up**3, 3.1
+        return inner+width*t, y+(v-.305)*weight*(1-up)**1.22, 3.1
     def graphite(u,v):
-        return mix([38,24,24],[102,76,73],.1+.84*bell((v-.58)/.21))
-    feature(model,'Upper lashes',side,liner,graphite,72,6)
-    for start in (.55,.87):
+        return mix([39,23,24],[103,80,79],.08+.63*bell((v-.59)/.24))
+    feature(model,'Upper lashes',side,liner,graphite,84,8)
+    for start, reach, height in ((.52,.125,10.3),(.78,.22,9.1),(.89,.185,5.6)):
         def lashes(u,v,cue):
-            t = start + .124*u + .073*v*(1-u)
-            _,y = lids(t,cue)
-            return inner+width*t, y+3+u*8.9,2.70
-        feature(model,'Lash tip',side,lashes,'#48302a',10,2)
+            t = start + reach*u + .081*v*(1-u)
+            _,y = lids(np.minimum(t,.92),cue)
+            return inner+width*t, y+2.2+u**1.15*height,2.70
+        feature(model,'Lash tip',side,lashes,'#4b302b',14,2)
     def lower(u,v,cue):
         t = .12+.88*u
         lo,_ = lids(t,cue)
-        w = (.38+4.1*u**7)*np.sin(np.pi*u)**.33
+        w = (.62+4.9*u**7)*np.sin(np.pi*u)**.33
         return inner+width*t,lo+w*(v-.35),1.97
     feature(model,'Lower lashes',side,lower,'#c08972',44,2)
     def tail(u,v,cue):
-        t = .73+.27*u
+        t = .72+.28*u
         lo,hi = lids(t,cue)
-        return inner+width*t,lo+(hi-lo)*v*np.clip(u**2.5,0,1),2.52
+        return inner+width*t,lo+(hi-lo)*v*np.clip(1.20*u**2.14,0,1),2.52
     feature(model,'Outer corner',side,tail,lambda u,v:mix([175,97,81],[47,27,29],(u+v)*.56),24,2)
+    for start in (.48,.68,.79):
+        def lower_tip(u,v,cue):
+            t = start+.042*u
+            lo,_ = lids(t,cue)
+            return inner+width*t, lo-2.35*u+1.0*v*(1-u),1.9
+        feature(model,'Lower lash tip',side,lower_tip,'#ab6657',6,1)
     def crease(u,v,cue):
-        t = .03+.74*u
+        t = .035+.77*u
         _,base = lids(t,cue)
         if cue in ('happy','blink'):
             base = 122+7*np.sin(np.pi*t)
-        return inner+width*t,base+11.8+(v-.5)*1.16*np.sin(u*np.pi),1.3
+        return inner+width*t,base+10.4+(v-.5)*1.32*np.sin(u*np.pi),1.3
     feature(model,'Eyelid',side,crease,'#ab7866')
     def brow(u,v,cue):
         tilt = 0 if cue!='puzzled' else 10*side*(1-u)
-        y = 168+4.5*np.sin(np.pi*u)-1.5*u+tilt+{'surprised':8,'happy':3,'blink':-4}.get(cue,0)
-        return 24+68*u,y+(v-.5)*3.8*np.sin(np.pi*u)**.68,1.6
-    feature(model,'Brow',side,brow,lambda u,v:mix([103,67,60],[154,125,121],v))
+        y = 167+5.3*np.sin(np.pi*u)-8*u+tilt+{'surprised':8,'happy':3,'blink':-4}.get(cue,0)
+        return 22+74*u,y+(v-.5)*3.65*np.sin(np.pi*u)**.68,1.6
+    feature(model,'Brow',side,brow,lambda u,v:mix([92,58,52],[157,132,128],v))
     for i in range(5):
         def blush(u,v,cue):
             return 63+i*4+u*3.2,83+5*u+(v-.5)*.64,1.2
-        feature(model,'Blush',side,blush,'#ecb3a1',5,1,())
+        feature(model,'Blush',side,blush,'#dfa38f',5,1,())
 
 
 def build(model):
@@ -207,7 +227,7 @@ def build(model):
     def lips(u,v,cue):
         a = 2*u-1
         w,lower,upper,smile = {
-            '':(13.5,.48,.29,1.8),'blink':(13,.5,.35,2),'happy':(19,6,3,4),
+            '':(13.6,.46,.28,1.85),'blink':(13,.5,.35,2),'happy':(19,6,3,4),
             'puzzled':(10,2,1.4,-1.9),'surprised':(8,7,7,0)
         }[cue]
         base = 41+smile*a*a

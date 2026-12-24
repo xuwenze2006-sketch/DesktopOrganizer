@@ -36,6 +36,41 @@ def check_pose(doc, data):
             assert np.all(bone[:, 0] == head) and np.all(weights[:, 0] == 255)
 
 
+def check_details(doc, data):
+    def read(index, dtype, width):
+        acc = doc["accessors"][index]
+        view = doc["bufferViews"][acc["bufferView"]]
+        return np.frombuffer(data, dtype, width*acc["count"], view["byteOffset"]).reshape(-1,width)
+
+    locks = set()
+    for mesh in doc["meshes"]:
+        surface = mesh["primitives"][0]
+        attrs = surface["attributes"]
+        if doc["materials"][surface["material"]]["name"] == "Silver":
+            locks.add(mesh["name"])
+            uv = doc["accessors"][attrs["TEXCOORD_0"]]
+            assert uv["type"] == "VEC2" and uv["componentType"] == 5123 and uv["normalized"]
+            coord = read(attrs["TEXCOORD_0"], "<u2", 2)
+            pos = read(attrs["POSITION"], "<f4", 3)
+            assert len(coord) == len(pos)
+            # Both sides of the wrap must meet, with increasing root-to-tip V.
+            start, end = coord[:,0] == 0, coord[:,0] == 65535
+            assert np.allclose(pos[start],pos[end],atol=1e-7,rtol=0)
+            assert np.array_equal(coord[start,1],coord[end,1])
+            v = coord[start,1].astype(int)
+            assert v[0] == 0 and v[-1] == 65535 and np.all(np.diff(v)>0)
+        if mesh["name"] in {"Honey iris","Sclera","Catchlight"}:
+            pos = read(attrs["POSITION"], "<f4", 3)
+            for cue in ("happy","blink"):
+                i = mesh["extras"]["targetNames"].index(cue)
+                closed = pos+read(surface["targets"][i]["POSITION"], "<f4", 3)
+                # Each vertical column collapses to one point when lids meet.
+                columns = len(np.unique(pos[:,0]))
+                span = np.ptp(closed.reshape(-1,columns,3),axis=0).max()
+                assert span < 1e-6, (mesh['name'],cue,span)
+    assert {"Parting","Crown tuft","Cheek curl","Hair crown"} <= locks
+
+
 def check(raw):
     magic, version, size, length, kind = struct.unpack_from("<4sIII4s", raw)
     assert (magic, version, size, kind) == (b"glTF", 2, len(raw), b"JSON")
@@ -49,7 +84,9 @@ def check(raw):
     assert {"Porcelain", "Honey iris", "Crown tuft", "Amber L"} <= names
     vrm = doc["extensions"]["VRMC_vrm"]
     assert vrm["specVersion"] == "1.0"
-    check_pose(doc, memoryview(raw)[28 + length:])
+    data = memoryview(raw)[28 + length:]
+    check_pose(doc, data)
+    check_details(doc, data)
     cues = vrm["expressions"]
     expressions = {**cues["preset"], **cues["custom"]}
     assert set(expressions) == {"blink", "happy", "puzzled", "surprised"}

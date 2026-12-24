@@ -17,6 +17,7 @@ def generate():
     model = Sculpt(avatar)
     head.build(model)
     hair.build(model)
+    model.finish()
     return avatar.bytes()
 
 

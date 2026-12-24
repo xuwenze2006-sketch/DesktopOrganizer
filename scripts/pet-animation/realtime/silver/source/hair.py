@@ -27,30 +27,36 @@ def lock(model, name, points, shade=1., fine=False):
     # Follow the cross section. The darker roots and inner surfaces remain
     # visible from the back as well as through gaps in the front fringe.
     s = np.clip(.575*(1+z)-.17,0,1)
-    colors = mix([71,55,57],[181,170,169],s**1.18)
+    colors = mix([64,49,51],[188,177,176],s**1.14)
     along = x+.04*np.sin(t*6+3*x)
-    fibre = .013*np.cos(15*along)+.011*np.sin(40*along)+.018*np.sin(68*along)
+    fibre = .017*np.cos(12*along)+.014*np.sin(19*along)
     colors *= 1+(fibre*s)[...,None]
     colors = mix(colors,[245,218,211],.09*bell((along+.52)/.11)*s)
     colors = mix(colors,[97,72,68],.24*bell((along-.79)/.065)*s)
-    colors = mix(colors,[102,83,83],.28*t**7)
-    colors = mix(colors,[79,59,56],.77*bell(t/.145))
+    colors = mix(colors,[102,83,83],.18*t**8)
+    colors = mix(colors,[79,59,56],.86*bell(t/.135))
     y = pos[:,:,1]
-    gleam = bell((y-247+11*x+2*np.sin(14*x))/19)
-    colors = mix(colors,[253,226,222],.32*gleam*s*(.80+.2*np.cos(41*x)))
+    gleam = bell((y-247+7*x+2*np.sin(8*x))/18)
+    colors = mix(colors,[253,226,222],.32*gleam*s*(.81+.19*np.cos(13*x)))
     colors = mix(colors,[67,49,50],.54*bell((x+.95)/.034)*s)
     if name.startswith('Back'):
         # The inner face of each lock is visible at the nape. Carry its
         # strand pattern around the back instead of pooling into a solid tint.
         inner = np.clip(.5-.5*z,0,1)
-        tones = mix([56,40,44],[118,99,99],inner**2.9)
-        tones *= 1+(fibre*1.6-.25*bell((y-34)/122))[...,None]
+        tones = mix([51,40,46],[92,79,84],inner**2.9)
+        tones *= 1+(fibre*1.65-.39*bell((y-34)/122))[...,None]
         colors = mix(colors, tones, inner*.98)
+    if name == 'Sidelock':
+        colors = mix(colors,[94,72,78],.44*bell((y-78)/47))
+    if name in ('Cheek curl','Temple'):
+        # Pale reflected light on the exposed surface above the ear.
+        colors = mix(colors,[232,209,200],.21*s*bell((y-214)/101))
     if name == 'Parting flick':
-        colors = mix(colors,[245,220,208],.18*s)
+        colors = mix(colors,[245,220,208],.24*s)
     if name == 'Crown tuft':
-        colors = mix(colors,[255,223,210],.36*bell((x-.2)/.38))
-    model.surface(name,pos,colors*shade,normals=normals,flip=True)
+        colors = mix(colors,[255,223,210],.43*bell((x-.2)/.38))
+    # UV follows the swept surface from root to tip, including the seam.
+    model.surface(name,pos,colors*shade,normals=normals,flip=True,uv=xyz(a,t))
 
 
 def crown(model):
@@ -62,7 +68,7 @@ def crown(model):
     n = xyz(np.sin(k)*np.sin(phi),np.cos(k),np.sin(k)*h)
     pos = n*[145,164,149]+[0,174,-10]
     c = mix([173,154,152],[60,43,41],.9*t**2.7)
-    model.surface('Hair crown',pos,c,flip=True,normals=n)
+    model.surface('Hair crown',pos,c,flip=True,normals=n,uv=xyz(a,t))
 
 
 def waterfall(model):
@@ -77,29 +83,40 @@ def waterfall(model):
         end = -372+offset+94*abs(s)**2
         lock(model,'Back fall '+str(i),[
             (s*7,331,-13-c*10,9,8,180-a),
-            (s*71,310,-11-c*76,29,14,180-a),
+            (s*71,311,-11-c*76,29,14,180-a),
             (s*119+sweep*.22,265,-10-c*130,36,19,180-a),
             (s*144+sweep*.36,177,-12-c*156,35,20,180-a),
             (s*135+sweep*.38,74,-16-c*159,36,24,180-a),
-            (s*142,-33,-41-c*132,41,28,180-a),
+            (s*142,-33,-41-c*132,43,28,180-a),
             (s*177,-163,-52-c*120,36,28,180-a),
             (s*172+sweep,-238,-49-c*110,33,20,180-a+7),
             (s*157+sweep,end+28,-37-c*92,17,13,180-a+16),
             (s*123+sweep,end,-24-c*85,.2,.2,180-a+31)
-        ],.895+.062*np.cos(2*i))
+        ],.88+.069*np.cos(2*i))
     for side in [-1,1]:
         # Each front tail slides outside the sleeve as it passes the shoulder.
         def strand(points, **kw):
             lock(model,'Sidelock',[(side*x,y,z,w,d,side*a) for x,y,z,w,d,a in points],**kw)
+        # Bridge the gap above the ear between the short fringe and the
+        # first back lock. Start at the parting and tuck behind the side tail.
+        strand([(8,328,40,4,4,66),(66,307-2*side,32,24,11,71),
+                (121,261,21,31,17,74),(145,182,12,34,19,78),
+                (142,94,8,32,17,79),(134,10,4,29,15,80),
+                (154,-74,-2,21,13,85),(180,-151,-12,9,7,91),
+                (173,-209,-28,.1,.1,92)],shade=.94)
         strand([(111,235,32,12,13,52),(132,153,47,23,18,50),
-                (126,65,40,21,18,40),(122,-3,48,19,13,22),
-                (124,-64,84,22,14,20),(108,-125,112,19,14,18),
+                (120,65,51,22,18,40),(109,-3,65,20,14,22),
+                (107,-64,89,23,14,20),(98,-125,117,19,14,18),
                 (95,-182,116,15,10,16),(117,-224+side*11,126,.1,.1,8)])
         strand([(132,227,38,10,8,57),(144,131,31,18,18,60),
                 (144,12,21,20,19,57),(174,-93,10,24,19,47),
                 (209,-201,14,20,13,39),(193+side*9,-316,43,.2,.2,22)],shade=.94)
-        strand([(113,117,60,10,9,41),(101,70,72,14,10,37),(86,14,83,10,9,30),
-                (63,-21,88,6,4,26),(37,-33,89,.1,.1,24)])
+        strand([(116,117,60,9,9,41),(103,70,68,11,9,37),(91,14,77,9,7,30),
+                (80,-16,86,5,4,26),(68,-26,87,3,2,26),(55,-27,84,.1,.1,24)])
+        # A loose inner ribbon tapers alongside the larger sweep.
+        strand([(128,95,59,4,3,35),(141,22,65,5,4,36),
+                (142,-42,86,4,4,29),(128,-89,113,2.2,2,23),
+                (118,-119,125,.1,.1,15)],fine=True)
         strand([(148,112,27,5,5,46),(161,24,20,6,6,53),(195,-94,12,5,4,61),
                 (226,-184,24,2,2,50),(217,-244,34,.2,.2,55)],fine=True)
 
@@ -107,80 +124,87 @@ def waterfall(model):
 def fringe(model):
     # The central sweep reaches below the eyebrows, between the eyes.
     lock(model,'Parting',[
-        (0,324,67,8,6),(-4,308,100,30,12),(-9,274,133,41,15),
-        (-8,225,145,44,12),(-5,167,143,33,11),(5,128,138,17,9),
+        (16,321,82,3,3),(7,303,111,25,10),(-1,272,135,37,14),
+        (-4,225,145,39,12),(-2,167,143,31,11),(4,128,138,18,9),
         (20,97,128,.1,.1)])
     lock(model,'Forelock wisp',[
-        (-6,316,89,7,6),(-27,264,125,15,10),(-32,202,139,13,8),
-        (-31,145,139,9,6),(-14,109,129,.1,.1)],.965)
+        (11,317,82,3,2),(-26,264,127,16,8),(-39,204,136,12,7),
+        (-34,145,136,7,5),(-14,107,129,.1,.1)],.965)
     lock(model,'Left fringe',[
-        (-4,324,67,9,6,-15),(-36,308,92,29,12,-18),(-65,265,121,36,14,-23),
-        (-78,212,124,26,12,-25),(-92,164,112,15,11,-27),
-        (-102,123,95,.1,.1,-24)])
+        (15,317,80,9,6,-15),(-33,301,104,25,12,-18),(-68,260,121,31,14,-23),
+        (-88,206,119,21,12,-25),(-96,166,109,10,9,-27),
+        (-100,130,94,.1,.1,-24)])
     lock(model,'Right fringe',[
-        (4,324,67,8,6,8),(38,304,99,30,13,12),(58,269,116,34,14,18),
-        (74,219,123,29,12,22),(84,178,118,21,10,26),
-        (94,150,106,11,7,31),(100,129,94,.1,.1,35)])
+        (16,317,78,5,4,8),(43,300,102,26,13,12),(58,269,116,34,14,18),
+        (76,219,123,28,12,22),(89,178,118,18,10,26),
+        (96,150,106,10,7,31),(103,129,94,.1,.1,35)])
     lock(model,'Parting flick',[
-        (3,324,77,3,3),(1,303,116,11,7),(2,266,153,13,6),
-        (9,221,159,8,4),(33,186,147,.1,.1)])
+        (15,321,85,1,1),(7,300,123,8,6),(1,266,153,11,6),
+        (7,221,160,7,4),(34,187,148,.1,.1)])
     for s in (-1,1):
         def fan(points, label, **kw):
             lock(model,label,[(s*x,y,z,w,d,s*a) for x,y,z,w,d,a in points],**kw)
         # A single continuous cheek curve with a much thinner inner curl.
-        fan([(7,323,69,9,6,22),(53,307,84,23,12,29),
-             (97,266,94,31,16,36),(118,209,95,28,16,39),
-             (129,155,89,27,17,38),(118,109,93,22,14,38),
-             (95,80,104,11,8,32),(66,69,112,.1,.1,26)],'Cheek curl')
-        fan([(9,324,54,9,5,38),(71,304,60,26,12,44),
-             (117,252,64,30,16,56),(141,185,67,24,14,56),
-             (143,123,57,21,14,54),(139,82,67,11,9,49),
-             (112,54,83,.1,.1,39)],'Temple',shade=.94)
+        fan([(s*12,324,69,9,6,22),(55,308-4*s,93,23,13,29),
+             (101,266,101,32,17,36),(122,209,96,27,16,39),
+             (132,155,89,27,17,38),(120,109,93,22,14,38),
+             (96,79,107,11,8,32),(69,71,112,.1,.1,26)],'Cheek curl')
+        fan([(s*12,325,54,9,5,38),(71,307-5*s,60,26,13,44),
+             (122,262,64,28,16,56),(148,185,67,23,14,56),
+             (154,123,57,19,14,54),(148,82,67,12,9,49),
+             (126,52,83,.1,.1,39)],'Temple',shade=.94)
         fan([(72,289,69,6,5,33),(108,237,93,12,8,33),
-             (117,174,92,11,9,32),(112,120,92,7,6,30),
-             (78,86,104,.1,.1,27)],'Framing lock')
-        fan([(18,325,55,3,3,28),(80,305,58,11,6,38),
+             (117,174,92,11,9,32),(108,120,101,7,6,30),
+             (82,89,112,.1,.1,27)],'Framing lock')
+        fan([(s*13,325,55,3,3,28),(80,305-3*s,58,11,6,38),
              (134,250,37,11,7,54),(161,165,44,8,6,58),
              (166,108,48,6,4,52),(151,76,53,.15,.15,49)],'Flyaway')
         if s < 0:
-            fan([(46,320,31,3,2,25),(103,288,43,6,5,40),
-                 (168,217,81,7,5,50),(196,147,81,4,3,56),
-                 (182,105,84,.1,.1,49)],'Silk wisp',fine=True)
+            fan([(26,324,44,3,2,25),(105,292,65,6,5,40),
+                 (165,213,84,7,5,50),(190,147,81,4,3,56),
+                 (187,119,83,2,2,52),(172,107,84,.1,.1,49)],'Silk wisp',fine=True)
 
     lock(model,'Crown tuft',[
-        (5,313,70,5,5),(-8,342,60,11,6),(-5,365,61,11,7),
-        (13,382,71,8,6),(38,384,76,4,4),(55,377,78,.12,.12)])
+        (17,317,87,1,1),(4,342,66,11,6),(7,365,64,11,7),
+        (27,380,71,8,6),(51,382,76,4,4),(67,375,78,.12,.12)])
 
 
 def clip(model):
     # Bevel the L, following the right temple. The corner is shared so the
     # metal reflects light along both legs without a seam on the front.
-    border = [(0,0),(36,0),(36,14),(14,14),(14,89),(0,89)]
-    inset = [(2,2),(34,2),(34,12),(12,12),(12,87),(2,87)]
-    def place(a,b,d):
-        return [121+.85*a-.11*b+.43*d,158-.04*a+.982*b+.06*d,115-.5*a+.018*b+.89*d]
+    # Round the five outer corners and the inside elbow. Concentric rings
+    # form a deep amber sidewall, a thin dark lip and a polished bevel.
+    corners = [(3,3,180),(33,3,270),(33,11,0),(17,17,270),(11,86,0),(3,86,90)]
+    rings = [(-10,0,'#401c12'),(-2,0,'#ab6031'),(0,0,'#482211'),
+             (.3,.8,'#5d331d'),(1.8,1.6,'#ffde93'),(2,2,'#df924b')]
     pts,colors,tri = [],[],[]
-    # Duplicate side vertices to keep the broad front plane free of side
-    # normals. Use warm enamel, a dark edge and a thin chamfer highlight.
-    for ring,d,col in [(border,-9,'#4c2e24'),(border,1,'#633c24'),
-                       (inset,3,'#ffd190'),(inset,3.15,'#df9c56')]:
-        base = len(pts)
-        for i,(a,b) in enumerate(ring):
-            pts.append(place(a,b,d))
-            if base == 12 and i in (0,5):
-                colors.append('#fff0b0')
-            elif base == 18 and i in (4,5):
-                colors.append('#ffc670')
-            else:
-                colors.append(col)
-            if base:
-                k = base+i
-                j = base+(i+1)%6
-                tri.extend([(k-6,j-6,k),(k,j-6,j)])
-    pts.extend(pts[-6:])
-    colors.extend(colors[-6:])
-    for face in [(0,1,2),(0,2,3),(0,3,5),(3,4,5)]:
-        tri.extend([tuple(24+i for i in face),face[::-1]])
+    count = 6*5
+    for layer,(d,inset,col) in enumerate(rings):
+        for i,(x,y,angle) in enumerate(corners):
+            inside = i==3
+            radius = 3+inset if inside else 3-inset
+            for arc in np.linspace(0,-90 if inside else 90,5):
+                phi = np.deg2rad(angle+arc)
+                a,b = x+radius*np.cos(phi),y+radius*np.sin(phi)
+                pts.append([119+.97*a-.155*b+.43*d,155-.04*a+1.024*b+.06*d,
+                            122-.5*a+.018*b+.89*d])
+                if layer==4 and (b>86 or a<3):
+                    colors.append('#fff9c6')
+                elif layer==5 and b>80:
+                    colors.append('#ffbc6b')
+                else:
+                    colors.append(col)
+                if layer:
+                    k = len(pts)-1
+                    j = layer*count+(k+1)%count
+                    tri.extend([(k-count,j-count,k),(k,j-count,j)])
+    # The lower left fillet sees both legs of the L. Duplicate the front
+    # rim so the flat enamel does not inherit the bevel's sloping normals.
+    pts.extend(pts[-count:])
+    colors.extend(colors[-count:])
+    for i in range(1,count-1):
+        tri.append((0,i+1,i))
+        tri.append(tuple(len(pts)-count+j for j in (0,i,i+1)))
     model.avatar.add('Amber L', (np.array(pts)+[0,1120,0])*.001,tri,'#ffffff','head',colors)
 
 
