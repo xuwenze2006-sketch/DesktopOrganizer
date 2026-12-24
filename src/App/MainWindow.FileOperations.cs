@@ -34,31 +34,23 @@ namespace DesktopOrganizer
             string FullPath,
             string ExpectedIdentity);
 
-        private sealed record JournaledRecycleRequest(
-            RecycleRequest Request,
-            FileOperationJournalEntry JournalEntry);
-
-        private sealed record RecycleItemCompletion(
-            string DisplayName,
-            string FullPath,
-            bool Success,
-            bool Canceled,
-            string? ErrorMessage,
-            bool JournalPersisted = true);
-
-        private sealed record RecycleBatchCompletion(
-            IReadOnlyList<RecycleItemCompletion> Items);
-
         private sealed record JournaledUndoMoveCompletion(
             UndoMoveCompletion Operation,
             FileOperationJournalEntry? JournalEntry,
             bool JournalPersisted,
             string? JournalError);
 
-        private void RemoveDesktopItemAfterPhysicalOperation(
-            string displayName,
-            string fullPath)
+        private bool RemoveDesktopItemAfterPhysicalOperation(
+            string displayName, string fullPath, string expectedIdentity)
         {
+            // 工作线程完成前扫描可能已接纳同名的新文件，旧操作不能清理新项目的布局。
+            if (_desktopItems.TryGetValue(displayName, out var currentPath) &&
+                (!PathsEqual(currentPath, fullPath) ||
+                 !_appLayout.ItemIdentities.TryGetValue(displayName, out var current) ||
+                 !PathsEqual(current.LastKnownPath, fullPath) ||
+                 !string.Equals(current.FileId, expectedIdentity, StringComparison.Ordinal)))
+                return false;
+
             _undoItemsAwaitingScan.Remove(displayName);
             WorkspaceLayoutManager.RemoveItemPlacements(_appLayout, displayName);
             _appLayout.InboxItems.Remove(displayName);
@@ -68,6 +60,7 @@ namespace DesktopOrganizer
             _desktopItems.Remove(displayName);
             _desktopCategories.Remove(displayName);
             InvalidateIconCacheLocations([fullPath]);
+            return true;
         }
 
         internal static void RemoveCompletedRecycleItemsFromSelection(
@@ -155,11 +148,13 @@ namespace DesktopOrganizer
             {
                 bool recorded = completion.JournalPersisted && completion.JournalEntry is { } move &&
                     _fileMoveHistory.StatusOf(move.Id) == FileMoveUndoStatus.Candidate;
-                RemoveDesktopItemAfterPhysicalOperation(
-                    pending.DisplayName,
-                    pending.SourcePath);
-                _selectedItemNames.Remove(pending.DisplayName);
-                RebuildDesktopIconsAndSaveLayout();
+                if (RemoveDesktopItemAfterPhysicalOperation(pending.DisplayName, pending.SourcePath, pending.SourceIdentity))
+                {
+                    _selectedItemNames.Remove(pending.DisplayName);
+                    RebuildDesktopIconsAndSaveLayout();
+                }
+                else
+                    RebuildDesktopIcons();
                 StatusText.Text = FormatFileOperationStatus(
                     recorded
                         ? $"已将“{pending.DisplayName}”移入真实文件夹“{Path.GetFileName(pending.TargetFolderPath)}”，已记入撤销历史"
@@ -372,24 +367,20 @@ namespace DesktopOrganizer
             }
 
             string batchId = Guid.NewGuid().ToString("N");
-            List<JournaledRecycleRequest> journaledRequests = requests
-                .Select(request => new JournaledRecycleRequest(
-                    request,
-                    new FileOperationJournalEntry
-                    {
-                        BatchId = batchId,
-                        Kind = FileOperationJournalKind.MoveToRecycleBin,
-                        DisplayName = request.DisplayName,
-                        SourcePath = request.FullPath,
-                        ExpectedIdentity = request.ExpectedIdentity
-                    }))
-                .ToList();
+            var entries = requests.Select(request => new FileOperationJournalEntry
+            {
+                BatchId = batchId,
+                Kind = FileOperationJournalKind.MoveToRecycleBin,
+                DisplayName = request.DisplayName,
+                SourcePath = request.FullPath,
+                ExpectedIdentity = request.ExpectedIdentity
+            }).ToArray();
 
             TryQueueFileOperation(
-                journaledRequests.Select(item => item.JournalEntry).ToArray(),
+                entries,
                 requests.Select(request => request.FullPath),
                 "所选项目中已有文件操作正在进行", "回收站操作",
-                token => ExecuteJournaledRecycleOperation(journaledRequests, token),
+                token => ExecuteJournaledRecycleOperation(entries, token),
                 CompleteRecycleOperation,
                 () =>
                 {
@@ -402,199 +393,34 @@ namespace DesktopOrganizer
 
         private void CompleteRecycleOperation(RecycleBatchCompletion completion)
         {
-            List<RecycleItemCompletion> succeeded = completion.Items.Where(item => item.Success).ToList();
-            List<RecycleItemCompletion> failed = completion.Items.Where(item => !item.Success && !item.Canceled).ToList();
-            List<RecycleItemCompletion> canceled = completion.Items.Where(item => item.Canceled).ToList();
-            List<RecycleItemCompletion> unpersisted = completion.Items
-                .Where(item => item.Success && !item.JournalPersisted)
-                .ToList();
-            foreach (RecycleItemCompletion item in succeeded)
+            var removed = new List<string>();
+            foreach (var entry in completion.ToRemove)
             {
-                RemoveDesktopItemAfterPhysicalOperation(item.DisplayName, item.FullPath);
-                _diagnostics.Log($"RECYCLE success path={item.FullPath}");
+                if (RemoveDesktopItemAfterPhysicalOperation(entry.DisplayName, entry.SourcePath!, entry.ExpectedIdentity!))
+                    removed.Add(entry.DisplayName);
+                _diagnostics.Log($"RECYCLE success path={entry.SourcePath}");
             }
-
-            RemoveCompletedRecycleItemsFromSelection(
-                _selectedItemNames,
-                succeeded.Select(item => item.DisplayName));
-            RebuildDesktopIconsAndSaveLayout();
-            RequestDesktopRefresh(clearIconCache: false, statusMessage: null);
-            RequestRecycleBinStatusRefresh();
-
-            if (failed.Count > 0 || unpersisted.Count > 0)
-            {
-                string details = string.Join(
-                    "\n",
-                    failed.Take(6).Select(item => $"• {item.DisplayName}：{item.ErrorMessage}"));
-                if (failed.Count > 6)
-                {
-                    details += $"\n• 另有 {failed.Count - 6} 项失败";
-                }
-                if (canceled.Count > 0)
-                {
-                    details += $"\n• {canceled.Count} 项被取消或未完成";
-                }
-                if (unpersisted.Count > 0)
-                {
-                    details += $"\n• {unpersisted.Count} 项已从桌面移除，但账本终态未能保存；请在操作中心和回收站人工核对";
-                }
-
-                StatusText.Text = FormatFileOperationStatus(
-                    $"回收站操作完成：成功 {succeeded.Count}，失败 {failed.Count}，取消 {canceled.Count}；逐项结果已记录");
-                MessageBox.Show(
-                    $"部分回收站操作需要人工核对：\n\n{details}",
-                    "回收站操作需要核对",
-                    MessageBoxButton.OK,
-                    MessageBoxImage.Warning);
-            }
-            else if (canceled.Count > 0)
-            {
-                StatusText.Text = FormatFileOperationStatus(
-                    $"回收站操作完成：成功 {succeeded.Count}，取消 {canceled.Count}");
-            }
-            else if (succeeded.Count > 0)
-            {
-                StatusText.Text = FormatFileOperationStatus(
-                    succeeded.Count == 1
-                        ? $"已将“{succeeded[0].DisplayName}”移到回收站"
-                        : $"已将 {succeeded.Count} 个项目移到回收站");
-            }
+            RemoveCompletedRecycleItemsFromSelection(_selectedItemNames, removed);
+            if (removed.Count > 0)
+                RebuildDesktopIconsAndSaveLayout();
             else
-            {
-                StatusText.Text = FormatFileOperationStatus("回收站操作已取消");
-            }
+                RebuildDesktopIcons();
+            RequestDesktopRefresh(clearIconCache: false, statusMessage: null);
+            RequestRecycleBinStatusRefresh(changed: true);
+
+            StatusText.Text = FormatFileOperationStatus(completion.Message);
+            if (completion.Details != null)
+                MessageBox.Show(completion.Details, "回收站操作需要核对", MessageBoxButton.OK, MessageBoxImage.Warning);
         }
 
         private RecycleBatchCompletion ExecuteJournaledRecycleOperation(
-            IReadOnlyList<JournaledRecycleRequest> requests,
-            CancellationToken cancellationToken)
+            IReadOnlyList<FileOperationJournalEntry> entries, CancellationToken token)
         {
-            var results = new List<RecycleItemCompletion>(requests.Count);
-            foreach (JournaledRecycleRequest journaled in requests)
-            {
-                RecycleRequest request = journaled.Request;
-                RecycleItemCompletion? operationCompletion = null;
-                FileOperationDispatchResult dispatch = DispatchJournaledOperation(
-                    journaled.JournalEntry,
-                    () =>
-                    {
-                        operationCompletion = ExecuteRecycleItem(request, cancellationToken);
-                        if (operationCompletion.Canceled)
-                        {
-                            return new FileOperationExecutionOutcome(
-                                FileOperationJournalState.Canceled,
-                                ErrorCode: "canceled",
-                                ErrorMessage: operationCompletion.ErrorMessage);
-                        }
-                        return operationCompletion.Success
-                            ? FileOperationExecutionOutcome.Success()
-                            : FileOperationExecutionOutcome.Failure(
-                                "recycle_failed",
-                                operationCompletion.ErrorMessage ?? "项目未能移到回收站。");
-                    });
-
-                if (operationCompletion == null)
-                {
-                    operationCompletion = new RecycleItemCompletion(
-                        request.DisplayName,
-                        request.FullPath,
-                        Success: false,
-                        Canceled: false,
-                        ErrorMessage: dispatch.ErrorMessage ?? "操作账本未能写入，真实删除没有执行。");
-                }
-
-                results.Add(operationCompletion with
-                {
-                    JournalPersisted = dispatch.JournalPersisted
-                });
-            }
-
-            return new RecycleBatchCompletion(results);
-        }
-
-        private static RecycleItemCompletion ExecuteRecycleItem(
-            RecycleRequest request,
-            CancellationToken cancellationToken)
-        {
-            if (cancellationToken.IsCancellationRequested)
-            {
-                return new RecycleItemCompletion(
-                    request.DisplayName,
-                    request.FullPath,
-                    Success: false,
-                    Canceled: true,
-                    ErrorMessage: null);
-            }
-
-            bool isDirectory = Directory.Exists(request.FullPath);
-            bool isFile = File.Exists(request.FullPath);
-            if (!isDirectory && !isFile)
-            {
-                return new RecycleItemCompletion(
-                        request.DisplayName,
-                        request.FullPath,
-                        Success: false,
-                        Canceled: false,
-                        ErrorMessage: "项目已不存在");
-            }
-
-            if (!FileOperationIdentityGuard.Matches(
-                    request.FullPath,
-                    request.ExpectedIdentity))
-            {
-                return new RecycleItemCompletion(
-                        request.DisplayName,
-                        request.FullPath,
-                        Success: false,
-                        Canceled: false,
-                        ErrorMessage: "项目已被替换，未执行删除");
-            }
-
-            try
-            {
-                if (isDirectory)
-                {
-                    Microsoft.VisualBasic.FileIO.FileSystem.DeleteDirectory(
-                        request.FullPath,
-                        Microsoft.VisualBasic.FileIO.UIOption.OnlyErrorDialogs,
-                        Microsoft.VisualBasic.FileIO.RecycleOption.SendToRecycleBin,
-                        Microsoft.VisualBasic.FileIO.UICancelOption.DoNothing);
-                }
-                else
-                {
-                    Microsoft.VisualBasic.FileIO.FileSystem.DeleteFile(
-                        request.FullPath,
-                        Microsoft.VisualBasic.FileIO.UIOption.OnlyErrorDialogs,
-                        Microsoft.VisualBasic.FileIO.RecycleOption.SendToRecycleBin,
-                        Microsoft.VisualBasic.FileIO.UICancelOption.DoNothing);
-                }
-
-                bool removed = !File.Exists(request.FullPath) && !Directory.Exists(request.FullPath);
-                return new RecycleItemCompletion(
-                    request.DisplayName,
-                    request.FullPath,
-                    Success: removed,
-                    Canceled: !removed,
-                    ErrorMessage: removed ? null : "操作未完成或已被取消");
-            }
-            catch (OperationCanceledException)
-            {
-                return new RecycleItemCompletion(
-                    request.DisplayName,
-                    request.FullPath,
-                    Success: false,
-                    Canceled: true,
-                    ErrorMessage: null);
-            }
-            catch (Exception exception)
-            {
-                return new RecycleItemCompletion(
-                    request.DisplayName,
-                    request.FullPath,
-                    Success: false,
-                    Canceled: false,
-                    exception.Message);
-            }
+            var results = new List<FileOperationDispatchResult>(entries.Count);
+            foreach (var entry in entries)
+                results.Add(DispatchJournaledOperation(entry, () => RecycleBinOperations.Recycle(
+                    entry.SourcePath!, entry.ExpectedIdentity!, RecycleBinOperations.SendToRecycleBin, token)));
+            return RecycleBatchCompletion.Summarize(results);
         }
 
         private bool QueueUndoLastFileMove()

@@ -65,6 +65,11 @@ namespace DesktopOrganizer
         private async Task AutoClassifyDesktopAsync(Func<string, MessageBoxResult>? confirm = null)
         {
             RecoverStaleInteractionState();
+            if (HasPendingFileOperations)
+            {
+                StatusText.Text = "请在后台文件任务完成后再预览分类";
+                return;
+            }
             if (_autoClassifyInProgress)
             {
                 StatusText.Text = "正在识别分类，请稍候";
@@ -151,6 +156,11 @@ namespace DesktopOrganizer
                     return;
                 }
 
+                if (HasPendingFileOperations)
+                {
+                    StatusText.Text = "请在后台文件任务完成后重新预览分类";
+                    return;
+                }
                 if (IsUserInteractionActive())
                 {
                     StatusText.Text = "请先结束当前拖动，再重新预览分类";

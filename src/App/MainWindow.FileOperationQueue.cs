@@ -7,6 +7,7 @@ namespace DesktopOrganizer
 
         private static string GetFileOperationPathKey(string path)
         {
+            if (path == RecycleBinWidgetLocation) return path;
             try
             {
                 return Path.TrimEndingDirectorySeparator(Path.GetFullPath(path));
@@ -35,7 +36,9 @@ namespace DesktopOrganizer
                 return false;
             }
 
-            if (reservedKeys.Any(key => _pendingFileOperationPaths.Contains(key)))
+            bool emptying = reservedKeys.Contains(RecycleBinWidgetLocation);
+            if (_isRecycleBinEmptying || (emptying && HasPendingFileOperations) ||
+                reservedKeys.Any(key => _pendingFileOperationPaths.Contains(key)))
             {
                 StatusText.Text = busyMessage;
                 return false;
@@ -47,7 +50,8 @@ namespace DesktopOrganizer
             }
 
             _fileOperationCount++;
-            UpdateUndoFileMoveButton();
+            if (emptying) _isRecycleBinEmptying = true;
+            UpdateFileOperationButtons();
             return true;
         }
 
@@ -59,7 +63,14 @@ namespace DesktopOrganizer
             }
 
             _fileOperationCount = Math.Max(0, _fileOperationCount - 1);
-            if (!_isClosing && !Dispatcher.HasShutdownStarted) UpdateUndoFileMoveButton();
+            if (reservedKeys.Contains(RecycleBinWidgetLocation)) _isRecycleBinEmptying = false;
+            if (!_isClosing && !Dispatcher.HasShutdownStarted) UpdateFileOperationButtons();
+        }
+
+        private void UpdateFileOperationButtons()
+        {
+            UpdateUndoFileMoveButton();
+            UpdateEmptyRecycleBinCommands();
         }
 
         private string FormatFileOperationStatus(string message) =>
@@ -139,7 +150,8 @@ namespace DesktopOrganizer
             finally
             {
                 ReleaseFileOperation(keys);
-                if (!received && !_isClosing && !Dispatcher.HasShutdownStarted)
+                if (!received && entries[0].Kind != FileOperationJournalKind.EmptyRecycleBin &&
+                    !_isClosing && !Dispatcher.HasShutdownStarted)
                     _ = Dispatcher.BeginInvoke(DispatcherPriority.Background, new Action(() =>
                     {
                         if (!_isClosing) RebuildIconsKeepingFileOperationStatus();

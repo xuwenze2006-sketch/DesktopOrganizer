@@ -3,12 +3,6 @@ namespace DesktopOrganizer
 {
     public partial class MainWindow
     {
-        private sealed record JournaledRecycleBinEmptyCompletion(
-            int Result,
-            bool Executed,
-            bool JournalPersisted,
-            string? ErrorMessage);
-
         private static readonly string RecycleBinWidgetLocation = ShellItemLocation.Encode(
             ShellDesktopItemPolicy.RecycleBinParsingName,
             isFolder: true);
@@ -67,47 +61,56 @@ namespace DesktopOrganizer
             e.Handled = true;
         }
 
-        private void RequestRecycleBinStatusRefresh()
+        // 轮询只合并请求。文件变化后必须丢弃旧读数并再查一次，所有状态切换均在 UI 线程。
+        private bool _recycleBinStatusInvalidated;
+
+        private void RequestRecycleBinStatusRefresh(bool changed = false)
         {
-            if (_isClosing ||
-                _lifetimeCts.IsCancellationRequested ||
-                Interlocked.CompareExchange(ref _recycleBinStatusRefreshRunning, 1, 0) != 0)
+            if (_isClosing || _lifetimeCts.IsCancellationRequested) return;
+            if (_recycleBinStatusRefreshRunning != 0)
             {
+                _recycleBinStatusInvalidated |= changed;
                 return;
             }
 
-            _ = RefreshRecycleBinStatusAsync();
+            _ = RefreshRecycleBinStatusAsync(NativeMethods.QueryRecycleBinStatus);
         }
 
-        private async Task RefreshRecycleBinStatusAsync()
+        private async Task RefreshRecycleBinStatusAsync(Func<RecycleBinStatus> query)
         {
+            _recycleBinStatusRefreshRunning = 1;
             try
             {
-                RecycleBinStatus status = await Task.Run(
-                    NativeMethods.QueryRecycleBinStatus,
-                    _lifetimeCts.Token).ConfigureAwait(false);
-                if (_isClosing || Dispatcher.HasShutdownStarted)
+                do
                 {
-                    return;
+                    _recycleBinStatusInvalidated = false;
+                    var token = _lifetimeCts.Token;
+                    RecycleBinStatus status;
+                    try
+                    {
+                        status = await Task.Run(query, token);
+                    }
+                    catch (OperationCanceledException) when (token.IsCancellationRequested)
+                    {
+                        return;
+                    }
+                    catch (Exception exception)
+                    {
+                        _diagnostics.Log($"RECYCLE_WIDGET query failed: {exception.Message}");
+                        status = new RecycleBinStatus(false, 0, 0, exception.HResult);
+                    }
+                    if (_isClosing || token.IsCancellationRequested || Dispatcher.HasShutdownStarted) return;
+                    if (!_recycleBinStatusInvalidated) ApplyRecycleBinStatus(status);
                 }
-
-                await Dispatcher.InvokeAsync(
-                    () => ApplyRecycleBinStatus(status),
-                    DispatcherPriority.Background,
-                    _lifetimeCts.Token);
-            }
-            catch (OperationCanceledException) when (
-                _isClosing || _lifetimeCts.IsCancellationRequested)
-            {
-                // 正常退出。
+                while (_recycleBinStatusInvalidated);
             }
             catch (Exception exception)
             {
-                _diagnostics.Log($"RECYCLE_WIDGET query failed: {exception.Message}");
+                _diagnostics.Log($"RECYCLE_WIDGET refresh failed: {exception.Message}");
             }
             finally
             {
-                Interlocked.Exchange(ref _recycleBinStatusRefreshRunning, 0);
+                _recycleBinStatusRefreshRunning = 0;
             }
         }
 
@@ -122,13 +125,12 @@ namespace DesktopOrganizer
             bool previousStatusWasEmpty = previousStatusWasAvailable &&
                 _recycleBinStatus.ItemCount == 0;
             _recycleBinStatus = status;
+            UpdateEmptyRecycleBinCommands();
             if (!status.IsAvailable)
             {
                 RecycleBinWidgetCountText.Text = "状态暂不可用";
                 RecycleBinWidgetSizeText.Text = "仍可打开回收站";
                 RecycleBinWidgetStatusDot.Background = RecycleBinUnavailableBrush;
-                RecycleBinEmptyButton.IsEnabled = false;
-                RecycleBinContextEmptyMenuItem.IsEnabled = false;
                 return;
             }
 
@@ -150,9 +152,6 @@ namespace DesktopOrganizer
             RecycleBinWidgetStatusDot.Background = isEmpty
                 ? RecycleBinEmptyBrush
                 : RecycleBinOccupiedBrush;
-            bool canEmpty = !isEmpty && !_isRecycleBinEmptying;
-            RecycleBinEmptyButton.IsEnabled = canEmpty;
-            RecycleBinContextEmptyMenuItem.IsEnabled = canEmpty;
         }
 
         private static string FormatRecycleBinSize(long bytes)
@@ -196,144 +195,73 @@ namespace DesktopOrganizer
             OpenDesktopItem(RecycleBinWidgetLocation);
         }
 
-        private async void RecycleBinEmptyButton_Click(object sender, RoutedEventArgs e)
+        private bool CanEmptyRecycleBin =>
+            !_isClosing && !_isRecycleBinEmptying && !HasPendingFileOperations &&
+            !_fileOperationJournalProtected && _recycleBinStatus.IsAvailable && _recycleBinStatus.ItemCount > 0;
+
+        private void UpdateEmptyRecycleBinCommands()
+        {
+            bool enabled = CanEmptyRecycleBin;
+            RecycleBinEmptyButton.IsEnabled = enabled;
+            RecycleBinContextEmptyMenuItem.IsEnabled = enabled;
+            RecycleBinEmptyButton.Content = _isRecycleBinEmptying ? "清理中…" : "清空";
+        }
+
+        private void RecycleBinEmptyButton_Click(object sender, RoutedEventArgs e)
         {
             e.Handled = true;
-            if (_isRecycleBinEmptying ||
-                !_recycleBinStatus.IsAvailable ||
-                _recycleBinStatus.ItemCount == 0)
+            if (!CanEmptyRecycleBin) return;
+
+            var confirmed = _recycleBinStatus;
+            var confirmation = MessageBox.Show(
+                $"确定永久删除回收站中的 {confirmed.ItemCount:N0} 个项目（{FormatRecycleBinSize(confirmed.SizeBytes)}）吗？\n\n此操作无法撤销。",
+                "清空回收站", MessageBoxButton.YesNo, MessageBoxImage.Warning, MessageBoxResult.No);
+            if (confirmation != MessageBoxResult.Yes || _isClosing) return;
+
+            // 确认对话框仍会处理桌面刷新和其他任务的完成消息。
+            if (!CanEmptyRecycleBin || !RecycleBinOperations.MatchesConfirmation(confirmed, _recycleBinStatus))
             {
+                StatusText.Text = "回收站或文件任务状态已变化，未清空，请重新确认。";
+                RequestRecycleBinStatusRefresh();
                 return;
             }
 
-            if (!EnsureFileOperationJournalAvailable("清空回收站"))
-            {
-                return;
-            }
-
-            MessageBoxResult confirmation = MessageBox.Show(
-                $"确定永久删除回收站中的 {_recycleBinStatus.ItemCount:N0} 个项目吗？\n\n此操作无法通过 DesktopOrganizer 撤销。",
-                "清空回收站",
-                MessageBoxButton.YesNo,
-                MessageBoxImage.Warning,
-                MessageBoxResult.No);
-            if (confirmation != MessageBoxResult.Yes)
-            {
-                return;
-            }
-
-            if (!TryReserveFileOperation(
-                    [RecycleBinWidgetLocation],
-                    "已有真实文件操作正在进行，请完成后再清空回收站",
-                    out List<string> reservedKeys))
-            {
-                return;
-            }
-
-            var journalEntry = new FileOperationJournalEntry
+            var entry = new FileOperationJournalEntry
             {
                 Kind = FileOperationJournalKind.EmptyRecycleBin,
-                DisplayName = $"回收站中的 {_recycleBinStatus.ItemCount:N0} 个项目",
+                DisplayName = $"回收站中的 {confirmed.ItemCount:N0} 个项目",
                 IsAggregate = true
             };
-            if (!TryPersistQueuedJournalEntries([journalEntry], out string queueError))
-            {
-                ReleaseFileOperation(reservedKeys);
-                StatusText.Text = "未排队清空回收站：操作账本无法安全写入";
-                _diagnostics.Log($"RECYCLE_WIDGET queue journal failed error={queueError}");
-                return;
-            }
+            IntPtr owner = new WindowInteropHelper(this).Handle;
+            TryQueueFileOperation(
+                [entry], [RecycleBinWidgetLocation],
+                "已有文件操作正在进行，请完成后再清空回收站", "清空回收站",
+                token => DispatchJournaledOperation(entry, () => RecycleBinOperations.Empty(
+                    confirmed, NativeMethods.QueryRecycleBinStatus, () => NativeMethods.EmptyRecycleBin(owner), token)),
+                CompleteEmptyRecycleBin,
+                () => StatusText.Text = "回收站清理任务已排队");
+        }
 
-            _isRecycleBinEmptying = true;
-            RecycleBinEmptyButton.IsEnabled = false;
-            RecycleBinContextEmptyMenuItem.IsEnabled = false;
-            RecycleBinEmptyButton.Content = "清理中…";
-            RecycleBinWidgetCountText.Text = "正在清空回收站";
-            StatusText.Text = "回收站清理任务已排队";
-            JournaledRecycleBinEmptyCompletion completion;
-            try
-            {
-                IntPtr owner = new WindowInteropHelper(this).Handle;
-                completion = await _fileOperationService.Enqueue(
-                    token =>
-                    {
-                        int shellResult = unchecked((int)0x80004005);
-                        FileOperationDispatchResult dispatch = DispatchJournaledOperation(
-                            journalEntry,
-                            () =>
-                            {
-                                token.ThrowIfCancellationRequested();
-                                shellResult = NativeMethods.EmptyRecycleBin(owner);
-                                if (shellResult >= 0)
-                                {
-                                    return FileOperationExecutionOutcome.Success();
-                                }
-
-                                Exception? shellError = Marshal.GetExceptionForHR(shellResult);
-                                return FileOperationExecutionOutcome.Failure(
-                                    $"HRESULT_0x{shellResult:X8}",
-                                    shellError?.Message ?? $"Windows Shell 返回错误 0x{shellResult:X8}。");
-                            });
-                        return new JournaledRecycleBinEmptyCompletion(
-                            shellResult,
-                            dispatch.Executed,
-                            dispatch.JournalPersisted,
-                            dispatch.ErrorMessage);
-                    },
-                    _lifetimeCts.Token);
-            }
-            catch (OperationCanceledException)
-            {
-                completion = new JournaledRecycleBinEmptyCompletion(
-                    unchecked((int)0x800704C7),
-                    Executed: false,
-                    JournalPersisted: false,
-                    ErrorMessage: "操作已取消。");
-            }
-            catch (Exception exception)
-            {
-                _diagnostics.Log($"RECYCLE_WIDGET empty failed: {exception}");
-                completion = new JournaledRecycleBinEmptyCompletion(
-                    exception.HResult,
-                    Executed: false,
-                    JournalPersisted: false,
-                    ErrorMessage: exception.Message);
-            }
-            finally
-            {
-                _isRecycleBinEmptying = false;
-                RecycleBinEmptyButton.Content = "清空";
-            }
-
-            ReleaseFileOperation(reservedKeys);
-
-            if (_isClosing || Dispatcher.HasShutdownStarted)
-            {
-                return;
-            }
-
-            if (completion.Executed && completion.Result >= 0)
+        private void CompleteEmptyRecycleBin(FileOperationDispatchResult result)
+        {
+            string message;
+            if (!result.Executed)
+                message = $"未执行清空回收站：{result.ErrorMessage}";
+            else if (result.Entry.State == FileOperationJournalState.Succeeded)
             {
                 ApplyRecycleBinStatus(new RecycleBinStatus(true, 0, 0, 0));
-                StatusText.Text = completion.JournalPersisted
-                    ? "回收站已清空；该操作不可撤销，结果已记入操作中心"
-                    : "回收站已清空，但账本终态未能保存；请人工核对";
-                _diagnostics.Log($"RECYCLE_WIDGET empty success journalPersisted={completion.JournalPersisted}");
+                message = "回收站已清空，该操作不可撤销";
             }
             else
-            {
-                ApplyRecycleBinStatus(_recycleBinStatus);
-                Exception? error = Marshal.GetExceptionForHR(completion.Result);
-                StatusText.Text = "回收站未能清空";
-                MessageBox.Show(
-                    completion.ErrorMessage ?? error?.Message ??
-                    $"Windows Shell 返回错误 0x{completion.Result:X8}。",
-                    "清空回收站失败",
-                    MessageBoxButton.OK,
-                    MessageBoxImage.Warning);
-            }
+                message = result.Entry.ErrorMessage ?? "回收站未能清空";
 
-            RequestRecycleBinStatusRefresh();
+            if (result.Executed && !result.JournalPersisted)
+                message += "，结果未写入账本，请人工核对";
+            StatusText.Text = message;
+            _diagnostics.Log($"RECYCLE_WIDGET empty executed={result.Executed} state={result.Entry.State} persisted={result.JournalPersisted}");
+            RequestRecycleBinStatusRefresh(changed: true);
+            if (!result.Executed || result.Entry.State == FileOperationJournalState.Failed || !result.JournalPersisted)
+                MessageBox.Show(message, "清空回收站需要核对", MessageBoxButton.OK, MessageBoxImage.Warning);
         }
 
         private void RecycleBinWidgetToggle_Click(object sender, RoutedEventArgs e)

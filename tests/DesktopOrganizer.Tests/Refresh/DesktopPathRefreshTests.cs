@@ -647,6 +647,30 @@ public sealed class DesktopPathRefreshTests
     }
 
     [STATestMethod]
+    [DataRow(true)]
+    [DataRow(false)]
+    public void AutoClassification_DoesNotApplyWhileFileTasksCanChangeIdentities(bool pendingAtStart)
+    {
+        using var fixture = new Fixture();
+        fixture.WriteLayoutItems();
+        fixture.SeedLayout();
+        fixture.Refresh();
+        string before = fixture.LayoutPositionsAndGroups();
+        int prompts = 0;
+        if (pendingAtStart) fixture.Set("_fileOperationCount", 1);
+        fixture.Classify(_ =>
+        {
+            prompts++;
+            fixture.Set("_fileOperationCount", 1);
+            return System.Windows.MessageBoxResult.Yes;
+        });
+        Assert.AreEqual(pendingAtStart ? 0 : 1, prompts);
+        Assert.AreEqual(before, fixture.LayoutPositionsAndGroups());
+        StringAssert.Contains(fixture.Window.StatusText.Text, "文件任务");
+        Assert.IsFalse(fixture.Field<bool>("_autoClassifyInProgress"));
+    }
+
+    [STATestMethod]
     public void AutoClassification_PathChangedAndReturnedDuringConfirmationRequiresNewPreview()
     {
         using var fixture = new Fixture();

@@ -144,9 +144,9 @@ namespace DesktopOrganizer
                 _diagnostics.Log($"JOURNAL protected error={_fileOperationJournalError}");
             }
             if (Dispatcher.CheckAccess())
-                UpdateUndoFileMoveButton();
+                UpdateFileOperationButtons();
             else if (!Dispatcher.HasShutdownStarted)
-                _ = Dispatcher.BeginInvoke(new Action(UpdateUndoFileMoveButton));
+                _ = Dispatcher.BeginInvoke(new Action(UpdateFileOperationButtons));
         }
 
         private FileOperationWriteAheadCoordinator CreateJournalCoordinator() => new(
