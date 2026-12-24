@@ -53,6 +53,7 @@
 | `InboxQueueManager.cs` / `DesktopSearchIndex.cs` | 新项目收件箱协调与内存桌面索引 |
 | `OrganizationRuleEngine.cs` / `UserOrganizationRules.cs` | 无副作用预览、规则生命周期、冲突与动作计划 |
 | `FolderPortalService.cs` | 根身份和路径边界核验、TopDirectoryOnly 只读枚举 |
+| `FolderPortalPlacementPolicy.cs` | 文件夹入口的可见边界、放置间距和多屏选址。每次新建或松手时由主窗口重新提供障碍，选址期间复用同一份快照 |
 | `FileOperationJournal.cs` / `FileOperationJournalStore.cs` | 逐项状态机、写前协调、原子独立存储和只读恢复核验 |
 | `TrayIconService.cs`、`TrayContextMenu.cs` | 通知区域图标、独立窗口承载的 Fluent 菜单与 Explorer 重启恢复 |
 | `AppDiagnostics.cs` | 慢操作和健康状态日志 |

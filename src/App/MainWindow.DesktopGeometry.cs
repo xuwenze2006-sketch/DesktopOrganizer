@@ -291,7 +291,7 @@ namespace DesktopOrganizer
                     portal.X,
                     portal.Y,
                     portal.Width,
-                    GetFolderPortalDisplayHeight(portal),
+                    FolderPortalPlacementPolicy.DisplayHeight(portal),
                     sourceGeometry,
                     targetGeometry);
                 if (Math.Abs(portal.X - mapped.X) > 0.01 ||

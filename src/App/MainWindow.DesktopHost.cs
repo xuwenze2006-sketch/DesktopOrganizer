@@ -930,23 +930,9 @@ namespace DesktopOrganizer
                 }
             }
 
-            if (ControlPanel.Visibility == Visibility.Visible)
+            if (GetVisibleControlPanelBounds() is Rect panel && panel.Contains(point))
             {
-                Point panelPosition = GetControlPanelPosition();
-                double panelWidth = GetRenderedLength(
-                    ControlPanel.ActualWidth,
-                    ControlPanel.Width,
-                    ControlPanel.DesiredSize.Width);
-                double panelHeight = GetRenderedLength(
-                    ControlPanel.ActualHeight,
-                    ControlPanel.Height,
-                    ControlPanel.DesiredSize.Height);
-
-                if (panelWidth > 0 && panelHeight > 0 &&
-                    new Rect(panelPosition.X, panelPosition.Y, panelWidth, panelHeight).Contains(point))
-                {
-                    return true;
-                }
+                return true;
             }
 
             // IconCanvas 的直接子项只有“自由图标”和“分组容器”。
@@ -979,6 +965,14 @@ namespace DesktopOrganizer
             var brush = new SolidColorBrush(color);
             brush.Freeze();
             return brush;
+        }
+
+        private Rect? GetVisibleControlPanelBounds()
+        {
+            if (ControlPanel.Visibility != Visibility.Visible) return null;
+            double width = GetRenderedLength(ControlPanel.ActualWidth, ControlPanel.Width, ControlPanel.DesiredSize.Width);
+            double height = GetRenderedLength(ControlPanel.ActualHeight, ControlPanel.Height, ControlPanel.DesiredSize.Height);
+            return width > 0 && height > 0 ? new Rect(GetControlPanelPosition(), new Size(width, height)) : null;
         }
 
         private static double GetRenderedLength(double actual, double explicitLength, double desired)

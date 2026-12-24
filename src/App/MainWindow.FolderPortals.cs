@@ -3,7 +3,6 @@ namespace DesktopOrganizer
 {
     public partial class MainWindow
     {
-        private const double FolderPortalCollapsedHeight = 112;
         private const int FolderPortalNormalZIndex = 120;
 
         private readonly FolderPortalService _folderPortalService = new();
@@ -116,7 +115,7 @@ namespace DesktopOrganizer
             FolderPortalInfo portal,
             FolderPortalRuntimeState state)
         {
-            double displayHeight = GetFolderPortalDisplayHeight(portal);
+            double displayHeight = FolderPortalPlacementPolicy.DisplayHeight(portal);
             var card = new Border
             {
                 Width = portal.Width,
@@ -1127,7 +1126,7 @@ namespace DesktopOrganizer
                 portal.X,
                 portal.Y,
                 portal.Width,
-                GetFolderPortalDisplayHeight(portal));
+                FolderPortalPlacementPolicy.DisplayHeight(portal));
             portal.X = clamped.X;
             portal.Y = clamped.Y;
             RefreshFolderPortalVisual(portal);
@@ -1145,7 +1144,7 @@ namespace DesktopOrganizer
                 portal.X,
                 portal.Y,
                 portal.Width,
-                GetFolderPortalDisplayHeight(portal));
+                FolderPortalPlacementPolicy.DisplayHeight(portal));
             portal.X = clamped.X;
             portal.Y = clamped.Y;
             RefreshFolderPortalVisual(portal);
@@ -1520,7 +1519,7 @@ namespace DesktopOrganizer
                 current.X - _folderPortalDragOffset.X,
                 current.Y - _folderPortalDragOffset.Y,
                 _draggedFolderPortal.Width,
-                GetFolderPortalDisplayHeight(_draggedFolderPortal));
+                FolderPortalPlacementPolicy.DisplayHeight(_draggedFolderPortal));
             Canvas.SetLeft(_draggedFolderPortalVisual, clamped.X);
             Canvas.SetTop(_draggedFolderPortalVisual, clamped.Y);
             e.Handled = true;
@@ -1582,7 +1581,7 @@ namespace DesktopOrganizer
                     x,
                     y,
                     portal.Width,
-                    GetFolderPortalDisplayHeight(portal));
+                    FolderPortalPlacementPolicy.DisplayHeight(portal));
                 if (IsFolderPortalPlacementAvailable(candidate, portal.Id))
                 {
                     portal.X = x;
@@ -1632,103 +1631,28 @@ namespace DesktopOrganizer
 
         private Point FindInitialFolderPortalPosition(double width, double height)
         {
-            foreach (DesktopMonitorRegion monitor in _desktopGeometry.Monitors
-                         .OrderByDescending(item => item.IsPrimary))
-            {
-                Rect workArea = monitor.WorkArea;
-                for (double y = workArea.Top + 70;
-                     y + height <= workArea.Bottom;
-                     y += 44)
-                {
-                    for (double x = workArea.Left + 24;
-                         x + width <= workArea.Right;
-                         x += 44)
-                    {
-                        var candidate = new Rect(x, y, width, height);
-                        if (IsFolderPortalPlacementAvailable(candidate, excludedPortalId: null))
-                        {
-                            return new Point(x, y);
-                        }
-                    }
-                }
-            }
+            var placement = new FolderPortalPlacementPolicy(GetFolderPortalPlacementObstacles(null));
+            if (placement.FindAvailablePosition(_desktopGeometry, width, height) is Point position)
+                return position;
 
             Rect primary = GetPrimaryWorkArea();
-            return ClampRectToUsableDesktop(
-                primary.Left + 32,
-                primary.Top + 80,
-                width,
-                height);
+            return ClampRectToUsableDesktop(primary.Left + 32, primary.Top + 80, width, height);
         }
 
-        private bool IsFolderPortalPlacementAvailable(Rect candidate, string? excludedPortalId)
+        private bool IsFolderPortalPlacementAvailable(Rect candidate, string? excludedPortalId) =>
+            new FolderPortalPlacementPolicy(GetFolderPortalPlacementObstacles(excludedPortalId)).IsAvailable(candidate);
+
+        private IEnumerable<Rect> GetFolderPortalPlacementObstacles(string? excludedPortalId)
         {
-            Rect padded = candidate;
-            padded.Inflate(7, 7);
-            if (_appLayout.Groups.Any(group => padded.IntersectsWith(GetGroupBounds(group))))
-            {
-                return false;
-            }
-
-            if (_appLayout.FreeIcons.Values.Any(position =>
-                    padded.IntersectsWith(new Rect(
-                        position.X,
-                        position.Y,
-                        IconCellWidth,
-                        IconCellHeight))))
-            {
-                return false;
-            }
-
-            foreach (FolderPortalInfo portal in _appLayout.FolderPortals)
-            {
-                if (!string.IsNullOrWhiteSpace(excludedPortalId) &&
-                    portal.Id.Equals(excludedPortalId, StringComparison.OrdinalIgnoreCase))
-                {
-                    continue;
-                }
-
-                if (padded.IntersectsWith(GetFolderPortalBounds(portal)))
-                {
-                    return false;
-                }
-            }
-
-            Rect? recycleObstacle = GetRecycleBinWidgetObstacle();
-            if (recycleObstacle.HasValue && padded.IntersectsWith(recycleObstacle.Value))
-            {
-                return false;
-            }
-
-            if (ControlPanel.Visibility == Visibility.Visible)
-            {
-                Point panelPosition = GetControlPanelPosition();
-                double panelWidth = GetRenderedLength(
-                    ControlPanel.ActualWidth,
-                    ControlPanel.Width,
-                    ControlPanel.DesiredSize.Width);
-                double panelHeight = GetRenderedLength(
-                    ControlPanel.ActualHeight,
-                    ControlPanel.Height,
-                    ControlPanel.DesiredSize.Height);
-                if (panelWidth > 0 && panelHeight > 0 &&
-                    padded.IntersectsWith(new Rect(
-                        panelPosition.X,
-                        panelPosition.Y,
-                        panelWidth,
-                        panelHeight)))
-                {
-                    return false;
-                }
-            }
-            return true;
+            foreach (GroupInfo group in _appLayout.Groups)
+                yield return GetGroupBounds(group);
+            foreach (IconPosition icon in _appLayout.FreeIcons.Values)
+                yield return new Rect(icon.X, icon.Y, IconCellWidth, IconCellHeight);
+            foreach (Rect bounds in FolderPortalPlacementPolicy.PortalBounds(_appLayout.FolderPortals, excludedPortalId))
+                yield return bounds;
+            if (GetRecycleBinWidgetObstacle() is Rect widget) yield return widget;
+            if (GetVisibleControlPanelBounds() is Rect panel) yield return panel;
         }
-
-        private Rect GetFolderPortalBounds(FolderPortalInfo portal) => new(
-            portal.X,
-            portal.Y,
-            portal.Width,
-            GetFolderPortalDisplayHeight(portal));
 
         private void ClampFolderPortalToCanvas(FolderPortalInfo portal)
         {
@@ -1736,36 +1660,19 @@ namespace DesktopOrganizer
                 portal.X,
                 portal.Y,
                 portal.Width,
-                GetFolderPortalDisplayHeight(portal));
+                FolderPortalPlacementPolicy.DisplayHeight(portal));
             portal.X = clamped.X;
             portal.Y = clamped.Y;
         }
 
         private IEnumerable<Rect> GetFolderPortalObstacles() =>
-            _appLayout.FolderPortals.Select(GetFolderPortalBounds);
+            FolderPortalPlacementPolicy.PortalBounds(_appLayout.FolderPortals);
 
-        private bool IntersectsFolderPortal(Rect bounds, string? excludedPortalId = null)
-        {
-            foreach (FolderPortalInfo portal in _appLayout.FolderPortals)
-            {
-                if (!string.IsNullOrWhiteSpace(excludedPortalId) &&
-                    portal.Id.Equals(excludedPortalId, StringComparison.OrdinalIgnoreCase))
-                {
-                    continue;
-                }
-                if (bounds.IntersectsWith(GetFolderPortalBounds(portal)))
-                {
-                    return true;
-                }
-            }
-            return false;
-        }
+        private bool IntersectsFolderPortal(Rect bounds, string? excludedPortalId = null) =>
+            FolderPortalPlacementPolicy.Intersects(_appLayout.FolderPortals, bounds, excludedPortalId);
 
         private bool IsPointOverFolderPortal(Point point) =>
-            _appLayout.FolderPortals.Any(portal => GetFolderPortalBounds(portal).Contains(point));
-
-        private static double GetFolderPortalDisplayHeight(FolderPortalInfo portal) =>
-            portal.IsCollapsed ? FolderPortalCollapsedHeight : portal.Height;
+            FolderPortalPlacementPolicy.Contains(_appLayout.FolderPortals, point);
 
         private static string FormatFolderPortalBreadcrumb(string? relativePath)
         {
