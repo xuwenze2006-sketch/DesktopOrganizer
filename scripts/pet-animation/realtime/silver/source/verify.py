@@ -8,6 +8,7 @@ import struct
 import numpy as np
 
 from build import generate
+from hair import FRINGE
 
 
 def check_pose(doc, data):
@@ -32,7 +33,7 @@ def check_pose(doc, data):
         if mesh["name"].startswith(("Back fall", "Sidelock")):
             assert np.all(bone[:, 0] == head) and np.all(bone[:, 1] == chest)
             assert np.any((weights[:, 0] > 0) & (weights[:, 0] < 255))
-        elif mesh["name"] in {"Porcelain", "Honey iris", "Crown tuft", "Amber L"}:
+        elif mesh["name"] in FRINGE or mesh["name"] in {"Porcelain", "Honey iris", "Crown tuft", "Amber L"}:
             assert np.all(bone[:, 0] == head) and np.all(weights[:, 0] == 255)
 
 
@@ -52,7 +53,11 @@ def check_details(doc, data):
             assert uv["type"] == "VEC2" and uv["componentType"] == 5123 and uv["normalized"]
             coord = read(attrs["TEXCOORD_0"], "<u2", 2)
             pos = read(attrs["POSITION"], "<f4", 3)
-            assert len(coord) == len(pos)
+            assert len(coord) == len(pos) and np.isfinite(pos).all()
+            if mesh["name"] in FRINGE:
+                # The final ring of each bang must taper below 0.3 mm.
+                tip = pos[coord[:,1] == 65535]
+                assert np.ptp(tip, axis=0).max() < .0003, mesh["name"]
             # Both sides of the wrap must meet, with increasing root-to-tip V.
             start, end = coord[:,0] == 0, coord[:,0] == 65535
             assert np.allclose(pos[start],pos[end],atol=1e-7,rtol=0)
@@ -68,7 +73,7 @@ def check_details(doc, data):
                 columns = len(np.unique(pos[:,0]))
                 span = np.ptp(closed.reshape(-1,columns,3),axis=0).max()
                 assert span < 1e-6, (mesh['name'],cue,span)
-    assert {"Parting","Crown tuft","Cheek curl","Hair crown"} <= locks
+    assert FRINGE | {"Crown tuft","Cheek curl","Hair crown"} <= locks
 
 
 def check(raw):

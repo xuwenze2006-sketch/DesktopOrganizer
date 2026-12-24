@@ -41,15 +41,12 @@ def skin(model):
     p = xyz(x,y+bottom*43,z)
     # A warm, very soft gradient around the nose, cheeks and eye sockets.
     fade = np.clip(f*2,0,1)
-    c = mix([220,204,192],[177,142,130],np.clip(1-f,0,1)**1.55)
-    c = mix(c,[224,151,133],.34*fade*bell((np.abs(x)-68)/35)*bell((y-85)/21))
+    c = mix([221,205,194],[177,142,130],np.clip(1-f,0,1)**1.55)
+    c = mix(c,[224,151,133],.32*fade*bell((np.abs(x)-68)/35)*bell((y-85)/21))
     c = mix(c,[170,99,86],.54*fade*bell((np.abs(x)-66)/36)*bell((y-135)/13))
     c = mix(c,[235,154,135],.14*fade*bell(x/11)*bell((y-79)/9))
-    c = mix(c,[175,117,106],.20*fade*bell((y-180)/34))
-    # Contact shade beneath the sweep of the fringe and at each temple.
-    fringe = np.clip((y - (104 + 1.85*np.abs(x-12)))/20 + .48,0,1)
-    edge = np.clip((np.abs(x) - 78 - .32*(y-72))/26,0,1)
-    c = mix(c,[161,93,80],(.10*fringe+.14*edge)*fade*bell((y-137)/70))
+    c = mix(c,[175,117,106],.12*fade*bell((y-180)/34))
+    # The fringe's cast shadow is applied after all the locks are built.
     c = mix(c,[250,230,217],.68*fade*bell((x+3)/6)*bell((y-84)/6))
     c = mix(c,[223,152,134],.32*fade*bell(x/12)*bell((y-38)/3.5))
     n = unit(np.cross(np.gradient(p,axis=1),np.gradient(p,axis=0)))
@@ -211,9 +208,9 @@ def eye(model, side):
     feature(model,'Eyelid',side,crease,'#ab7866')
     def brow(u,v,cue):
         tilt = 0 if cue!='puzzled' else 10*side*(1-u)
-        y = 167+5.3*np.sin(np.pi*u)-8*u+tilt+{'surprised':8,'happy':3,'blink':-4}.get(cue,0)
-        return 22+74*u,y+(v-.5)*3.65*np.sin(np.pi*u)**.68,1.6
-    feature(model,'Brow',side,brow,lambda u,v:mix([92,58,52],[157,132,128],v))
+        y = 167+6.8*np.sin(np.pi*u)-9*u+tilt+{'surprised':8,'happy':3,'blink':-4}.get(cue,0)
+        return 20+80*u,y+(v-.5)*3.45*np.sin(np.pi*u)**.68,1.6
+    feature(model,'Brow',side,brow,lambda u,v:mix([91,62,59],[179,154,147],v))
     for i in range(5):
         def blush(u,v,cue):
             return 63+i*4+u*3.2,83+5*u+(v-.5)*.64,1.2

@@ -38,25 +38,67 @@
     `);
     material.fragmentShader = varying + material.fragmentShader.replace("col += rimMix * rim;", `
       col += rimMix * rim;
-      float phase = 6.2831853 * vLock.x;
+      float a = 6.2831853 * vLock.x;
       float t = vLock.y;
-      phase += .034*sin(phase*3.0 + t*5.0) + .018*sin(phase*5.0 - 8.0*t);
-      // Fade detail below a pixel rather than aliasing in the desktop inset.
+      // Phase is periodic around the lock. Stagger the strokes along the
+      // arc so a line can merge into a neighbouring patch of soft light.
+      float brush = sin(4.0*a+4.2*t) + .54*sin(7.0*a-5.1*t);
+      float phase = a + .042*brush;
       float pixel = fwidth(phase);
-      float broad = sin(phase*19.0 + 1.7*sin(phase*4.0 + 3.0*t));
-      float thin = sin(phase*55.0 + 1.9*cos(phase*9.0 - t*4.0));
-      float hairline = sin(phase*113.0 + 2.6*sin(phase*13.0 + t*3.0));
-      float detail = .031*broad*(1.0-smoothstep(1.0,3.0,pixel*19.0))
-                   + .026*thin*(1.0-smoothstep(1.0,3.0,pixel*55.0))
-                   + .024*hairline*(1.0-smoothstep(1.0,3.0,pixel*113.0));
-      float band = (vLock.z - 1.368 + .006*sin(phase) + .0018*broad) / .011;
-      float sheen = exp(-band*band) * max(0.0,normal.z);
-      col *= 1.0 + detail*(.8 + .72*sheen);
-      col += vec3(.118,.110,.108) * sheen * (.68+.32*broad);
-      float edge = smoothstep(.32,.96,dot(normal,normalize(vec3(-.94,.45,.13))));
-      col += vec3(.57,.50,.44) * edge * edge * (1.0-smoothstep(.55,.97,normal.z))
-             * smoothstep(.035,.26,col.r);
+      float stroke = sin(16.0*phase+1.8*cos(5.0*a+3.0*t));
+      float fine = sin(51.0*phase+3.5*sin(11.0*a-2.1*t));
+      float tooth = sin(115.0*phase+3.0*sin(14.0*a+3.6*t));
+      stroke *= 1.0-smoothstep(1.0,3.0,pixel*16.0);
+      fine *= 1.0-smoothstep(1.0,3.0,pixel*51.0);
+      tooth *= 1.0-smoothstep(1.0,3.0,pixel*115.0);
+      float grain = (.018*stroke+.018*fine+.012*tooth)*(.72+.31*brush);
+      // A diffuse wash and a much shorter broken stroke over it. Fewer,
+      // brighter tips survive as the light runs across the crown.
+      float band = vLock.z-1.372 + .004*brush + .0014*fine;
+      float wash = exp(-band*band/.00032);
+      float glint = 1.0-smoothstep(.001,.012,abs(band+.002*stroke));
+      float flecks = smoothstep(.05,1.32,stroke+.49*fine+.28*brush);
+      float facing = smoothstep(.1,.84,normal.z);
+      col *= 1.0 + grain + .015*brush;
+      col += vec3(.129,.115,.108) * facing * (.68*wash + .57*glint*flecks);
+      float edge = smoothstep(.50,.99,dot(normal,normalize(vec3(-.92,.54,.07))));
+      float edgeLight = edge*edge * (1.0-smoothstep(.48,.96,normal.z));
+      col += vec3(.58,.51,.45)*edgeLight*smoothstep(.055,.30,col.r);
+      // Thin warm reflected edge on the sunward side, falling off rapidly
+      // across each lock. Retain full depth in the gaps between locks.
+      float bounce = smoothstep(.33,.88,dot(normal,normalize(vec3(-.85,.62,.22))));
+      col += vec3(.111,.096,.082)*bounce*smoothstep(.12,.47,col.r);
+      // Roll off near-white values without clipping the individual strokes.
+      vec3 peak = max(col-vec3(.78,.70,.65),vec3(0.0));
+      col -= peak*peak/(peak+vec3(.285,.225,.205));
     `);
+  }
+
+  // Let just a trace of the actual brow show through the near fringe.
+  // Share the animated vertices, and draw only fragments behind the hair.
+  function softBrows(T, vrm) {
+    const brows = [];
+    vrm.scene.traverse(node => {
+      if (node.isSkinnedMesh && /^Brow(_\d+)?$/.test(node.name)) brows.push(node);
+    });
+    const head = vrm.humanoid.getRawBoneNode("head");
+    const forward = new T.Vector3(), eye = new T.Vector3();
+    for (const brow of brows) {
+      const trace = brow.clone(false);
+      trace.name += "_soft";
+      trace.morphTargetInfluences = brow.morphTargetInfluences;
+      const ink = trace.material = brow.material.clone();
+      ink.transparent = true;
+      ink.depthFunc = T.GreaterDepth;
+      ink.depthWrite = false;
+      ink.side = T.FrontSide;
+      trace.onBeforeRender = (_, scene, camera) => {
+        forward.set(0,0,1).transformDirection(head.matrixWorld);
+        const facing = -forward.dot(camera.getWorldDirection(eye));
+        ink.opacity = .41*T.MathUtils.smoothstep(facing,.68,.95);
+      };
+      brow.parent.add(trace);
+    }
   }
 
   async function start() {
@@ -75,8 +117,16 @@
           if (!m.isMToonMaterial || !node.geometry?.attributes.color) continue;
           m.ignoreVertexColor = false;
           if (m.name === "Silver") silverFinish(m);
+          if (m.name === "Silver (Outline)") {
+            m.outlineWidthFactor = .00054;
+            if (node.name === "Parting_flick" || node.name === "Split_tip") {
+              m.outlineColorFactor.setHex(0x9c817c);
+              m.outlineWidthFactor = .00042;
+            }
+          }
         }
       });
+      softBrows(T, vrm);
       vrm.update(0);
     } catch (error) {
       throw new Error("银发模型载入失败，请检查模型文件并用新版 Edge 或 Chrome 打开。", {cause: error});

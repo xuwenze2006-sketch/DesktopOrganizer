@@ -43,6 +43,49 @@ class Sculpt:
         self.avatar = avatar
         self.layers = []
 
+    def _fringe_shadow(self):
+        """Soft cast shadows from the bangs, baked in head space.
+
+        Use a light just above the forehead. Project only the near layers,
+        so changing the pose of a long tail cannot darken the face. Sample
+        between rings to cover wide triangles on the sparse hair meshes.
+        """
+        def project(p):
+            x,y,z = p.T
+            return np.rint(x+.14*z+200).astype(int),np.rint(y-.31*z).astype(int),z
+
+        depth = np.full((384,416),-np.inf)
+        v = np.arange(0,1,.125)[:,None,None,None]
+        for points,_,_,mesh,shape in self.layers:
+            if mesh['name'] in ('Porcelain','Hair crown','Sidelock') or mesh['name'].startswith('Back'):
+                continue
+            rings = points.reshape(*shape,3)
+            # Bilinear subdivision to approximately one sample per mm.
+            for u in np.arange(0,1,.2):
+                strip = (1-u)*rings[:,:-1]+u*rings[:,1:]
+                samples = (1-v)*strip[:-1]+v*strip[1:]
+                x,y,z = project(samples.reshape(-1,3))
+                keep = (x>=0)&(x<depth.shape[1])&(y>=0)&(y<depth.shape[0])&(z>40)
+                np.maximum.at(depth,(y[keep],x[keep]),z[keep])
+
+        def shadow(points):
+            x,y,z = project(points)
+            active = (x>=8)&(x<depth.shape[1]-8)&(y>=8)&(y<depth.shape[0]-8)&(z>45)
+            x,y,z = x[active],y[active],z[active]
+            shade = np.zeros(len(points))
+            # A rounded penumbra with a darker inner line where layers meet.
+            accum = np.zeros(len(x))
+            weight = 0
+            for i in range(-6,7,2):
+                for j in range(-6,7,2):
+                    w = np.exp(-(i*i+j*j)/18)
+                    dz = depth[y+i,x+j]-z
+                    accum += w*np.clip((dz-2.4-.47*np.hypot(i,j))/4,0,1)
+                    weight += w
+            shade[active] = accum/weight
+            return shade
+        return shadow
+
     def finish(self):
         """Bake diffuse occlusion from neighbouring locks onto hair and skin.
 
@@ -70,6 +113,7 @@ class Sculpt:
             blocked += weight*np.clip((depth[cell]-d-4)/9,0,1)
             total += weight
         occlusion = np.clip(blocked/total-.025,0,1)
+        shadow = self._fringe_shadow()
         start = 0
         for points,_,colors,mesh,shape in self.layers:
             # Soften the sampled shadows on each surface separately. The
@@ -81,8 +125,11 @@ class Sculpt:
                 shade = (rows[:-2] + 2*shade + rows[2:])*.25
                 shade = (np.roll(shade,1,1) + 2*shade + np.roll(shade,-1,1))*.25
             shade = np.column_stack((shade,shade[:,0])).reshape(-1,1)
-            strength = [.11,.18,.20] if skin else [.28,.30,.29]
-            self.avatar.add(**mesh,colors=np.round(colors*(1-shade*strength),2))
+            strength = [.085,.135,.145] if skin else [.28,.30,.29]
+            colors = colors*(1-shade*strength)
+            cast = shadow(points)[:,None]
+            colors *= 1-cast*([.10,.23,.24] if skin else [.155,.165,.16])
+            self.avatar.add(**mesh,colors=np.round(colors,2))
             start += len(points)
 
     def surface(self, name, p, color, *, flip=False, poses=None, ink=False, normals=None, uv=None):
