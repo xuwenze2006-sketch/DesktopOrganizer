@@ -98,6 +98,30 @@ def check_details(doc, data):
                     bottom,top = (np.interp(xx[0],along,y) for y in rows[[0,-1],:,1])
                     assert bottom < root.min() and root.max() < top, (cue,stroke["name"])
                     assert np.ptp(points[xx == xx[-1]],axis=0).max() < 1e-6, (cue,stroke["name"])
+        if mesh["name"] == "Outer corner":
+            # No sliver of white below the ink, even with the eye wide open.
+            side = np.sign(posed(mesh,"")[0,0])
+            eye = {m["name"]:m for m in doc["meshes"] if m["name"] in {"Sclera","Upper lashes"}
+                   and posed(m,"")[0,0]*side > 0}
+            def grid_rows(part, cue):
+                points = posed(part,cue)
+                return points.reshape(-1,len(np.unique(points[:,0])),3)
+
+            for cue in ("","surprised","puzzled"):
+                rim = grid_rows(mesh,cue)
+                white = grid_rows(eye["Sclera"],cue)
+                liner = grid_rows(eye["Upper lashes"],cue)
+                x = np.abs(rim[0,:,0])
+                sx = np.abs(white[0,:,0])
+                assert np.all(rim[-1,:,1] >= rim[0,:,1]-1e-6), (side,cue)
+                mask = sx >= x[0]
+                edge = np.interp(sx[mask],x,rim[0,:,1])
+                assert np.all(white[0,mask,1] >= edge-1e-5), (side,cue)
+                # The corner and the white together must reach the liner.
+                samples = np.linspace(x[0],sx[-1],128)
+                cover = np.maximum(np.interp(samples,x,rim[-1,:,1]),
+                                   np.interp(samples,sx,white[-1,:,1]))
+                assert np.all(cover >= np.interp(samples,np.abs(liner[0,:,0]),liner[0,:,1])), (side,cue)
         if mesh["name"] in {"Honey iris","Sclera"}:
             # The painted lid shadow must extend over both eye surfaces.
             rgb = read(attrs["COLOR_0"], "<f4", 3)
