@@ -14,7 +14,8 @@
 | `docs/`、`docs/history/` | 当前说明与历史交付记录，保留历史 |
 | 根目录的项目文件、`App.xaml`、`App.xaml.cs` | WPF 项目入口，保留原位置 |
 | 根目录及测试项目中的 `bin/`、`obj/` | 常规编译输出与中间文件，可清理 |
-| `artifacts/build/` | 新增临时验证统一使用的独立构建目录；只清理其中的 `bin/`、`obj/` |
+| `artifacts/build/` | 独立构建复用此目录。默认只清理直属的 `bin/`、`obj/`，旧任务需单独点名 |
+| `artifacts/backup-index.csv` | 本地备份和交付归档的查询表，可重新生成 |
 | `artifacts/test-results/`、其他 `*-test-results/` | 测试结果和覆盖率证据，日常缓存清理保留；CI 会更新自己的 `test-results/` |
 | `artifacts/publish/`、`artifacts/` 根目录中的发布 ZIP 与 SHA-256 文件 | CI 发布产物；CI 会更新指定平台产物，日常缓存清理保留 |
 | `release/` | 本地发布及历史预览程序，可能正被使用，保留路径与内容 |
@@ -50,6 +51,23 @@
 `-BuildTask` 仅处理点名的任务，不连带清理常规缓存。任务名使用英文字母、数字、连字符或下划线，以字母或数字开头。每个目录只能包含 `bin` 和 `obj`，其中的项目目录须匹配本应用、测试项目或 WPF 临时项目，应用的还原记录须指向当前源码和任务输出。任一目标不符合条件就停止。此模式只支持移入回收站，禁止永久删除。若目录曾混放个人文件，应保留该目录。
 
 下一次构建会重新生成缓存。`-Apply` 默认移入回收站，文件仍占磁盘空间且可恢复；`-Apply -PermanentlyDelete` 直接删除缓存，无法从回收站恢复，报告大小为文件逻辑大小，实际释放量取决于磁盘分配。两种方式都不处理回收站已有内容。不要为了日常清理执行发布流程，也不要清空整个 `artifacts/` 或 `release/`。
+
+## 查找备份与恢复历史验证包
+
+在仓库根目录运行以下命令。第一条只读目录并返回记录，最后一条更新本地查询表。
+
+```powershell
+$entries = @(./scripts/get-backup-index.ps1 | Sort-Object FolderCreatedUtc -Descending)
+$entries | Format-Table Kind, Label, ProductVersion, ArchiveRevisionHint, HasUserData
+$entries | Export-Csv -LiteralPath artifacts/backup-index.csv -NoTypeInformation -Encoding UTF8
+```
+
+- `backups` 记录每份 `program/` 中的主 DLL，单文件版取 EXE。只判断同级 `userdata/` 是否存在，不进入其中。恢复时请保留整套备份。
+- `handoff` 和 `verification` 记录按提交号命名的 Windows x64 ZIP。验证目录还须有 `package-manifest.json`。脚本不跟随链接。
+- `Label` 为本地目录名，`ArchiveRevisionHint` 来自 ZIP 文件名。确认版本请优先看 `ProductVersion`，它来自程序版本资源或验证目录的 `version.json`，没有记录时留空。
+- `FolderCreatedUtc` 是本地目录创建时间。`FileModifiedUtc`、`Bytes` 和 `SHA256` 只对应 `HashFile` 指定的单个文件，不能据此判断两套用户数据相同。
+
+历史验证目录可以只保留原 ZIP、清单、版本和验证记录。若需要重新查看解包内容，先对照同目录的 `SHA256SUMS.txt` 核验 ZIP，再用 `Expand-Archive -LiteralPath <ZIP路径> -DestinationPath <全新目录>` 解压。按 `package-manifest.json` 核对相对路径、长度和 SHA-256，避免覆盖正在使用的 `release/` 或任何用户数据。
 
 ## 临时验证输出
 
