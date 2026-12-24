@@ -8,6 +8,83 @@ namespace DesktopOrganizer.Tests;
 public sealed class FolderPortalServiceTests
 {
     [TestMethod]
+    [DataRow(false)]
+    [DataRow(true)]
+    public void Read_EnumeratedMetadataOnlyNeedsPathQueriesForUnverifiedItems(bool vanished)
+    {
+        string root = CreateTestDirectory();
+        try
+        {
+            string file = Path.Combine(root, "sample.txt");
+            File.WriteAllText(file, "");
+            int lookups = 0;
+            int identities = 0;
+            var service = new FolderPortalService(ReadExpectedIdentity, Directory.Exists, null,
+                path => { lookups++; return File.GetAttributes(path); },
+                path => { lookups++; return File.GetLastWriteTimeUtc(path); },
+                (string path, out string id) =>
+                {
+                    identities++;
+                    id = "sample";
+                    if (vanished) File.Delete(path);
+                    return !vanished;
+                });
+            var result = service.Read(CreatePortal(root, "root-id"));
+            Assert.IsTrue(result.Success, result.ErrorMessage);
+            Assert.HasCount(vanished ? 0 : 1, result.Entries);
+            Assert.AreEqual(1, identities);
+            Assert.AreEqual(vanished ? 1 : 0, lookups);
+        }
+        finally
+        {
+            Directory.Delete(root, recursive: true);
+        }
+    }
+
+    [TestMethod]
+    public void Read_FiveHundredLocalEntries_PreservesMetadataAndIdentity()
+    {
+        string root = CreateTestDirectory();
+        try
+        {
+            string folder = Directory.CreateDirectory(Path.Combine(root, "child")).FullName;
+            string hidden = Path.Combine(root, "hidden.txt");
+            File.WriteAllText(hidden, "sample");
+            File.SetAttributes(hidden, FileAttributes.Hidden);
+            File.SetLastWriteTimeUtc(hidden, DateTime.UnixEpoch.AddDays(123));
+            for (int index = 2; index < FolderPortalService.MaximumEntryCount; index++)
+                File.WriteAllText(Path.Combine(root, $"item-{index}.txt"), "");
+
+            Assert.IsTrue(FileOperationIdentityGuard.TryCapture(root, out string identity));
+            var portal = CreatePortal(root, identity);
+            var service = new FolderPortalService();
+            var result = service.Read(portal);
+            Assert.IsTrue(result.Success, result.ErrorMessage);
+            var samples = new List<double>();
+            for (int attempt = 0; attempt < 5; attempt++)
+            {
+                long start = System.Diagnostics.Stopwatch.GetTimestamp();
+                result = service.Read(portal);
+                samples.Add(System.Diagnostics.Stopwatch.GetElapsedTime(start).TotalMilliseconds);
+                Assert.IsTrue(result.Success, result.ErrorMessage);
+                Assert.IsFalse(result.IsTruncated);
+                Assert.HasCount(FolderPortalService.MaximumEntryCount, result.Entries);
+                Assert.IsTrue(result.Entries.All(e => !string.IsNullOrWhiteSpace(e.Identity)));
+            }
+            Console.WriteLine($"Portal 500 median ms: {samples.Order().ElementAt(2):F2}, samples: {string.Join(", ", samples)}");
+            Assert.AreEqual(folder, result.Entries[0].FullPath);
+            Assert.IsTrue(result.Entries[0].CanNavigate);
+            var row = result.Entries.Single(e => e.FullPath == hidden);
+            Assert.AreEqual(File.GetLastWriteTimeUtc(hidden), row.LastWriteTimeUtc);
+            Assert.IsTrue(service.IsCurrentEntry(portal, row));
+        }
+        finally
+        {
+            Directory.Delete(root, recursive: true);
+        }
+    }
+
+    [TestMethod]
     [DataRow("missing")]
     [DataRow("parent-link")]
     [DataRow("file-link")]

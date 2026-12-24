@@ -1,3 +1,5 @@
+using System.IO.Enumeration;
+
 namespace DesktopOrganizer
 {
     /// <summary>只读文件夹入口的持久化配置。目录内容始终只存在于运行时内存中。</summary>
@@ -158,7 +160,8 @@ namespace DesktopOrganizer
         private readonly PortalIdentityReader _tryReadIdentity;
         private readonly PortalIdentityReader _tryReadEntryIdentity;
         private readonly Func<string, bool> _directoryExists;
-        private readonly Func<string, IEnumerable<string>> _enumerateTopLevelEntries;
+        private readonly record struct ListedEntry(string Path, FileAttributes? Attributes = null, DateTime LastWriteTimeUtc = default);
+        private readonly Func<string, IEnumerable<ListedEntry>> _enumerateTopLevelEntries;
         private readonly Func<string, FileAttributes> _getAttributes;
         private readonly Func<string, DateTime> _getLastWriteTimeUtc;
 
@@ -166,10 +169,7 @@ namespace DesktopOrganizer
             : this(
                 FileOperationIdentityGuard.TryCapture,
                 Directory.Exists,
-                path => Directory.EnumerateFileSystemEntries(
-                    path,
-                    "*",
-                    SearchOption.TopDirectoryOnly),
+                enumerateTopLevelEntries: null,
                 File.GetAttributes,
                 File.GetLastWriteTimeUtc,
                 TryReadEntryIdentity)
@@ -179,7 +179,7 @@ namespace DesktopOrganizer
         internal FolderPortalService(
             PortalIdentityReader tryReadIdentity,
             Func<string, bool> directoryExists,
-            Func<string, IEnumerable<string>> enumerateTopLevelEntries,
+            Func<string, IEnumerable<string>>? enumerateTopLevelEntries,
             Func<string, FileAttributes> getAttributes,
             Func<string, DateTime> getLastWriteTimeUtc,
             PortalIdentityReader? tryReadEntryIdentity = null)
@@ -187,12 +187,20 @@ namespace DesktopOrganizer
             _tryReadIdentity = tryReadIdentity ?? throw new ArgumentNullException(nameof(tryReadIdentity));
             _tryReadEntryIdentity = tryReadEntryIdentity ?? _tryReadIdentity;
             _directoryExists = directoryExists ?? throw new ArgumentNullException(nameof(directoryExists));
-            _enumerateTopLevelEntries = enumerateTopLevelEntries ??
-                throw new ArgumentNullException(nameof(enumerateTopLevelEntries));
+            _enumerateTopLevelEntries = enumerateTopLevelEntries == null
+                ? EnumerateWithMetadata
+                : path => enumerateTopLevelEntries(path).Select(item => new ListedEntry(item));
             _getAttributes = getAttributes ?? throw new ArgumentNullException(nameof(getAttributes));
             _getLastWriteTimeUtc = getLastWriteTimeUtc ??
                 throw new ArgumentNullException(nameof(getLastWriteTimeUtc));
         }
+
+        // Windows 顶层枚举已返回属性和时间。保持原有隐藏项、系统项和访问失败语义。
+        private static IEnumerable<ListedEntry> EnumerateWithMetadata(string directory) =>
+            new FileSystemEnumerable<ListedEntry>(directory,
+                static (ref FileSystemEntry item) =>
+                    new ListedEntry(item.ToFullPath(), item.Attributes, item.LastWriteTimeUtc.UtcDateTime),
+                new EnumerationOptions { AttributesToSkip = 0, IgnoreInaccessible = false });
 
         // 列表展示的是链接本身。读取其身份时不沿链接打开外部目标。
         private static bool TryReadEntryIdentity(string path, out string identity)
@@ -302,7 +310,7 @@ namespace DesktopOrganizer
             {
                 var entries = new List<PortalDirectoryEntry>(MaximumEntryCount);
                 bool isTruncated = false;
-                using IEnumerator<string> enumerator = _enumerateTopLevelEntries(currentPath).GetEnumerator();
+                using var enumerator = _enumerateTopLevelEntries(currentPath).GetEnumerator();
                 while (true)
                 {
                     // MoveNext 可能在慢目录上等待，即使最后没有返回条目也要检查取消。
@@ -316,21 +324,36 @@ namespace DesktopOrganizer
                         break;
                     }
 
-                    string rawPath = enumerator.Current;
-                    string fullPath = Path.GetFullPath(rawPath);
+                    var listed = enumerator.Current;
+                    string fullPath = Path.GetFullPath(listed.Path);
                     if (!IsDirectChild(currentPath, fullPath) ||
                         !IsPathWithinRoot(rootPath, fullPath))
                     {
                         throw new InvalidDataException("Portal 枚举器返回了指定目录之外的项目。");
                     }
 
+                    string? identity = null;
                     FileAttributes attributes;
                     DateTime lastWriteTimeUtc;
                     try
                     {
-                        attributes = _getAttributes(fullPath);
-                        cancellationToken.ThrowIfCancellationRequested();
-                        lastWriteTimeUtc = _getLastWriteTimeUtc(fullPath);
+                        if (listed.Attributes is { } cached && _tryReadEntryIdentity(fullPath, out string id))
+                        {
+                            attributes = cached;
+                            lastWriteTimeUtc = listed.LastWriteTimeUtc;
+                            identity = id;
+                        }
+                        else
+                        {
+                            // 仅路径的枚举源或无法确认身份的项仍需检查是否消失、权限变化。
+                            cancellationToken.ThrowIfCancellationRequested();
+                            attributes = _getAttributes(fullPath);
+                            cancellationToken.ThrowIfCancellationRequested();
+                            lastWriteTimeUtc = _getLastWriteTimeUtc(fullPath);
+                            cancellationToken.ThrowIfCancellationRequested();
+                            if (listed.Attributes == null && _tryReadEntryIdentity(fullPath, out id))
+                                identity = id;
+                        }
                     }
                     catch (Exception exception) when (exception is FileNotFoundException or DirectoryNotFoundException)
                     {
@@ -350,7 +373,6 @@ namespace DesktopOrganizer
                     }
 
                     cancellationToken.ThrowIfCancellationRequested();
-                    string? identity = _tryReadEntryIdentity(fullPath, out string id) ? id : null;
                     entries.Add(new PortalDirectoryEntry(
                         itemName,
                         fullPath,
