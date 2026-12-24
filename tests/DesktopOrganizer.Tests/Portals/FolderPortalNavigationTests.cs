@@ -164,6 +164,83 @@ public sealed class FolderPortalNavigationTests
     }
 
     [STATestMethod]
+    [DataRow(false)]
+    [DataRow(true)]
+    public void LateRead_AfterNewSuccessCannotReplaceListSelectionOrHistory(bool failOld)
+    {
+        using var fixture = new Fixture();
+        fixture.Read("");
+        fixture.Select("B");
+        fixture.FailRead = failOld;
+        Action finishA = fixture.HoldCompletion("A");
+        fixture.FailRead = false;
+        fixture.Read("B");
+        ListBox current = fixture.List;
+
+        finishA();
+
+        Assert.AreSame(current, fixture.List);
+        Assert.AreEqual("B", fixture.Portal.CurrentRelativePath);
+        Assert.IsTrue(fixture.Button("FolderPortalBackButton").IsEnabled);
+        fixture.Click("FolderPortalBackButton");
+        Assert.AreEqual("", fixture.Portal.CurrentRelativePath);
+        Assert.AreEqual(fixture.PathOf("B"), fixture.SelectedPath);
+        fixture.Click("FolderPortalForwardButton");
+        Assert.AreEqual("B", fixture.Portal.CurrentRelativePath);
+    }
+
+    [STATestMethod]
+    public void OldCompletion_CannotFinishANewerRequestOrChangeItsSelection()
+    {
+        using var fixture = new Fixture();
+        fixture.Read("");
+        fixture.Read("A");
+        fixture.Select(@"A\one.txt");
+        Action old = fixture.HoldCompletion("");
+        Action current = fixture.HoldCompletion("A");
+        fixture.Select(@"A\two.txt");
+
+        old();
+        Assert.IsTrue(fixture.IsLoading);
+        Assert.IsFalse(fixture.Button("FolderPortalBackButton").IsEnabled);
+        Assert.AreEqual("A", fixture.Portal.CurrentRelativePath);
+        current();
+
+        Assert.IsFalse(fixture.IsLoading);
+        Assert.AreEqual(fixture.PathOf(@"A\two.txt"), fixture.SelectedPath);
+        Assert.IsTrue(fixture.Button("FolderPortalBackButton").IsEnabled);
+    }
+
+    [STATestMethod]
+    [DataRow("workspace")]
+    [DataRow("lifetime")]
+    [DataRow("root")]
+    public void CompletedRead_InvalidatedBeforeUiCallbackCannotCommit(string invalidate)
+    {
+        using var fixture = new Fixture();
+        fixture.Read("");
+        fixture.Select("B");
+        Action finish = fixture.HoldCompletion("A");
+        if (invalidate == "workspace")
+        {
+            fixture.Invoke("CancelAllPortalReads", true);
+            fixture.Read("");
+        }
+        else if (invalidate == "lifetime")
+            fixture.Field<CancellationTokenSource>("_lifetimeCts").Cancel();
+        else
+            fixture.Portal.RootIdentity = "replacement";
+        ListBox visible = fixture.List;
+
+        finish();
+
+        Assert.IsFalse(fixture.IsLoading);
+        Assert.AreEqual("", fixture.Portal.CurrentRelativePath);
+        Assert.AreSame(visible, fixture.List);
+        Assert.IsFalse(fixture.Button("FolderPortalBackButton").IsEnabled);
+    }
+
+    [STATestMethod]
     public void SelectionChangedDuringBack_IsRememberedForForward()
     {
         using var fixture = new Fixture();
@@ -404,6 +481,17 @@ public sealed class FolderPortalNavigationTests
             MainWindow.ResolveFolderPortalKeyboardKey(Key.System, key), modifiers, repeat));
     }
 
+    // 只截留一次已完成的后台读取。测试在原 STA 线程上决定何时执行 UI 回调。
+    private sealed class HeldCompletion : SynchronizationContext
+    {
+        private readonly TaskCompletionSource<Action> _posted = new(TaskCreationOptions.RunContinuationsAsynchronously);
+
+        public override void Post(SendOrPostCallback callback, object? state) =>
+            _posted.SetResult(() => callback(state));
+
+        public Action WaitForPost() => _posted.Task.WaitAsync(TimeSpan.FromSeconds(10)).GetAwaiter().GetResult();
+    }
+
     private sealed class Fixture : IDisposable
     {
         private const BindingFlags PrivateInstance = BindingFlags.Instance | BindingFlags.NonPublic;
@@ -414,6 +502,7 @@ public sealed class FolderPortalNavigationTests
         public FolderPortalInfo Portal { get; }
         public bool FailRead { get; set; }
         private object State => Field<IDictionary>("_folderPortalRuntimeStates")[Portal.Id]!;
+        public bool IsLoading => (bool)State.GetType().GetProperty("IsLoading")!.GetValue(State)!;
         public ListBox List => (ListBox)State.GetType().GetProperty("CurrentList")!.GetValue(State)!;
         public string? SelectedPath => ((List.SelectedItem as FrameworkElement)?.Tag as PortalDirectoryEntry)?.FullPath;
         public FrameworkElement Visual => (FrameworkElement)Field<IDictionary>("_folderPortalVisuals")[Portal.Id]!;
@@ -464,6 +553,29 @@ public sealed class FolderPortalNavigationTests
         public void Select(string relative) => List.SelectedItem = List.Items.Cast<FrameworkElement>()
             .First(item => (item.Tag as PortalDirectoryEntry)?.FullPath == PathOf(relative));
 
+        public Action HoldCompletion(string relative)
+        {
+            SynchronizationContext? previous = SynchronizationContext.Current;
+            var context = new HeldCompletion();
+            using var gate = new ManualResetEventSlim(false);
+            _readGate = gate;
+            _readEntered.Reset();
+            try
+            {
+                SynchronizationContext.SetSynchronizationContext(context);
+                Invoke("QueueFolderPortalRead", Portal, relative, null);
+                WaitForReadStarted();
+                gate.Set();
+                return context.WaitForPost();
+            }
+            finally
+            {
+                gate.Set();
+                _readGate = null;
+                SynchronizationContext.SetSynchronizationContext(previous);
+            }
+        }
+
         public void CompleteRead(Action startRead, Action? afterQueued = null)
         {
             SynchronizationContext? previous = SynchronizationContext.Current;
@@ -477,8 +589,7 @@ public sealed class FolderPortalNavigationTests
                 finally
                 {
                     _readGate?.Set();
-                    PumpUntil(() => Field<IDictionary>("_folderPortalReadCts").Count == 0 &&
-                        !(bool)State.GetType().GetProperty("IsLoading")!.GetValue(State)!);
+                    PumpUntil(() => !IsLoading);
                 }
             }
             finally
@@ -514,7 +625,7 @@ public sealed class FolderPortalNavigationTests
             Set("_isClosing", true);
             Field<CancellationTokenSource>("_lifetimeCts").Cancel();
             Field<FolderPortalWatcherCoordinator>("_folderPortalWatcherCoordinator").Dispose();
-            PumpUntil(() => Field<IDictionary>("_folderPortalReadCts").Count == 0);
+            PumpUntil(() => State == null || !IsLoading);
             Field<DispatcherTimer>("_layoutSaveTimer").Stop();
             Field<FileOperationService>("_fileOperationService").Dispose();
             Field<ShellIconLoadService>("_shellIconLoadService").Dispose();

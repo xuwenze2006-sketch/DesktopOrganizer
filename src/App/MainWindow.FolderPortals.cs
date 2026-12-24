@@ -12,10 +12,6 @@ namespace DesktopOrganizer
             new(StringComparer.OrdinalIgnoreCase);
         private readonly Dictionary<string, FolderPortalRuntimeState> _folderPortalRuntimeStates =
             new(StringComparer.OrdinalIgnoreCase);
-        private readonly Dictionary<string, CancellationTokenSource> _folderPortalReadCts =
-            new(StringComparer.OrdinalIgnoreCase);
-        private readonly HashSet<string> _folderPortalRefreshAfterRead =
-            new(StringComparer.OrdinalIgnoreCase);
         private readonly FolderPortalWatcherCoordinator _folderPortalWatcherCoordinator;
 
         private FolderPortalInfo? _draggedFolderPortal;
@@ -30,8 +26,8 @@ namespace DesktopOrganizer
         private sealed class FolderPortalRuntimeState
         {
             public string RootSignature { get; set; } = string.Empty;
-            public int Generation { get; set; }
-            public bool IsLoading { get; set; }
+            public FolderPortalReadSession Reads { get; } = new();
+            public bool IsLoading => Reads.IsLoading;
             public bool IsStale { get; set; }
             public string? ErrorMessage { get; set; }
             public PortalReadResult? LastSuccessfulResult { get; set; }
@@ -70,9 +66,8 @@ namespace DesktopOrganizer
                         rootSignature,
                         StringComparison.Ordinal))
                 {
-                    CancelFolderPortalRead(portal.Id);
+                    previousState.Reads.Cancel();
                     _folderPortalWatcherCoordinator.Unbind(portal.Id);
-                    _folderPortalRefreshAfterRead.Remove(portal.Id);
                     _folderPortalRuntimeStates.Remove(portal.Id);
                 }
 
@@ -720,11 +715,8 @@ namespace DesktopOrganizer
             string? preferredSelectionPath,
             FolderPortalNavigationHistory.Visit? historyTarget)
         {
-            if (!IsCurrentFolderPortal(portal)) return;
-
-            CancelFolderPortalRead(portal.Id);
+            if (!IsCurrentFolderPortal(portal) || _lifetimeCts.IsCancellationRequested) return;
             _folderPortalWatcherCoordinator.CancelPending(portal.Id);
-            _folderPortalRefreshAfterRead.Remove(portal.Id);
             if (!_folderPortalRuntimeStates.TryGetValue(
                     portal.Id,
                     out FolderPortalRuntimeState? state))
@@ -751,72 +743,40 @@ namespace DesktopOrganizer
                         : requestedPath;
             }
 
-            int generation = ++state.Generation;
-            state.IsLoading = true;
             state.ErrorMessage = null;
             state.VisualRevision++;
-
-            var snapshot = FolderPortalLayoutPolicy.Clone(portal);
-            snapshot.CurrentRelativePath = requestedPath;
-            var cts = CancellationTokenSource.CreateLinkedTokenSource(_lifetimeCts.Token);
-            _folderPortalReadCts[portal.Id] = cts;
-            RefreshFolderPortalVisual(portal);
-            _ = ReadFolderPortalAsync(portal, snapshot, state, generation, cts, historyTarget);
+            _ = ObserveFolderPortalReadAsync(state.Reads.ReadAsync(
+                _folderPortalService, portal, requestedPath, _lifetimeCts.Token,
+                () => RefreshFolderPortalVisual(portal),
+                (result, refresh) => CompleteFolderPortalRead(portal, state, historyTarget, result, refresh)));
         }
 
-        private async Task ReadFolderPortalAsync(
-            FolderPortalInfo portal,
-            FolderPortalInfo snapshot,
-            FolderPortalRuntimeState state,
-            int generation,
-            CancellationTokenSource cts,
-            FolderPortalNavigationHistory.Visit? historyTarget)
+        private async Task ObserveFolderPortalReadAsync(Task read)
         {
-            PortalReadResult result;
             try
             {
-                result = await Task.Run(
-                    () => _folderPortalService.Read(snapshot, cts.Token),
-                    cts.Token);
+                await read.ConfigureAwait(false);
             }
-            catch (OperationCanceledException) when (cts.IsCancellationRequested)
+            catch (Exception error)
             {
-                return;
+                // 目录读取错误已由会话转换为可重试的结果。另行记录界面回调异常。
+                _diagnostics.Log($"ERROR operation=folder-portal-ui, type={error.GetType().Name}, message={error.Message}");
             }
-            catch (Exception exception)
-            {
-                result = new PortalReadResult(
-                    Success: false,
-                    RootPath: snapshot.RootPath,
-                    CurrentPath: string.Empty,
-                    CurrentRelativePath: snapshot.CurrentRelativePath,
-                    Entries: Array.Empty<PortalDirectoryEntry>(),
-                    IsTruncated: false,
-                    ErrorMessage: exception.Message);
-            }
-            finally
-            {
-                if (_folderPortalReadCts.TryGetValue(
-                        portal.Id,
-                        out CancellationTokenSource? currentCts) &&
-                    ReferenceEquals(currentCts, cts))
-                {
-                    _folderPortalReadCts.Remove(portal.Id);
-                }
-                cts.Dispose();
-            }
+        }
 
-            if (!_folderPortalRuntimeStates.TryGetValue(portal.Id, out FolderPortalRuntimeState? currentState) ||
-                !ReferenceEquals(currentState, state) ||
-                currentState.Generation != generation ||
-                !IsCurrentFolderPortal(portal))
-            {
+        private void CompleteFolderPortalRead(
+            FolderPortalInfo portal,
+            FolderPortalRuntimeState state,
+            FolderPortalNavigationHistory.Visit? historyTarget,
+            PortalReadResult result,
+            bool refreshAfterRead)
+        {
+            if (!IsCurrentFolderPortal(portal) ||
+                !_folderPortalRuntimeStates.TryGetValue(portal.Id, out var current) ||
+                !ReferenceEquals(current, state))
                 return;
-            }
 
-            bool refreshAfterRead = _folderPortalRefreshAfterRead.Remove(portal.Id);
             bool refreshAfterWatcherBind = false;
-            state.IsLoading = false;
             if (result.Success)
             {
                 RememberFolderPortalVisitSelection(state);
@@ -1330,11 +1290,6 @@ namespace DesktopOrganizer
             bool cancelRead,
             bool removeRuntimeState)
         {
-            if (cancelRead)
-            {
-                CancelFolderPortalRead(portalId);
-            }
-
             if (_folderPortalVisuals.Remove(portalId, out FrameworkElement? visual) &&
                 IconCanvas.Children.Contains(visual))
             {
@@ -1345,22 +1300,13 @@ namespace DesktopOrganizer
                     portalId,
                     out FolderPortalRuntimeState? state))
             {
+                if (cancelRead) state.Reads.Cancel();
                 state.CurrentList = null;
             }
             if (removeRuntimeState)
             {
                 _folderPortalWatcherCoordinator.Unbind(portalId);
-                _folderPortalRefreshAfterRead.Remove(portalId);
                 _folderPortalRuntimeStates.Remove(portalId);
-            }
-        }
-
-        private void CancelFolderPortalRead(string portalId)
-        {
-            if (_folderPortalReadCts.Remove(portalId, out CancellationTokenSource? cts))
-            {
-                cts.Cancel();
-                cts.Dispose();
             }
         }
 
@@ -1370,13 +1316,8 @@ namespace DesktopOrganizer
         private void CancelAllPortalReads(bool clearRuntimeState = true)
         {
             _folderPortalWatcherCoordinator.UnbindAll();
-            _folderPortalRefreshAfterRead.Clear();
-            foreach (CancellationTokenSource cts in _folderPortalReadCts.Values.ToList())
-            {
-                cts.Cancel();
-                cts.Dispose();
-            }
-            _folderPortalReadCts.Clear();
+            foreach (var state in _folderPortalRuntimeStates.Values)
+                state.Reads.Cancel();
             if (clearRuntimeState)
             {
                 _folderPortalRuntimeStates.Clear();
@@ -1411,9 +1352,8 @@ namespace DesktopOrganizer
                     if (_folderPortalRuntimeStates.TryGetValue(
                             portalId,
                             out FolderPortalRuntimeState? state) &&
-                        state.IsLoading)
+                        state.Reads.DeferRefresh())
                     {
-                        _folderPortalRefreshAfterRead.Add(portalId);
                         return;
                     }
                     QueueFolderPortalRead(portal, portal.CurrentRelativePath);
@@ -1424,7 +1364,8 @@ namespace DesktopOrganizer
         private void StopFolderPortalWatchers()
         {
             _folderPortalWatcherCoordinator.UnbindAll();
-            _folderPortalRefreshAfterRead.Clear();
+            foreach (var state in _folderPortalRuntimeStates.Values)
+                state.Reads.ClearRefresh();
         }
 
         private void ResumeFolderPortalWatchers()
@@ -1445,11 +1386,7 @@ namespace DesktopOrganizer
                         _folderPortalWatcherCoordinator.TryBind(portal.Id, result.CurrentPath);
                     }
 
-                    if (state.IsLoading)
-                    {
-                        _folderPortalRefreshAfterRead.Add(portal.Id);
-                        continue;
-                    }
+                    if (state.Reads.DeferRefresh()) continue;
                 }
 
                 QueueFolderPortalRead(portal, portal.CurrentRelativePath);

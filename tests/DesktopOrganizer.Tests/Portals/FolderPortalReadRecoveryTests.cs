@@ -253,6 +253,7 @@ public sealed class FolderPortalReadRecoveryTests
         public FolderPortalWatcherCoordinator Coordinator { get; }
         public int ReadCount => Volatile.Read(ref _readCount);
         private object State => Field<IDictionary>("_folderPortalRuntimeStates")[Portal.Id]!;
+        private bool IsLoading => (bool)State.GetType().GetProperty("IsLoading")!.GetValue(State)!;
         public PortalReadResult Result => (PortalReadResult)State.GetType().GetProperty("LastSuccessfulResult")!.GetValue(State)!;
         public bool IsStale => (bool)State.GetType().GetProperty("IsStale")!.GetValue(State)!;
         public ListBox List => (ListBox)State.GetType().GetProperty("CurrentList")!.GetValue(State)!;
@@ -330,8 +331,7 @@ public sealed class FolderPortalReadRecoveryTests
                 finally
                 {
                     _readGate?.Set();
-                    PumpUntil(() => Field<IDictionary>("_folderPortalReadCts").Count == 0 &&
-                        !(bool)State.GetType().GetProperty("IsLoading")!.GetValue(State)!);
+                    PumpUntil(() => !IsLoading);
                 }
             }
             finally
@@ -360,7 +360,7 @@ public sealed class FolderPortalReadRecoveryTests
             Set("_isClosing", true);
             Field<CancellationTokenSource>("_lifetimeCts").Cancel();
             Coordinator.Dispose();
-            PumpUntil(() => Field<IDictionary>("_folderPortalReadCts").Count == 0);
+            PumpUntil(() => State == null || !IsLoading);
             Field<DispatcherTimer>("_layoutSaveTimer").Stop();
             Field<FileOperationService>("_fileOperationService").Dispose();
             Field<ShellIconLoadService>("_shellIconLoadService").Dispose();
