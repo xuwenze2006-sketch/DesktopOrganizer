@@ -271,6 +271,89 @@ public sealed class FileOperationJournalTests
     }
 
     [TestMethod]
+    [DataRow(1, 0)]
+    [DataRow(2, 0)]
+    [DataRow(3, 1)]
+    public void Coordinator_ThrowingStorePreservesActualExecution(int failOn, int expectedCalls)
+    {
+        var journal = new FileOperationJournalData();
+        var entry = NewEntry();
+        int calls = 0;
+        var coordinator = new FileOperationWriteAheadCoordinator(new ThrowingStore(failOn));
+
+        var result = coordinator.Dispatch(journal, entry, () =>
+        {
+            calls++;
+            return FileOperationExecutionOutcome.Success();
+        });
+
+        Assert.AreEqual(expectedCalls, calls);
+        Assert.AreEqual(expectedCalls == 1, result.Executed);
+        Assert.IsFalse(result.JournalPersisted);
+        StringAssert.Contains(result.ErrorMessage, "模拟写入异常");
+        Assert.HasCount(failOn == 1 ? 0 : 1, journal.Entries);
+        Assert.AreEqual(failOn == 3 ? FileOperationJournalState.Succeeded : FileOperationJournalState.Queued, entry.State);
+        Assert.AreEqual(failOn == 3, entry.StartedUtc.HasValue);
+    }
+
+    private sealed class ThrowingStore(int failOn) : IFileOperationJournalStore
+    {
+        private int _writes;
+        public FileOperationJournalLoadResult Load() => throw new NotSupportedException();
+        public bool TrySave(FileOperationJournalData journal, out string? errorMessage)
+        {
+            if (++_writes == failOn) throw new IOException("模拟写入异常");
+            errorMessage = null;
+            return true;
+        }
+    }
+
+    [TestMethod]
+    public void Coordinator_ProtectionDuringRunningPublicationBlocksExecution()
+    {
+        bool blocked = false;
+        var journal = new FileOperationJournalData();
+        var entry = NewEntry();
+        var coordinator = new FileOperationWriteAheadCoordinator(new CapturingStore(),
+            afterPersisted: data => blocked = data.Entries.Single().State == FileOperationJournalState.Running);
+        Assert.IsTrue(coordinator.TryQueue(journal, [entry], out _));
+        int calls = 0;
+        var result = coordinator.DispatchQueued(journal, entry, () =>
+        {
+            calls++;
+            return FileOperationExecutionOutcome.Success();
+        }, () => !blocked);
+
+        Assert.AreEqual(0, calls);
+        Assert.IsFalse(result.Executed);
+        Assert.IsTrue(result.JournalPersisted);
+        Assert.AreEqual(FileOperationJournalState.Running, entry.State);
+        StringAssert.Contains(result.ErrorMessage, "保护");
+    }
+
+    [TestMethod]
+    [DataRow(1)]
+    [DataRow(2)]
+    [DataRow(3)]
+    public void Coordinator_ReportsWriteFailureBeforeUnlockingJournal(int failOn)
+    {
+        var gate = new object();
+        int blocked = 0;
+        var coordinator = new FileOperationWriteAheadCoordinator(new CapturingStore(failOn),
+            journalGate: gate, onWriteFailed: message =>
+            {
+                Assert.IsTrue(Monitor.IsEntered(gate));
+                StringAssert.Contains(message, "expected save failure");
+                blocked++;
+            });
+        var result = coordinator.Dispatch(new(), NewEntry(), () => FileOperationExecutionOutcome.Success());
+
+        Assert.AreEqual(1, blocked);
+        Assert.IsFalse(result.JournalPersisted);
+        Assert.AreEqual(failOn == 3, result.Executed);
+    }
+
+    [TestMethod]
     public void Coordinator_RunningPersistenceFailureNeverInvokesOperation()
     {
         var store = new CapturingStore(failSaveNumber: 2);

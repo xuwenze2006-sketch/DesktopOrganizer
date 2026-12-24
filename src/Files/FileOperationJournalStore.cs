@@ -108,7 +108,13 @@ namespace DesktopOrganizer
                     return false;
                 }
 
-                long nextGeneration = checked(_loadedGeneration + 1);
+                if (_loadedGeneration == long.MaxValue)
+                {
+                    errorMessage = "操作账本已达到最大保存代次，无法继续写入。";
+                    return false;
+                }
+
+                long nextGeneration = _loadedGeneration + 1;
                 string json;
                 long originalGeneration = journal.SaveGeneration;
                 try

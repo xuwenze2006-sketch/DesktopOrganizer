@@ -214,17 +214,20 @@ namespace DesktopOrganizer
         private readonly IFileOperationJournalStore _store;
         private readonly Func<DateTime> _utcNow;
         private readonly Action<FileOperationJournalData>? _afterPersisted;
+        private readonly Action<string>? _onWriteFailed;
         private readonly object _journalGate;
 
         public FileOperationWriteAheadCoordinator(
             IFileOperationJournalStore store,
             Func<DateTime>? utcNow = null,
             Action<FileOperationJournalData>? afterPersisted = null,
-            object? journalGate = null)
+            object? journalGate = null,
+            Action<string>? onWriteFailed = null)
         {
             _store = store ?? throw new ArgumentNullException(nameof(store));
             _utcNow = utcNow ?? (() => DateTime.UtcNow);
             _afterPersisted = afterPersisted;
+            _onWriteFailed = onWriteFailed;
             _journalGate = journalGate ?? new object();
         }
 
@@ -361,6 +364,10 @@ namespace DesktopOrganizer
                         Entry: entry,
                         ErrorMessage: runningError ?? "Running 状态未能落盘。");
                 }
+
+                // 发布 Running 快照本身可能触发保护。不得再调用文件委托或回退已落盘的状态。
+                if (canStart != null && !canStart())
+                    return new(false, true, entry, "账本进入保护状态，文件操作未执行。");
             }
 
             FileOperationExecutionOutcome outcome;
@@ -414,8 +421,20 @@ namespace DesktopOrganizer
             FileOperationJournalData journal,
             out string? errorMessage)
         {
-            if (!_store.TrySave(journal, out errorMessage))
+            bool saved;
+            try
             {
+                saved = _store.TrySave(journal, out errorMessage);
+            }
+            catch (Exception error)
+            {
+                errorMessage = $"操作账本写入异常：{error.Message}";
+                saved = false;
+            }
+            if (!saved)
+            {
+                // 与其他入队请求共用同一把锁。保护必须在锁释放之前生效。
+                _onWriteFailed?.Invoke(errorMessage ?? "操作账本写入失败。");
                 return false;
             }
 

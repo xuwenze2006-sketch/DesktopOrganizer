@@ -149,6 +149,12 @@ namespace DesktopOrganizer
                 _ = Dispatcher.BeginInvoke(new Action(UpdateUndoFileMoveButton));
         }
 
+        private FileOperationWriteAheadCoordinator CreateJournalCoordinator() => new(
+            _fileOperationJournalStore,
+            afterPersisted: _ => PublishFileOperationJournalSnapshot(),
+            journalGate: _fileOperationJournalGate,
+            onWriteFailed: ProtectFileOperationJournal);
+
         private FileOperationDispatchResult DispatchJournaledOperation(
             FileOperationJournalEntry entry,
             Func<FileOperationExecutionOutcome> operation)
@@ -162,21 +168,8 @@ namespace DesktopOrganizer
                     ErrorMessage: _fileOperationJournalError ?? "操作账本处于保护状态。");
             }
 
-            var coordinator = new FileOperationWriteAheadCoordinator(
-                _fileOperationJournalStore,
-                afterPersisted: _ => PublishFileOperationJournalSnapshot(),
-                journalGate: _fileOperationJournalGate);
-            FileOperationDispatchResult result = coordinator.DispatchQueued(
-                _fileOperationJournal,
-                entry,
-                operation,
-                canStart: () => !_fileOperationJournalProtected);
-            if (!result.JournalPersisted)
-            {
-                ProtectFileOperationJournal(
-                    result.ErrorMessage ?? "操作账本写入失败。");
-            }
-            return result;
+            return CreateJournalCoordinator().DispatchQueued(
+                _fileOperationJournal, entry, operation, canStart: () => !_fileOperationJournalProtected);
         }
 
         private bool TryPersistQueuedJournalEntries(
@@ -192,20 +185,13 @@ namespace DesktopOrganizer
                     return false;
                 }
 
-                var coordinator = new FileOperationWriteAheadCoordinator(
-                    _fileOperationJournalStore,
-                    afterPersisted: _ => PublishFileOperationJournalSnapshot(),
-                    journalGate: _fileOperationJournalGate);
-                if (coordinator.TryQueue(
-                        _fileOperationJournal,
-                        entries,
-                        out string? queueError))
-                {
+                bool queued = CreateJournalCoordinator().TryQueue(_fileOperationJournal, entries, out string? queueError);
+                if (queued && !_fileOperationJournalProtected)
                     return true;
-                }
 
-                errorMessage = queueError ?? "Queued 状态未能落盘。";
-                ProtectFileOperationJournal(errorMessage);
+                errorMessage = _fileOperationJournalError ?? queueError ?? "Queued 状态未能落盘。";
+                if (!_fileOperationJournalProtected)
+                    ProtectFileOperationJournal(errorMessage);
                 return false;
             }
         }
