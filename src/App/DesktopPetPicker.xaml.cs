@@ -221,6 +221,8 @@ namespace DesktopOrganizer
             IntroText.Visibility = compact ? Visibility.Collapsed : Visibility.Visible;
             DesktopStatus.Visibility = !compact && HasUnappliedChanges ? Visibility.Visible : Visibility.Collapsed;
             NarrowNavigation.Visibility = wide ? Visibility.Collapsed : Visibility.Visible;
+            // When the heading is hidden, the outer inset already separates the tabs from the top edge.
+            NarrowNavigation.Margin = new Thickness(0, compact ? 0 : 8, 0, 0);
             bool preview = wide || PreviewView.IsChecked == true;
             LibraryPanel.Visibility = wide || !preview ? Visibility.Visible : Visibility.Collapsed;
             CompositionPanel.Visibility = preview ? Visibility.Visible : Visibility.Collapsed;
