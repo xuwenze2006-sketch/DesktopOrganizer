@@ -143,6 +143,10 @@ namespace DesktopOrganizer
                 _fileOperationJournalProtected = true;
                 _diagnostics.Log($"JOURNAL protected error={_fileOperationJournalError}");
             }
+            if (Dispatcher.CheckAccess())
+                UpdateUndoFileMoveButton();
+            else if (!Dispatcher.HasShutdownStarted)
+                _ = Dispatcher.BeginInvoke(new Action(UpdateUndoFileMoveButton));
         }
 
         private FileOperationDispatchResult DispatchJournaledOperation(
@@ -351,21 +355,15 @@ namespace DesktopOrganizer
                 ? null
                 : new FileOperationPositionSnapshot { X = position.X, Y = position.Y };
 
+        private FileMoveUndoAvailability CurrentUndoAvailability => new(
+            _fileMoveHistory, HasPendingFileOperations,
+            _fileOperationJournalProtected ? _fileOperationJournalError ?? "操作账本处于保护状态" : null);
+
         private void OperationCenterButton_Click(object sender, RoutedEventArgs e)
         {
-            var dialog = new OperationCenterWindow(
-                CreateOperationCenterJournalSnapshot,
-                () => _fileOperationJournalProtected ? _fileOperationJournalError : null,
-                () => _fileMoveHistory.Candidates
-                    .Select(entry => entry.Id)
-                    .ToHashSet(StringComparer.OrdinalIgnoreCase));
+            var dialog = new OperationCenterWindow(() => CurrentUndoAvailability);
             ConfigureModalDialogOwner(dialog);
             dialog.ShowDialog();
-        }
-
-        private FileOperationJournalData CreateOperationCenterJournalSnapshot()
-        {
-            return new FileOperationJournalData { Entries = _fileMoveHistory.Entries.ToList() };
         }
     }
 }

@@ -781,16 +781,12 @@ namespace DesktopOrganizer
 
         private bool QueueUndoLastFileMove()
         {
-            if (_fileMoveHistory.Next is not { } move ||
+            var availability = CurrentUndoAvailability;
+            if (!availability.CanUndo || availability.History.Next is not { } move ||
                 CreateUndoRecordFromJournalEntry(move) is not { } record)
             {
                 UpdateUndoFileMoveButton();
-                StatusText.Text = "没有可撤销的文件移动";
-                return false;
-            }
-
-            if (!EnsureFileOperationJournalAvailable("撤销文件移动"))
-            {
+                StatusText.Text = availability.Hint;
                 return false;
             }
 
@@ -805,8 +801,7 @@ namespace DesktopOrganizer
                 UndoLayoutReplayVersion = 1
             };
 
-            if (HasPendingFileOperations ||
-                !TryReserveFileOperation(
+            if (!TryReserveFileOperation(
                     [record.DestinationPath, record.SourcePath],
                     "已有文件操作正在进行，请完成后再撤销",
                     out List<string> reservedKeys))

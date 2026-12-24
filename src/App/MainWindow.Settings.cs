@@ -273,6 +273,8 @@ namespace DesktopOrganizer
             }
 
             // 键盘命令异步派发；同路径项目也可能在此期间被替换。
+            var undoTarget = command == NativeMethods.DesktopKeyboardCommand.UndoFileMove
+                ? CurrentUndoAvailability.History.Next?.Id : null;
             (string Path, string Identity)? renameTarget = null;
             if (command == NativeMethods.DesktopKeyboardCommand.RenameItem)
             {
@@ -298,6 +300,12 @@ namespace DesktopOrganizer
                             return;
                         }
 
+                        if (command == NativeMethods.DesktopKeyboardCommand.UndoFileMove &&
+                            undoTarget != CurrentUndoAvailability.History.Next?.Id)
+                        {
+                            StatusText.Text = "撤销目标已变化，请核对后再按 Ctrl+Z";
+                            return;
+                        }
                         ExecuteDesktopKeyboardCommand(command, desktopSearchReservationHeld, renameTarget);
                     }));
                 return true;
@@ -328,7 +336,7 @@ namespace DesktopOrganizer
                 NativeMethods.DesktopKeyboardCommand.RenameItem =>
                     CanRouteFileClipboardShortcut() && CanRenameSelectedDesktopItem(),
                 NativeMethods.DesktopKeyboardCommand.UndoFileMove =>
-                    _fileMoveHistory.Next != null && !HasPendingFileOperations,
+                    CurrentUndoAvailability.CanUndo,
                 NativeMethods.DesktopKeyboardCommand.ClearSelection =>
                     _selectedItemNames.Count > 0 || _lightDesktopDrawerId != null,
                 NativeMethods.DesktopKeyboardCommand.SelectAllItems =>
@@ -493,14 +501,10 @@ namespace DesktopOrganizer
 
         private void UpdateUndoFileMoveButton()
         {
-            var next = _fileMoveHistory.Next;
-            UndoFileMoveButton.IsEnabled = next != null && !HasPendingFileOperations;
-            UndoFileMoveButton.Content = HasPendingFileOperations ? "处理中…" : "撤销移动";
-            UndoFileMoveButton.ToolTip = HasPendingFileOperations
-                ? "真实文件移动、删除或撤销正在后台串行执行"
-                : next != null
-                    ? $"撤销：把“{Path.GetFileName(next.SourcePath)}”移回原位置"
-                    : "当前没有可撤销的真实文件移动";
+            var availability = CurrentUndoAvailability;
+            UndoFileMoveButton.IsEnabled = availability.CanUndo;
+            UndoFileMoveButton.Content = availability.Busy && !availability.IsProtected ? "处理中…" : "撤销移动";
+            UndoFileMoveButton.ToolTip = availability.Hint;
         }
 
         private bool TryUndoLastFileMove() => QueueUndoLastFileMove();

@@ -989,6 +989,7 @@
                                                 AutomationProperties.AutomationId="undo-file-move"
                                                 Style="{StaticResource PanelCommandButtonStyle}"
                                                 Click="UndoFileMoveButton_Click"
+                                                ToolTipService.ShowOnDisabled="True"
                                                 IsEnabled="False"
                                                 ToolTip="把最近一次拖入真实文件夹的项目移回原位置"/>
                                         <Button x:Name="CollapseGroupsButton"

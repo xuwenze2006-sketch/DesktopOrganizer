@@ -4,9 +4,7 @@ namespace DesktopOrganizer
 {
     public partial class OperationCenterWindow : Window
     {
-        private readonly Func<FileOperationJournalData> _journalProvider;
-        private readonly Func<string?> _protectionWarningProvider;
-        private readonly Func<IReadOnlySet<string>> _undoCandidateEntryIdsProvider;
+        private readonly Func<FileMoveUndoAvailability> _availabilityProvider;
         private readonly DispatcherTimer _refreshTimer;
 
         private sealed record OperationRow(
@@ -30,15 +28,15 @@ namespace DesktopOrganizer
 
         internal OperationCenterWindow(
             Func<FileOperationJournalData> journalProvider,
-            Func<string?> protectionWarningProvider,
-            Func<IReadOnlySet<string>>? undoCandidateEntryIdsProvider = null)
+            Func<string?> protectionWarningProvider)
+            : this(() => new FileMoveUndoAvailability(
+                new FileMoveUndoHistory(journalProvider().Entries), false, protectionWarningProvider()))
         {
-            _journalProvider = journalProvider ??
-                throw new ArgumentNullException(nameof(journalProvider));
-            _protectionWarningProvider = protectionWarningProvider ??
-                throw new ArgumentNullException(nameof(protectionWarningProvider));
-            _undoCandidateEntryIdsProvider = undoCandidateEntryIdsProvider ??
-                (() => new HashSet<string>(StringComparer.OrdinalIgnoreCase));
+        }
+
+        internal OperationCenterWindow(Func<FileMoveUndoAvailability> availabilityProvider)
+        {
+            _availabilityProvider = availabilityProvider ?? throw new ArgumentNullException(nameof(availabilityProvider));
             InitializeComponent();
 
             RefreshView();
@@ -55,25 +53,12 @@ namespace DesktopOrganizer
 
         private void RefreshView()
         {
-            FileOperationJournalData journal = _journalProvider() ??
-                new FileOperationJournalData();
-
-            List<FileOperationJournalEntry> entries = journal.Entries?
-                .Where(entry => entry != null)
+            FileMoveUndoAvailability availability = _availabilityProvider();
+            var entries = availability.History.Entries;
+            List<OperationRow> rows = entries
                 .OrderByDescending(GetSortTime)
                 .ThenByDescending(entry => entry.RequestedUtc)
-                .ToList() ?? new List<FileOperationJournalEntry>();
-            HashSet<string> successfullyUndoneEntryIds = entries
-                .Where(entry =>
-                    entry.Kind == FileOperationJournalKind.UndoMove &&
-                    entry.State == FileOperationJournalState.Succeeded &&
-                    !string.IsNullOrWhiteSpace(entry.UndoOfEntryId))
-                .Select(entry => entry.UndoOfEntryId!)
-                .ToHashSet(StringComparer.OrdinalIgnoreCase);
-
-            IReadOnlySet<string> undoCandidateEntryIds = _undoCandidateEntryIdsProvider();
-            List<OperationRow> rows = entries
-                .Select(entry => CreateRow(entry, successfullyUndoneEntryIds, undoCandidateEntryIds))
+                .Select(entry => CreateRow(entry, availability))
                 .ToList();
             bool rowsChanged = JournalGrid.ItemsSource is not IEnumerable<OperationRow> currentRows ||
                 !currentRows.SequenceEqual(rows);
@@ -123,7 +108,8 @@ namespace DesktopOrganizer
                 entry.State == FileOperationJournalState.Succeeded);
             int attentionCount = entries.Count(entry => entry.State is
                 FileOperationJournalState.Interrupted or
-                FileOperationJournalState.Uncertain);
+                FileOperationJournalState.Uncertain ||
+                availability.History.HasConflictingEvidence(entry.Id));
             int failedOrCanceledCount = entries.Count(entry => entry.State is
                 FileOperationJournalState.Failed or
                 FileOperationJournalState.Canceled);
@@ -134,7 +120,7 @@ namespace DesktopOrganizer
                 ? Visibility.Visible
                 : Visibility.Collapsed;
 
-            string? protectionWarning = _protectionWarningProvider();
+            string? protectionWarning = availability.ProtectionWarning;
             if (!string.IsNullOrWhiteSpace(protectionWarning))
             {
                 ProtectionWarningText.Text = protectionWarning.Trim();
@@ -170,8 +156,7 @@ namespace DesktopOrganizer
 
         private static OperationRow CreateRow(
             FileOperationJournalEntry entry,
-            HashSet<string> successfullyUndoneEntryIds,
-            IReadOnlySet<string> undoCandidateEntryIds)
+            FileMoveUndoAvailability availability)
         {
             return new OperationRow(
                 entry.Id,
@@ -182,7 +167,7 @@ namespace DesktopOrganizer
                 string.IsNullOrWhiteSpace(entry.SourcePath) ? "—" : entry.SourcePath,
                 string.IsNullOrWhiteSpace(entry.DestinationPath) ? "—" : entry.DestinationPath,
                 FormatState(entry.State),
-                FormatReversibility(entry, successfullyUndoneEntryIds, undoCandidateEntryIds),
+                FormatReversibility(entry, availability),
                 FormatError(entry));
         }
 
@@ -271,8 +256,7 @@ namespace DesktopOrganizer
 
         private static string FormatReversibility(
             FileOperationJournalEntry entry,
-            HashSet<string> successfullyUndoneEntryIds,
-            IReadOnlySet<string> undoCandidateEntryIds)
+            FileMoveUndoAvailability availability)
         {
             return entry.State switch
             {
@@ -284,26 +268,18 @@ namespace DesktopOrganizer
                     "需人工核对，禁止自动重试",
                 FileOperationJournalState.Queued or FileOperationJournalState.Running =>
                     "处理中，请勿重复发起",
-                FileOperationJournalState.Succeeded => FormatSuccessfulReversibility(
-                    entry,
-                    successfullyUndoneEntryIds,
-                    undoCandidateEntryIds),
+                FileOperationJournalState.Succeeded => FormatSuccessfulReversibility(entry, availability),
                 _ => "需人工核对"
             };
         }
 
         private static string FormatSuccessfulReversibility(
             FileOperationJournalEntry entry,
-            HashSet<string> successfullyUndoneEntryIds,
-            IReadOnlySet<string> undoCandidateEntryIds) => entry.Kind switch
+            FileMoveUndoAvailability availability) => entry.Kind switch
         {
-            FileOperationJournalKind.MoveIntoFolder when
-                successfullyUndoneEntryIds.Contains(entry.Id) =>
-                "已成功撤销，不可再次撤销",
-            FileOperationJournalKind.MoveIntoFolder when undoCandidateEntryIds.Contains(entry.Id) =>
-                "当前撤销候选（执行时重新核验）",
-            FileOperationJournalKind.MoveIntoFolder =>
-                "当前不在撤销候选中",
+            FileOperationJournalKind.MoveIntoFolder => availability.DescribeMove(entry.Id),
+            FileOperationJournalKind.UndoMove when availability.History.HasConflictingEvidence(entry.Id) =>
+                "撤销证据矛盾，需人工核对",
             FileOperationJournalKind.MoveToRecycleBin =>
                 "部分可撤销（需 Windows 回收站）",
             FileOperationJournalKind.EmptyRecycleBin =>

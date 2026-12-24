@@ -420,9 +420,48 @@ public sealed class PhysicalFolderDropTests
     private static void LoadHistory(CompletionFixture fixture, List<FileOperationJournalEntry> entries)
     {
         var store = new FileOperationJournalStore(fixture.JournalPath);
-        Assert.IsTrue(store.TrySave(new() { Entries = entries }, out string? error), error);
+        var journal = store.Load().Journal!;
+        journal.Entries = entries;
+        Assert.IsTrue(store.TrySave(journal, out string? error), error);
         fixture.Invoke("InitializeFileOperationJournal");
         Assert.IsFalse(fixture.Field<bool>("_fileOperationJournalProtected"));
+    }
+
+    [STATestMethod]
+    public void Undo_ProtectionDisablesButtonAndPassesThroughKeyboard()
+    {
+        using var fixture = new CompletionFixture();
+        LoadHistory(fixture, [HistoryMove(fixture, 1)]);
+        var key = NativeMethods.DesktopKeyboardCommand.UndoFileMove;
+        Assert.IsTrue((bool)fixture.Invoke("CanExecuteDesktopKeyboardCommand", key)!);
+
+        fixture.Invoke("ProtectFileOperationJournal", "只读测试");
+        Assert.IsFalse(fixture.Window.UndoFileMoveButton.IsEnabled);
+        StringAssert.Contains(fixture.Window.UndoFileMoveButton.ToolTip.ToString(), "保护");
+        Assert.IsFalse((bool)fixture.Invoke("DesktopKeyboardCommandReceived", key)!);
+        Assert.IsFalse((bool)fixture.Invoke("QueueUndoLastFileMove")!);
+        Assert.AreEqual(1, fixture.HistoryCount);
+        Assert.HasCount(1, new FileOperationJournalStore(fixture.JournalPath).Load().Journal!.Entries);
+    }
+
+    [STATestMethod]
+    public void Undo_QueuedShortcutCannotUndoAnotherMoveAfterHistoryChanges()
+    {
+        using var fixture = new CompletionFixture();
+        var first = HistoryMove(fixture, 1);
+        LoadHistory(fixture, [first]);
+        Assert.IsTrue((bool)fixture.Invoke("DesktopKeyboardCommandReceived",
+            NativeMethods.DesktopKeyboardCommand.UndoFileMove)!);
+        var second = HistoryMove(fixture, 2);
+        LoadHistory(fixture, [first, second]);
+        bool dispatched = false;
+        fixture.Window.Dispatcher.BeginInvoke(DispatcherPriority.Background, (Action)(() => dispatched = true));
+        fixture.PumpUntil(() => dispatched);
+        fixture.WaitForOperationsAndRefresh();
+
+        Assert.AreEqual(2, fixture.HistoryCount);
+        Assert.HasCount(2, new FileOperationJournalStore(fixture.JournalPath).Load().Journal!.Entries);
+        StringAssert.Contains(fixture.Window.UndoFileMoveButton.ToolTip.ToString(), second.DisplayName);
     }
 
     [STATestMethod]

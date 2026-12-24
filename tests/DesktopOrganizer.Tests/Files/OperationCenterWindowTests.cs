@@ -233,20 +233,35 @@ public sealed class OperationCenterWindowTests
                 .Select(index => NewSucceededMove($"move-{index}", now.AddMinutes(index)))
                 .ToList()
         };
-        IReadOnlySet<string> candidates = journal.Entries.Skip(1)
-            .Select(entry => entry.Id).ToHashSet(StringComparer.OrdinalIgnoreCase);
-        var window = new OperationCenterWindow(() => journal, () => null, () => candidates);
+        var window = new OperationCenterWindow(journal);
         StopRefreshTimer(window);
 
         Assert.AreEqual(21, window.JournalGrid.Items.Count);
-        Assert.AreEqual(
-            "当前不在撤销候选中",
+        Assert.AreEqual("当前不在撤销候选中",
             GetOperationRowText(FindOperationRow(window, "move-0"), "ReversibilityText"));
-        foreach (string id in candidates)
+        foreach (var entry in journal.Entries.Skip(1))
         {
-            Assert.AreEqual(
-                "当前撤销候选（执行时重新核验）",
-                GetOperationRowText(FindOperationRow(window, id), "ReversibilityText"));
+            string text = GetOperationRowText(FindOperationRow(window, entry.Id), "ReversibilityText");
+            StringAssert.Contains(text, entry.Id == "move-20" ? "下一项撤销" : "后续撤销候选");
+        }
+    }
+
+    [STATestMethod]
+    public void RefreshView_BusyAndProtectedKeepSelectionAndBlockNextMove()
+    {
+        var history = new FileMoveUndoHistory([NewSucceededMove("selected", DateTime.UtcNow)]);
+        var availability = new FileMoveUndoAvailability(history, false, null);
+        var window = new OperationCenterWindow(() => availability);
+        StopRefreshTimer(window);
+        window.JournalGrid.SelectedIndex = 0;
+        foreach (var (busy, warning, expected) in new (bool, string?, string)[]
+                 { (true, null, "正在处理"), (true, "故障", "保护"), (false, "故障", "保护"), (false, null, "下一项撤销") })
+        {
+            availability = new(history, busy, warning);
+            InvokeRefreshView(window);
+            Assert.AreEqual("selected", GetOperationRowId(window.JournalGrid.SelectedItem));
+            StringAssert.Contains(GetOperationRowText(window.JournalGrid.SelectedItem, "ReversibilityText"), expected);
+            Assert.AreEqual(!busy && warning == null, availability.CanUndo);
         }
     }
 
@@ -271,43 +286,65 @@ public sealed class OperationCenterWindowTests
         {
             Entries = [NewSucceededMove("selected", DateTime.UtcNow)]
         };
-        IReadOnlySet<string> candidates = new HashSet<string>(StringComparer.OrdinalIgnoreCase)
-        {
-            "selected"
-        };
-        var window = new OperationCenterWindow(() => journal, () => null, () => candidates);
+        var window = new OperationCenterWindow(journal);
         StopRefreshTimer(window);
         window.JournalGrid.SelectedIndex = 0;
-        Assert.AreEqual(
-            "当前撤销候选（执行时重新核验）",
-            GetOperationRowText(window.JournalGrid.SelectedItem, "ReversibilityText"));
+        StringAssert.Contains(GetOperationRowText(window.JournalGrid.SelectedItem, "ReversibilityText"), "下一项撤销");
 
-        candidates = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+        var undo = NewUndo(journal.Entries.Single());
+        undo.State = FileOperationJournalState.Failed;
+        undo.ErrorCode = "DestinationChanged";
+        journal.Entries.Add(undo);
         InvokeRefreshView(window);
 
         Assert.AreEqual("selected", GetOperationRowId(window.JournalGrid.SelectedItem));
-        Assert.AreEqual(
-            "当前不在撤销候选中",
-            GetOperationRowText(window.JournalGrid.SelectedItem, "ReversibilityText"));
-        Assert.AreEqual(FileOperationJournalState.Succeeded, journal.Entries.Single().State);
+        StringAssert.Contains(GetOperationRowText(window.JournalGrid.SelectedItem, "ReversibilityText"), "已被替换");
+        Assert.AreEqual(FileOperationJournalState.Succeeded, journal.Entries[0].State);
     }
+
+    [STATestMethod]
+    [DataRow("identity")]
+    [DataRow("path")]
+    [DataRow("result")]
+    [DataRow("reverse")]
+    [DataRow("unverified")]
+    public void RefreshView_ContradictoryUndoCannotClaimSuccess(string scenario)
+    {
+        var move = NewSucceededMove("original", DateTime.UtcNow);
+        var undo = NewUndo(move);
+        switch (scenario)
+        {
+            case "identity": undo.ExpectedIdentity = "unrelated"; break;
+            case "path": undo.DestinationPath += ".different"; break;
+            case "result": undo.ResultIdentity = "unrelated"; break;
+            case "unverified": undo.State = FileOperationJournalState.Uncertain; break;
+        }
+        var journal = new FileOperationJournalData
+        {
+            Entries = scenario == "reverse" ? [undo, move] : [move, undo]
+        };
+        var window = new OperationCenterWindow(journal);
+        StopRefreshTimer(window);
+
+        StringAssert.Contains(
+            GetOperationRowText(FindOperationRow(window, move.Id), "ReversibilityText"), "需人工核对");
+        StringAssert.Contains(window.SummaryText.Text, "需人工核对 1");
+    }
+
+    private static FileOperationJournalEntry NewUndo(FileOperationJournalEntry move) => new()
+    {
+        Id = "undo", Kind = FileOperationJournalKind.UndoMove, State = FileOperationJournalState.Succeeded,
+        DisplayName = move.DisplayName, SourcePath = move.DestinationPath, DestinationPath = move.SourcePath,
+        ExpectedIdentity = move.ExpectedIdentity, UndoOfEntryId = move.Id, CompletedUtc = DateTime.UtcNow
+    };
 
     [STATestMethod]
     public void RefreshView_WhenUndoSucceeded_OverridesRemainingCandidate()
     {
-        DateTime now = DateTime.UtcNow;
-        FileOperationJournalEntry move = NewSucceededMove("original", now);
-        FileOperationJournalEntry undo = NewJournalEntry(
-            "undo", now.AddMinutes(1), FileOperationJournalKind.UndoMove, move.DisplayName);
-        undo.State = FileOperationJournalState.Succeeded;
-        undo.CompletedUtc = now.AddMinutes(1);
-        undo.UndoOfEntryId = move.Id;
+        var move = NewSucceededMove("original", DateTime.UtcNow);
+        var undo = NewUndo(move);
         var journal = new FileOperationJournalData { Entries = [move, undo] };
-        IReadOnlySet<string> candidates = new HashSet<string>(StringComparer.OrdinalIgnoreCase)
-        {
-            move.Id
-        };
-        var window = new OperationCenterWindow(() => journal, () => null, () => candidates);
+        var window = new OperationCenterWindow(journal);
         StopRefreshTimer(window);
 
         Assert.AreEqual(
@@ -373,6 +410,9 @@ public sealed class OperationCenterWindowTests
     {
         FileOperationJournalEntry entry = NewJournalEntry(
             id, completedUtc, FileOperationJournalKind.MoveIntoFolder, $"{id}.txt");
+        entry.SourcePath = $@"C:\Desktop\{entry.DisplayName}";
+        entry.DestinationPath = $@"C:\Desktop\Target\{entry.DisplayName}";
+        entry.ExpectedIdentity = $"identity-{id}";
         entry.State = FileOperationJournalState.Succeeded;
         entry.CompletedUtc = completedUtc;
         return entry;
