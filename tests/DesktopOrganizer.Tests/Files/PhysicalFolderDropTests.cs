@@ -465,6 +465,83 @@ public sealed class PhysicalFolderDropTests
     }
 
     [STATestMethod]
+    [DataRow("identity")]
+    [DataRow("parent")]
+    [DataRow("locked")]
+    public void Undo_TemporaryFailurePreservesCandidateAndAllowsExplicitRetry(string failure)
+    {
+        using var fixture = new CompletionFixture();
+        fixture.PrepareFreeDragWithNeighborPreview();
+        fixture.Complete((_, _, _, _, _) => MessageBoxResult.OK);
+        fixture.WaitForOperationsAndRefresh();
+        string destination = Path.Combine(fixture.TargetPath, CompletionFixture.SourceName);
+        string original = fixture.SourcePath;
+        if (failure == "parent")
+        {
+            var move = new FileOperationJournalStore(fixture.JournalPath).Load().Journal!.Entries.Single();
+            original = Path.Combine(fixture.Root, "former-directory", CompletionFixture.SourceName);
+            move.SourcePath = original;
+            LoadHistory(fixture, [move]);
+        }
+        using (IDisposable? blocked = failure switch
+        {
+            "identity" => new DesktopIdentityContinuityTests.IdentityReadGap(destination),
+            "locked" => File.Open(destination, FileMode.Open, FileAccess.Read, FileShare.Read),
+            _ => null
+        })
+        {
+            Assert.IsTrue((bool)fixture.Invoke("QueueUndoLastFileMove")!);
+            fixture.WaitForOperationsAndRefresh();
+            Assert.IsFalse(File.Exists(original));
+            if (failure == "parent") Assert.IsFalse(Directory.Exists(Path.GetDirectoryName(original)));
+            Assert.AreEqual(1, fixture.HistoryCount);
+            StringAssert.Contains(fixture.Window.StatusText.Text, "重试");
+            var attempt = new FileOperationJournalStore(fixture.JournalPath).Load().Journal!.Entries.Last();
+            Assert.AreEqual(FileOperationJournalState.Failed, attempt.State);
+            Assert.AreEqual(failure == "parent" ? "SourceParentUnavailable" : "DestinationUnverified", attempt.ErrorCode);
+        }
+
+        Assert.AreEqual("source content", File.ReadAllText(destination));
+        fixture.Invoke("InitializeFileOperationJournal");
+        Assert.IsTrue(fixture.Window.UndoFileMoveButton.IsEnabled);
+        if (failure == "parent") Directory.CreateDirectory(Path.GetDirectoryName(original)!);
+        Assert.IsTrue((bool)fixture.Invoke("QueueUndoLastFileMove")!);
+        fixture.WaitForOperationsAndRefresh();
+
+        Assert.AreEqual("source content", File.ReadAllText(original));
+        Assert.IsFalse(File.Exists(destination));
+        Assert.AreEqual(0, fixture.HistoryCount);
+        Assert.HasCount(3, new FileOperationJournalStore(fixture.JournalPath).Load().Journal!.Entries);
+    }
+
+    [STATestMethod]
+    [DataRow(false)]
+    [DataRow(true)]
+    public void Undo_HandleMovesOnlyVerifiedItemWithoutOverwritingOriginal(bool directory)
+    {
+        using var fixture = new CompletionFixture();
+        string moved = Path.Combine(fixture.TargetPath, "moved");
+        if (directory) Directory.CreateDirectory(moved);
+        string content = directory ? Path.Combine(moved, "内容.txt") : moved;
+        File.WriteAllText(content, "retained");
+        Assert.IsTrue(FileOperationIdentityGuard.TryCapture(moved, out string identity));
+
+        Assert.AreEqual(UndoMoveCompletionKind.SourceOccupied,
+            FileMoveUndoExecutor.Execute(moved, fixture.SourcePath, identity, default).Kind);
+        Assert.AreEqual("source content", File.ReadAllText(fixture.SourcePath));
+        string restored = Path.Combine(fixture.DesktopPath, "restored");
+        Assert.AreEqual(UndoMoveCompletionKind.DestinationChanged,
+            FileMoveUndoExecutor.Execute(moved, restored, "other-identity", default).Kind);
+        Assert.Throws<OperationCanceledException>(() =>
+            FileMoveUndoExecutor.Execute(moved, restored, identity, new CancellationToken(true)));
+        Assert.AreEqual("retained", File.ReadAllText(content));
+        Assert.AreEqual(UndoMoveCompletionKind.Success,
+            FileMoveUndoExecutor.Execute(moved, restored, identity, default).Kind);
+        Assert.IsTrue(FileOperationIdentityGuard.Matches(restored, identity));
+        Assert.AreEqual("retained", File.ReadAllText(directory ? Path.Combine(restored, "内容.txt") : restored));
+    }
+
+    [STATestMethod]
     public void Undo_SuccessConsumesHistoryAfterReconstructingJournalSnapshot()
     {
         using var fixture = new CompletionFixture();
@@ -1079,6 +1156,7 @@ public sealed class PhysicalFolderDropTests
         Assert.IsTrue(completed.IsHitTestVisible, "撤销失败释放预留后，新文件图标必须恢复点击。");
         Assert.AreEqual(1.0, completed.Opacity);
         StringAssert.Contains(fixture.Window.StatusText.Text, destinationReplaced ? "已被替换" : "已不存在");
+        Assert.AreEqual(0, fixture.HistoryCount);
         Assert.IsTrue(fixture.Field<HashSet<string>>("_selectedItemNames").Contains(CompletionFixture.SourceName));
         Assert.HasCount(0, fixture.Field<HashSet<string>>("_pendingFileOperationPaths"));
         Assert.AreEqual(layoutBefore, fixture.LayoutJson);

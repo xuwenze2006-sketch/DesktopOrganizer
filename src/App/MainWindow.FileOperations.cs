@@ -49,20 +49,6 @@ namespace DesktopOrganizer
         private sealed record RecycleBatchCompletion(
             IReadOnlyList<RecycleItemCompletion> Items);
 
-        private enum UndoMoveCompletionKind
-        {
-            Success,
-            DestinationMissing,
-            DestinationChanged,
-            SourceOccupied,
-            Canceled,
-            Failed
-        }
-
-        private sealed record UndoMoveCompletion(
-            UndoMoveCompletionKind Kind,
-            string? ErrorMessage);
-
         private sealed record JournaledUndoMoveCompletion(
             UndoMoveCompletion Operation,
             FileOperationJournalEntry? JournalEntry,
@@ -880,17 +866,11 @@ namespace DesktopOrganizer
             }
 
             RebuildDesktopIcons();
-            if (operation.Kind == UndoMoveCompletionKind.DestinationMissing)
+            if (operation.Kind is UndoMoveCompletionKind.DestinationMissing or UndoMoveCompletionKind.DestinationChanged
+                or UndoMoveCompletionKind.DestinationUnverified or UndoMoveCompletionKind.SourceParentUnavailable)
             {
-                StatusText.Text = FormatFileOperationStatus("撤销失败：移动后的项目已不存在");
-                _diagnostics.Log($"UNDO_MOVE missing destination={record.DestinationPath}");
-                return;
-            }
-
-            if (operation.Kind == UndoMoveCompletionKind.DestinationChanged)
-            {
-                StatusText.Text = FormatFileOperationStatus("撤销失败：移动后的项目已被替换");
-                _diagnostics.Log($"UNDO_MOVE identity changed destination={record.DestinationPath}");
+                StatusText.Text = FormatFileOperationStatus($"未撤销“{record.DisplayName}”：{operation.FailureMessage}");
+                _diagnostics.Log($"UNDO_MOVE {operation.Kind} destination={record.DestinationPath}");
                 return;
             }
 
@@ -931,7 +911,8 @@ namespace DesktopOrganizer
                 journalEntry,
                 () =>
                 {
-                    operationCompletion = ExecuteUndoFileMove(record, cancellationToken);
+                    operationCompletion = FileMoveUndoExecutor.Execute(
+                        record.DestinationPath, record.SourcePath, record.ItemIdentity, cancellationToken);
                     if (operationCompletion.Kind == UndoMoveCompletionKind.Success)
                     {
                         if (!FileOperationIdentityGuard.TryCapture(
@@ -963,8 +944,7 @@ namespace DesktopOrganizer
 
                     return FileOperationExecutionOutcome.Failure(
                         operationCompletion.Kind.ToString(),
-                        operationCompletion.ErrorMessage ?? GetUndoFailureMessage(
-                            operationCompletion.Kind));
+                        operationCompletion.FailureMessage);
                 });
 
             operationCompletion ??= new UndoMoveCompletion(
@@ -977,64 +957,6 @@ namespace DesktopOrganizer
                 dispatch.Entry,
                 dispatch.JournalPersisted,
                 dispatch.ErrorMessage);
-        }
-
-        private static string GetUndoFailureMessage(UndoMoveCompletionKind kind) => kind switch
-        {
-            UndoMoveCompletionKind.DestinationMissing => "移动后的项目已不存在。",
-            UndoMoveCompletionKind.DestinationChanged => "移动后的项目已被替换。",
-            UndoMoveCompletionKind.SourceOccupied => "原位置存在同名项目。",
-            _ => "文件移动撤销失败。"
-        };
-
-        private static UndoMoveCompletion ExecuteUndoFileMove(
-            FileMoveUndoRecord record,
-            CancellationToken cancellationToken)
-        {
-            cancellationToken.ThrowIfCancellationRequested();
-            bool destinationIsDirectory = Directory.Exists(record.DestinationPath);
-            bool destinationIsFile = File.Exists(record.DestinationPath);
-            if (!destinationIsDirectory && !destinationIsFile)
-            {
-                return new UndoMoveCompletion(UndoMoveCompletionKind.DestinationMissing, null);
-            }
-
-            if (!FileOperationIdentityGuard.Matches(
-                    record.DestinationPath,
-                    record.ItemIdentity))
-            {
-                return new UndoMoveCompletion(UndoMoveCompletionKind.DestinationChanged, null);
-            }
-
-            if (Directory.Exists(record.SourcePath) || File.Exists(record.SourcePath))
-            {
-                return new UndoMoveCompletion(UndoMoveCompletionKind.SourceOccupied, null);
-            }
-
-            Directory.CreateDirectory(Path.GetDirectoryName(record.SourcePath)!);
-            cancellationToken.ThrowIfCancellationRequested();
-            if (!FileOperationIdentityGuard.Matches(
-                    record.DestinationPath,
-                    record.ItemIdentity))
-            {
-                return new UndoMoveCompletion(UndoMoveCompletionKind.DestinationChanged, null);
-            }
-
-            if (Directory.Exists(record.SourcePath) || File.Exists(record.SourcePath))
-            {
-                return new UndoMoveCompletion(UndoMoveCompletionKind.SourceOccupied, null);
-            }
-
-            if (destinationIsDirectory)
-            {
-                Directory.Move(record.DestinationPath, record.SourcePath);
-            }
-            else
-            {
-                File.Move(record.DestinationPath, record.SourcePath);
-            }
-
-            return new UndoMoveCompletion(UndoMoveCompletionKind.Success, null);
         }
 
         private bool RestoreLayoutAfterUndo(FileMoveUndoRecord record) =>

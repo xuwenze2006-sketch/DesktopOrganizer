@@ -87,8 +87,10 @@ internal sealed class FileMoveUndoHistory
         FileOperationJournalState.Succeeded => FileMoveUndoReplay.Matches(undo, move)
             ? FileMoveUndoStatus.Undone : FileMoveUndoStatus.NeedsReview,
         FileOperationJournalState.Uncertain => FileMoveUndoStatus.NeedsReview,
-        FileOperationJournalState.Failed when undo.ErrorCode == "DestinationMissing" => FileMoveUndoStatus.Missing,
-        FileOperationJournalState.Failed when undo.ErrorCode == "DestinationChanged" => FileMoveUndoStatus.Replaced,
+        FileOperationJournalState.Failed when undo.ErrorCode == nameof(UndoMoveCompletionKind.DestinationMissing)
+            => FileMoveUndoStatus.Missing,
+        FileOperationJournalState.Failed when undo.ErrorCode == nameof(UndoMoveCompletionKind.DestinationChanged)
+            => FileMoveUndoStatus.Replaced,
         _ => null
     };
 }
