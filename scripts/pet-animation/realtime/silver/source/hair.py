@@ -11,8 +11,9 @@ FRINGE = {'Parting','Forelock wisp','Left fringe','Right fringe','Parting flick'
 # A lock control point holds x, y, z, half breadth and depth (millimetres).
 # The optional sixth value is its outward azimuth in degrees, measured from +Z.
 def lock(model, name, points, shade=1., fine=False):
+    long = name == 'Sidelock' or name.startswith('Back')
     n = 12 if fine else 32 if name.startswith('Back') else 54
-    a,t = grid(n, 24 if fine else 42)
+    a,t = grid(n, 36 if fine and long else 24 if fine else 56 if long else 42)
     p = spline(points,t)
     c = p[:,:,:3]
     tangent = unit(np.gradient(c,axis=0))
@@ -24,6 +25,8 @@ def lock(model, name, points, shade=1., fine=False):
     # Tapered, slightly convex edges keep the surface readable in profile.
     width = np.maximum(.05,p[:,:,3]) * (1-.92*bell(t/.043))
     depth = np.maximum(.05,p[:,:,4]) * (1-.92*bell(t/.043))
+    if long:
+        depth *= 1-.46*t**2
     if name in FRINGE:
         # Keep the root full, then fan out horizontally and curl the edges
         # back. The last fifth of the lock narrows to a fine flexible tip.
@@ -39,6 +42,9 @@ def lock(model, name, points, shade=1., fine=False):
         normals = unit(.55*normals+.29*base+.16*broad*x[...,None])
     else:
         normals = unit(normals*.45+base*.55)
+    if long:
+        # Flatten the specular ridge on the broad face of a lock.
+        normals = unit(mix(normals,base,.32*bell((t-.62)/.28)))
     # Follow the cross section. The darker roots and inner surfaces remain
     # visible from the back as well as through gaps in the front fringe.
     s = np.clip(.575*(1+z)-.17,0,1)
@@ -58,11 +64,18 @@ def lock(model, name, points, shade=1., fine=False):
         # The inner face of each lock is visible at the nape. Carry its
         # strand pattern around the back instead of pooling into a solid tint.
         inner = np.clip(.5-.5*z,0,1)
-        tones = mix([40,33,40],[86,76,83],inner**2.9)
-        tones *= 1+(fibre*1.65-.39*bell((y-34)/122))[...,None]
+        tones = mix([77,61,66],[119,100,105],inner**2.3)
+        tones *= 1+(fibre*1.75-.36*bell((y-34)/125))[...,None]
         colors = mix(colors, tones, inner*.98)
     if name == 'Sidelock':
-        colors = mix(colors,[94,72,78],.44*bell((y-78)/47))
+        colors = mix(colors,[94,72,78],.34*bell((y-78)/47))
+    if long:
+        # Longitudinal brushwork with a softer edge and translucent tips.
+        lift = np.clip((-y+50)/430,0,1)
+        stroke = along+.07*np.sin(9*t+pos[:,:,0]*.015)
+        colors = mix(colors,[174,143,141],.31*lift*(1-s)+.16*t**6)
+        colors = mix(colors,[247,227,219],s*(.15*bell((stroke+.41)/.15)+.15*t**3))
+        colors = mix(colors,[109,81,81],.21*s*bell((stroke-.38)/.055))
     if name in ('Cheek curl','Temple'):
         # Pale reflected light on the exposed surface above the ear.
         colors = mix(colors,[232,209,200],.21*s*bell((y-214)/101))
@@ -108,56 +121,93 @@ def crown(model):
 
 
 def waterfall(model):
-    # The back falls in a broad arc around the shoulders. The individual
-    # locks vary in length, sweep and highlight instead of forming a cylinder.
+    # The nape is continuous. Lower down, alternate between a shorter
+    # underlayer and longer outward sweeps with a delayed, finer return.
     for i in range(-6,7):
         a = i*14+3*np.sin(i*1.66)
-        s = np.sin(np.deg2rad(a))
-        c = np.cos(np.deg2rad(a))
-        offset = 19*np.sin(2.83*i)
-        sweep = 22*np.cos(i*1.76)
-        end = -615+offset+92*abs(s)**2
+        s,c = np.sin(np.deg2rad(a)),np.cos(np.deg2rad(a))
+        end = -609+37*np.sin(2.32*i)+62*s*s+10*s
+        # Tighten the arc of the shorter locks, leaving room to turn.
+        turn = min(148,(-end-342)*.61)
+        sweep = 12*np.cos(i*1.76)+4
+        curl = 36*np.sin(i*1.25+.5)
+        lane = 8*np.cos(i*2.65)
+        # Keep the underlayer behind the higher shoulder as the head
+        # turns. The sleeve leans farther back on the supporting side.
+        clearance = (28+12*s)*s**4
         lock(model,'Back fall '+str(i),[
             (s*7,331,-13-c*10,9,8,180-a),
             (s*71,311,-11-c*76,29,14,180-a),
             (s*119+sweep*.22,265,-10-c*130,36,19,180-a),
             (s*144+sweep*.36,177,-12-c*156,35,20,180-a),
             (s*135+sweep*.38,74,-16-c*159,36,24,180-a),
-            (s*156,-45,-74-c*105,46,27,180-a),
-            (s*212,-212,-103-c*116,60,35,180-a),
-            (s*269+sweep,-347,-122-c*102,59,33,180-a+4),
-            (s*275+sweep,end+108,-114-c*105,54,27,180-a+8),
-            (s*249+sweep,end+42,-99-c*111,31,15,180-a+16),
-            (s*197+sweep,end,-89-c*111,.2,.2,180-a+31)
-        ],.88+.069*np.cos(2*i))
-    for side in [-1,1]:
-        # Each front tail slides outside the sleeve as it passes the shoulder.
+            (s*154,-45,-74-c*105-.81*clearance,38,23,180-a),
+            (s*195,-204,-91-c*103-clearance,48,29,180-a),
+            (s*238+sweep*.7,-342,-102-c*106+lane-.34*clearance,49,27,179-a),
+            (s*264+sweep,end+turn,-107-c*106+lane,41,21,184-a),
+            (s*265+sweep+curl*.3,end+.61*turn,-99-c*106+lane,29,14,188-a),
+            (s*248+sweep+curl*.81,end+.29*turn,-83-c*109,15,8,191-a),
+            (s*218+sweep+curl*1.14,end+.088*turn,-68-c*117,5,3,195-a),
+            (s*184+sweep+curl*1.28,end,-64-c*117,.1,.1,198-a)
+        ],.925+.041*np.cos(2*i))
+        # A few ribbons peel away from the outer surface, following the
+        # parent lock before their lighter tips swing free.
+        if i in (-4,-1,2,4):
+            lock(model,'Back fall wisp '+str(i),[
+                (s*134,98,-15-c*145,3,2,180-a),
+                (s*179,-153,-90-c*119,6,3,180-a),
+                (s*244+sweep,-320,-106-c*128,9,4,180-a),
+                (s*269+sweep+12,end+turn,-113-c*130,9,4,180-a),
+                (s*273+sweep+curl*.35+17,end+turn*.54,-110-c*132,6,3,186-a),
+                (s*254+sweep+curl+21,end+turn*.16,-98-c*123,4,2,191-a),
+                (s*204+sweep+curl*1.28+18,end-9,-78-c*117,.1,.1,195-a)
+            ],shade=.98,fine=True)
+    for side in (-1,1):
         def strand(points, **kw):
             lock(model,'Sidelock',[(side*x,y,z,w,d,side*a) for x,y,z,w,d,a in points],**kw)
         # Bridge the gap above the ear between the short fringe and the
-        # first back lock. Start at the parting and tuck behind the side tail.
+        # first back lock. Turn behind the shoulder before splitting.
         strand([(8,328,40,4,4,66),(66,307-2*side,32,24,11,71),
                 (121,261,21,31,17,74),(145,182,12,34,19,78),
-                (142,94,8,32,17,79),(134,10,4,29,15,80),
-                (167,-101,-56,27,18,85),(204,-242,-90,22,14,91),
-                (246,-404,-96,.1,.1,92)],shade=.94)
+                (142,94,8,32,17,79),(138,10,-16,27,15,80),
+                (161,-73,-83-12*side,21,16,85),(185,-125,-111-12*side,22,15,88),
+                (217,-242,-117,21,14,91),
+                (248,-408,-98,19,14,91),(231,-510,-72,.1,.1,92)],shade=.94)
+        # A flat cheek ribbon on each side follows the clavicle and
+        # lifts off the knit. The two ends overlap at different heights.
+        end = -246+side*16
         strand([(111,235,32,12,13,52),(132,153,47,23,18,50),
-                (120,65,51,22,18,40),(117,2,68,21,14,22),
-                (116,-63,109,23,16,20),(111,-137,137,21,14,18),
-                (103,-209,150,16,11,16),(121,-285+side*11,138,.1,.1,8)])
-        strand([(132,227,38,10,8,57),(144,131,31,18,18,60),
-                (145,12,21,20,19,57),(215,-168,-71,33,19,47),
-                (289,-347,-74,32,16,45),(304,-447,-74,31,15,38),
-                (291,-519,-62,24,12,32),
-                (255+side*6,-571,-46,.2,.2,22)],shade=.94)
+                (124,65,51,23,16,41),(126,2,70,22,14,31),
+                (127,-52,103,22,12,27),(118+5*side,-108,136,21,10,22),
+                (105+8*side,-153,151,19,8,15),(99+9*side,end+57,158,14,6,10),
+                (103+8*side,end+23,162,7,3.7,2),(119+7*side,end,159,.1,.1,-8)])
+        strand([(132,142,41,4,3,51),(124,39,65,8,5,37),
+                (131,-44,103,8,5,26),(129,-94,129,7,4,24),
+                (127+7*side,-134,145,6,3,17),(123+9*side,end+64,153,4,2,13),
+                (127+8*side,end+32,154,2,1,7),(139+7*side,end+13,150,.1,.1,0)],fine=True)
+        strand([(120,76,61,3,2,39),(110,9,77,5,3,35),
+                (108,-55,114,4,2,28),(99,-99,143,3,1.7,23),
+                (83+7*side,-160,150,2.5,1.2,17),(78+8*side,-198,150,.1,.1,12)],fine=True)
         strand([(116,117,60,9,9,41),(112,70,62,10,8,37),(99,14,73,8,6,30),
-                (83,-16,86,5,4,26),(68,-26,87,3,2,26),(55,-27,84,.1,.1,24)])
-        # A loose inner ribbon tapers alongside the larger sweep.
-        strand([(127,102,46,2,2,35),(141,22,65,5,4,36),
-                (142,-42,87,4,4,29),(132,-119,125,3,3,23),
-                (111,-197,136,.1,.1,15)],fine=True)
-        strand([(148,112,27,5,5,46),(161,24,20,6,6,53),(218,-156,-42,6,5,61),
-                (320,-379,-61,5,4,50),(319,-500,-52,.2,.2,55)],fine=True)
+                (88,-14,86,5,4,26),(73,-24,87,2.5,2,26),(60,-26,84,.1,.1,24)])
+        # Leave air between the returning edge and a finer outer strand.
+        # Their extrema are offset vertically, so they separate in profile.
+        drift = 14*side
+        strand([(132,227,38,10,8,57),(144,131,31,18,18,60),
+                (151,12,11,22,17,57),(166,-49,-45-10*side,20,16,65),
+                (188,-99,-91-14*side,23,16,64),
+                (212,-171,-110-10*side,27,18,67),(260+drift,-340,-104,31,16,55),
+                (289+drift,-441,-94,26,12,43),(294+drift,-500,-74,21,9,35),
+                (281+drift,-549,-58,13,6,27),(252+drift,-577,-49,5,3,19),
+                (226+drift,-587,-45,.1,.1,15)])
+        strand([(141,129,19,4,3,46),(153,14,9,7,6,53),(187,-92,-79-10*side,8,5,57),
+                (230,-185,-92,8,5,61),(281+drift,-332,-107,8,4,57),
+                (321+drift,-444,-72,7,3,50),(324+drift,-516,-45,5,2.5,45),
+                (305+drift,-556,-32,3,1.5,34),(283+drift,-570,-22,.1,.1,25)],fine=True)
+        strand([(159,-28,-47,3,2,55),(198,-157,-116,5,3,61),
+                (271+drift,-296,-130,4,2,65),(321+drift,-395,-106,3,1.5,56),
+                (346+drift,-479+12*side,-83,2,1,49),
+                (330+drift,-548+18*side,-66,.1,.1,41)],fine=True)
 
 
 def fringe(model):

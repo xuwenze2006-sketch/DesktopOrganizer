@@ -127,18 +127,35 @@ def _collar(add):
     trim = ((v>=.86)&(v<=.94))|((v>=.708)&(v<=.775))
     colors = mix(red,[255,233,214],trim.astype(float))
     colors = mix(colors,[96,42,48],.24*tip**8+.14*bell((np.abs(x)-96)/19)*front)
-    # Continue the facing into a warm neckline and a shaded throat.
-    neck,skin = [],[]
-    for t in np.linspace(.01,1,10):
-        neck.append(xyz((54-15*t)*s,1090+20*t-(1-t)*(36*tip+13*back-2*s),
-                        (52-13*t)*c+(1-t)*(17*front**4-5*back)))
-        skin.append(mix([255,213,190],[174,88,79],.04+.26*bell(t/.16)+.48*t**2))
-    for height, tone in [(1130,[225,153,136]),(1160,[211,137,122]),(1176,[205,124,111])]:
-        neck.append(xyz(39*s,height,40*c))
-        skin.append(tone)
-    rings = np.concatenate([xyz(x,y,z),np.vstack(neck)])
-    throat = np.broadcast_to(np.array(skin)[:,None,:],(len(skin),s.size,3))
-    shell(add,'Sailor collar and neck','chest',rings,np.concatenate([colors,throat]))
+    # Sweep the clavicles into the throat, then flare into the underside
+    # of the jaw. Move the nape back as the sections climb the neck.
+    t = np.linspace(0,1,35)[:,None]
+    h,rx,rz,dz = np.moveaxis(spline([
+        (1090,54,52,0),(1093,49,48,1),(1098,43,43,1.4),
+        (1106,37.4,38,1.1),(1116,34,35,0),(1128,32.9,34,-1.6),
+        (1140,33.5,35,-3),(1151,35.5,37,-4.8),
+        (1162,39,41,-6),(1176,44,45,-7)],t),-1,0)
+    facing = (1-t)**3
+    yy = h-facing*(36*tip+13*back-2*s)
+    nape = bell((t-.68)/.36)
+    tendon = bell((np.abs(s)-.42-.49*t)/.17)*front
+    # The jaw hangs lower at the chin than it does behind the ears.
+    # Roll the front of the throat forward before the sides broaden.
+    under_chin = np.clip((h-1121)/22,0,1)
+    under_chin = under_chin*under_chin*(3-2*under_chin)*front**3
+    xx = (rx+1.2*nape*back+3.6*bell((t-.87)/.13))*s
+    zz = dz+rz*c+facing*(17*front**4-5*back)+tendon*nape+16*under_chin
+    # A slanting penumbra beneath the jaw, with reflected warmth under
+    # the chin and a much softer hollow between the collarbones.
+    edge = .47+.10*s+.065*front
+    shade = .08+.20*bell(t/.068)+.13*back+.038*tendon
+    shade += .49/(1+np.exp((edge-t)*12))
+    shade += .08*bell((yy-1082)/11)*front**8
+    throat = mix([255,219,199],[178,97,87],shade)
+    joint = np.clip((h-1124+14*front**2-6*back)/19,0,1)
+    throat = mix(throat,[253,197,179],joint*joint*(3-2*joint))
+    rings = np.concatenate([xyz(x,y,z),xyz(xx,yy,zz)[1:]])
+    shell(add,'Sailor collar and neck','chest',rings,np.concatenate([colors,throat[1:]]))
 
 
 def _bow(add):
@@ -209,16 +226,19 @@ def sweater(add):
     _bow(fitted)
 
 
-def sleeve(add,side,s,wrist):
-    cx,cy,cz = np.array(wrist)*1000
+def sleeve(add,side,s,wrist,elbow,shoulder):
+    cx,cy,cz = wrist*1000
+    ex,ey,ez = elbow*1000
+    ax,ay,az = shoulder*1000
     _knit(add,side+' sleeve',side+'UpperArm',[
         (cy+35,cx,cz,30,29),(cy+40,cx,cz,35,34),
         (cy+48,cx-s,cz-3,41,39),(cy+66,cx-3*s,cz-9,43,41),
-        (cy+96,cx-10*s,cz-19,40,40),(941,146*s,(cz-20)*.53,38,39),
-        (986,138*s,6,37,39),(1025,135*s,1,38,41),
-        (1086,123*s,2,39,45),(1127,113*s,0,41,47),
-        (1157,105*s,0,39,43),(1170,102*s,0,31,34),
-        (1184,99*s,0,16,19),(1187,98*s,0,4,5)
+        (cy+96,cx-10*s,cz*.61+ez*.39,40,40),
+        (ey-45,ex+8*s,ez*.76+cz*.24,38,39),
+        (ey,ex,ez,37,39),(ey+39,ex-4*s,ez*.83+az*.17,38,41),
+        (ay-71,ax+18*s,ez*.48+az*.52,39,45),(ay-30,ax+8*s,az,41,47),
+        (ay,ax,az,39,43),(ay+13,ax-3*s,az,31,34),
+        (ay+27,ax-6*s,az,16,19),(ay+30,ax-7*s,az,4,5)
     ],8,s)
     a = np.arange(48)[None,:]*np.pi/24
     h = np.array([-5,-3,0,4,23,24,30,31,37,40,42])[:,None]

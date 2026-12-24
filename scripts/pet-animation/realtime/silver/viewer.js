@@ -126,6 +126,10 @@
           if (m.name === "Silver") silverFinish(m);
           if (m.name === "Silver (Outline)") {
             m.outlineWidthFactor = .00054;
+            if (/^(Sidelock|Back_fall|Silk_wisp|Flyaway)/.test(node.name)) {
+              m.outlineWidthFactor = .0003;
+              m.outlineColorFactor.setHex(0x775d62);
+            }
             if (node.name === "Parting_flick" || node.name === "Split_tip") {
               m.outlineColorFactor.setHex(0x9c817c);
               m.outlineWidthFactor = .00042;
@@ -239,8 +243,9 @@
     function updateModel() {
       // Pose the rig in 3D. The camera stays upright in both viewports.
       vrm.scene.rotation.y = tilt ? .286 : 0;
-      neck.rotation.z = tilt ? .055 : 0;
-      head.rotation.set(0, tilt ? -.401 : 0, tilt ? .12 : 0, "YXZ");
+      // Distribute the turn between the base of the neck and the skull.
+      neck.rotation.set(tilt ? -.025 : 0, tilt ? -.128 : -.016, tilt ? .066 : .019, "YXZ");
+      head.rotation.set(tilt ? -.017 : -.015, tilt ? -.273 : -.039, tilt ? .108 : .037, "YXZ");
       for (const name of expressions)
         vrm.expressionManager?.setValue(name, Number(name === expression));
       vrm.expressionManager?.update();

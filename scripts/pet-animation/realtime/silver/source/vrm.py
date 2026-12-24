@@ -57,6 +57,11 @@ def _normals(points, faces, supplied):
     return result / np.linalg.norm(result, axis=1, keepdims=True)
 
 
+def _fade(height, base, top):
+    t = np.clip((height-base)/(top-base),0,1)
+    return np.rint(255*t*t*(3-2*t)).astype(np.uint8)
+
+
 class Avatar:
     def __init__(self, bones):
         self.data = bytearray()
@@ -153,13 +158,20 @@ class Avatar:
         joints[:, 0] = self.joints[bone]
         weights = np.zeros_like(joints)
         weights[:, 0] = 255
-        # Let the roots turn with the skull without swinging the full length
-        # of the hair through the collar. Both bind transforms use world space.
-        if name.startswith("Back fall") or name == "Sidelock":
-            t = np.clip((v[:, 1] - 1.045) / .24, 0, 1)
-            joints[:, 1] = self.joints["chest"]
-            weights[:, 0] = np.rint(255 * t**2 * (3 - 2*t))
-            weights[:, 1] = 255 - weights[:, 0]
+        if name == "Sailor collar and neck":
+            # Keep the red collar on the torso. Two overlapping rotations
+            # bring the top of the throat inside the skull in a tilted pose.
+            joints[:,1] = self.joints["neck"]
+            joints[:,2] = self.joints["head"]
+            weights[:,0] = 255-_fade(v[:,1],1.212,1.251)
+            weights[:,2] = _fade(v[:,1],1.24,1.284)
+            weights[:,1] = 255-weights[:,0]-weights[:,2]
+        elif name.startswith("Back fall") or name == "Sidelock":
+            # Keep the roots on the skull. Let the locks settle on the
+            # shoulder before their tips approach the front of the collar.
+            joints[:,1] = self.joints["chest"]
+            weights[:,0] = _fade(v[:,1],1.084,1.285)
+            weights[:,1] = 255-weights[:,0]
         attrs = {
             "POSITION": self._store(v, "VEC3", bounds=True),
             "NORMAL": self._store(_normals(v, f, normals), "VEC3"),

@@ -17,7 +17,7 @@ def check_pose(doc, data):
     joints = doc["skins"][0]["joints"]
     head = joints.index(bones["head"]["node"])
     chest = joints.index(bones["chest"]["node"])
-    assert bones["neck"]["node"] in joints
+    neck = joints.index(bones["neck"]["node"])
 
     def vector(index):
         acc = doc["accessors"][index]
@@ -30,7 +30,18 @@ def check_pose(doc, data):
         weights = vector(attrs["WEIGHTS_0"])
         bone = vector(attrs["JOINTS_0"])
         assert np.all(weights.sum(axis=1) == 255)
-        if mesh["name"].startswith(("Back fall", "Sidelock")):
+        if mesh["name"] == "Sailor collar and neck":
+            # The collar remains rigid. The middle rings bend with the
+            # neck and the uppermost rings must stay inside the moving jaw.
+            acc = doc["accessors"][attrs["POSITION"]]
+            view = doc["bufferViews"][acc["bufferView"]]
+            y = np.frombuffer(data, "<f4", 3*acc["count"], view["byteOffset"]).reshape(-1,3)[:,1]
+            assert np.all(bone[:,:3] == [chest, neck, head])
+            assert np.all(weights[y < 1.212,0] == 255)
+            assert np.all(weights[y > 1.284,2] == 255)
+            assert weights[:,1].max() > 200
+            assert np.any((weights[:,:3] > 0).all(axis=1))
+        elif mesh["name"].startswith(("Back fall", "Sidelock")):
             assert np.all(bone[:, 0] == head) and np.all(bone[:, 1] == chest)
             assert np.any((weights[:, 0] > 0) & (weights[:, 0] < 255))
         elif mesh["name"] in FRINGE or mesh["name"] in {"Porcelain", "Honey iris", "Crown tuft", "Amber L"}:
@@ -93,7 +104,14 @@ def check_outfit(parts, read):
     assert np.ptp(folds[folds[:,1] < skirt+.025,0]) > .32
     assert np.ptp(folds[folds[:,1] > hem,0]) < .28
     assert collar < shoulders < chin < throat
+    neck = surface("Sailor collar and neck")[0]
+    throat_band = neck[(neck[:,1] > 1.24) & (neck[:,1] < 1.254)]
+    assert .048 < np.ptp(throat_band[:,0]) < .056
+    # The supporting hip and the opposite shoulder are raised.
+    assert .008 < height("right sleeve")[1]-height("left sleeve")[1] < .025
+    assert .008 < folds[folds[:,0] > .1,1].max()-folds[folds[:,0] < -.08,1].max() < .025
     knot, top = height("Ribbon knot")
+    knot_x = surface("Ribbon knot")[0][:,0].mean()
     assert knot < top < chin and top < shoulders
     assert .745 < (knot+top)/(2*crown) < .765
     assert gap("Ribbon knot","Knit pullover") < .005
@@ -125,7 +143,7 @@ def check_outfit(parts, read):
         assert gap(part+" clasp",part+" strap") < .001
         assert gap(part+" pin",part+" clasp") < .001
         tip = min(tips)
-        assert skirt < tip < palm < cuff < wrist < sleeve < seam < shoulder < shoulders
+        assert skirt < tip < palm < cuff < wrist < sleeve < seam < shoulder < chin
         assert .443 < tip/crown < .467 and abs(shoulders-shoulder) < .04
         assert height(part+" tights")[1] > skirt
         shin = surface(part+" tights")[0]
@@ -133,7 +151,10 @@ def check_outfit(parts, read):
         assert thigh[:,2].max() < .084 and thigh[:,2].min() > -.08
         for piece in ("Bow loop ", "Ribbon "):
             points = surface(piece+str(sign))[0]
-            assert (points[:,0]*sign > 0).all()
+            # Measure from the shifted knot, allowing a small overlap
+            # at the centre where the fabric tucks under the knot.
+            offset = (points[:,0]-knot_x)*sign
+            assert offset.min() > -.0005 and offset.mean() > .015
             assert points[:,1].min() < knot < points[:,1].max()
             assert points[:,2].min() > .055
         # Contrasting yarn runs down the front and sides, including the cuffs.
@@ -168,8 +189,8 @@ def check_details(doc, data):
             coord = read(attrs["TEXCOORD_0"], "<u2", 2)
             pos = read(attrs["POSITION"], "<f4", 3)
             assert len(coord) == len(pos) and np.isfinite(pos).all()
-            if mesh["name"] in FRINGE:
-                # The final ring of each bang must taper below 0.3 mm.
+            if mesh["name"] in FRINGE or mesh["name"].startswith(("Back fall", "Sidelock")):
+                # The final ring of each lock must taper below 0.3 mm.
                 tip = pos[coord[:,1] == 65535]
                 assert np.ptp(tip, axis=0).max() < .0003, mesh["name"]
             # Both sides of the wrap must meet, with increasing root-to-tip V.

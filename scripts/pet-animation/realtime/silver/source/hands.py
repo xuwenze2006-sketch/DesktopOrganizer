@@ -17,7 +17,16 @@ def _surface(add, name, side, wrist, sign, twist, points, colors):
     rgb = np.vstack([colors.reshape(-1,3), colors[[0,-1]].mean(axis=1)])
     x,y,z = p.T
     c,s = np.cos(twist), np.sin(twist)
-    vertices = wrist + .001*xyz(1.035*sign*(c*x-s*z),1.15*y,1.035*(s*x+c*z))
+    # The forward wrist flexes a little, the trailing hand settles back
+    # toward the skirt. Apply the same rotation to the shading normals.
+    pitch = -.03 if sign>0 else .055
+    cp,sp = np.cos(pitch),np.sin(pitch)
+
+    def flex(x,y,z):
+        forward = s*x+c*z
+        return xyz(sign*(c*x-s*z),cp*y+sp*forward,cp*forward-sp*y)
+
+    vertices = wrist + .001*flex(1.035*x,1.15*y,1.035*z)
     # Blend the six separate surfaces into a continuous lit skin at their
     # junctions. Keep the creases only in the webs between the fingers.
     loop = np.roll(points,-1,axis=1)-np.roll(points,1,axis=1)
@@ -37,13 +46,13 @@ def _surface(add, name, side, wrist, sign, twist, points, colors):
         # The webbing stays warm where neighbouring fingers turn inward.
         rgb = mix(rgb,[182,91,77],.34*bell((y+66)/9)*np.abs(normal[:,2])**3)
     nx,ny,nz = normal.T
-    normal = xyz(sign*(c*nx-s*nz),ny,s*nx+c*nz)
+    normal = unit(flex(nx,ny*1.035/1.15,nz))
     add(side+' '+name,vertices,faces,'#ffdac9',bone=side+'Hand',colors=rgb,normals=normal)
 
 
 def hand(add, side, s, wrist):
     # Turn each hand a little to show the thumb web in front view.
-    twist = .34 if s > 0 else .26
+    twist = .31 if s > 0 else .51
 
     # The palm widens below the wrist, then narrows into the four knuckles.
     # Each section describes drop, outward and forward offsets and both radii.
