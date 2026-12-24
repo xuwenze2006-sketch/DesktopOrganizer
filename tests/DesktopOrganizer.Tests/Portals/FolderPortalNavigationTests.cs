@@ -13,6 +13,126 @@ namespace DesktopOrganizer.Tests;
 public sealed class FolderPortalNavigationTests
 {
     [STATestMethod]
+    public void SameDirectoryRefresh_FiveHundredIdenticalRowsKeepTheirMenusAndSelection()
+    {
+        using var fixture = new Fixture();
+        for (int i = 0; i < 500; i++) File.WriteAllText(fixture.PathOf($@"B\{i:000}.txt"), "");
+        fixture.Read("B");
+        fixture.Read("B");
+        var list = fixture.List;
+        list.SelectedIndex = 20;
+        object[] rows = list.Items.Cast<object>().ToArray();
+        Assert.HasCount(500, rows);
+        ContextMenu menu = ((ListBoxItem)rows[20]).ContextMenu;
+        long before = GC.GetAllocatedBytesForCurrentThread();
+        fixture.Read("B");
+        long bytes = GC.GetAllocatedBytesForCurrentThread() - before;
+        int retained = rows.Zip(fixture.List.Items.Cast<object>()).Count(p => ReferenceEquals(p.First, p.Second));
+        Console.WriteLine($"Portal500: retained={retained}, uiBytes={bytes}");
+        Assert.AreEqual(500, retained);
+        Assert.AreSame(list, fixture.List);
+        Assert.AreSame(rows[20], list.SelectedItem);
+        Assert.AreSame(menu, ((ListBoxItem)list.SelectedItem).ContextMenu);
+        fixture.Invoke("EnsureFolderPortalVisuals");
+        Assert.AreSame(list, fixture.List);
+    }
+
+    [STATestMethod]
+    public void SameDirectoryRefresh_PreservesTopItemIndependentlyOfOffscreenSelection()
+    {
+        using var fixture = new Fixture();
+        for (int i = 0; i < 60; i++) File.WriteAllText(fixture.PathOf($@"B\item{i:00}.txt"), "");
+        fixture.Read("B");
+        var list = fixture.List;
+        using var source = new FocusCountdownUiTests.OffscreenSource(fixture.Window.IconCanvas);
+        void Layout()
+        {
+            for (int pass = 0; pass < 2; pass++)
+            {
+                fixture.Visual.Measure(new Size(340, 280));
+                fixture.Visual.Arrange(new Rect(0, 0, 340, 280));
+                fixture.Visual.UpdateLayout();
+                Dispatcher.CurrentDispatcher.Invoke(() => { }, DispatcherPriority.ContextIdle);
+            }
+        }
+        list.SelectedIndex = 2;
+        Layout();
+        var scroll = Fixture.Descendants(list).OfType<ScrollViewer>().First();
+        scroll.ScrollToVerticalOffset(24);
+        Layout();
+        Assert.AreEqual(24d, scroll.VerticalOffset, 0.01);
+        object anchor = list.Items[24];
+        fixture.Read("B");
+        Layout();
+        Assert.AreEqual(24d, scroll.VerticalOffset, 0.01);
+        Assert.AreSame(anchor, list.Items[24]);
+        File.WriteAllText(fixture.PathOf(@"B\000.txt"), "");
+        fixture.Read("B");
+        Layout();
+        Assert.AreSame(list, fixture.List);
+        Assert.AreSame(anchor, list.Items[(int)scroll.VerticalOffset]);
+        Assert.AreEqual(fixture.PathOf(@"B\item02.txt"), fixture.SelectedPath);
+        File.Delete(fixture.SelectedPath!);
+        fixture.Read("B");
+        Layout();
+        Assert.IsNull(fixture.SelectedPath);
+        Assert.AreSame(anchor, list.Items[(int)scroll.VerticalOffset]);
+    }
+
+    [STATestMethod]
+    public void SameDirectoryRefresh_ReplacesChangedRowsAndKeepsLatestUserSelection()
+    {
+        using var fixture = new Fixture();
+        fixture.Read("");
+        fixture.Read("A");
+        var list = fixture.List;
+        var nested = list.Items[0];
+        object before = list.Items[1];
+        File.SetLastWriteTimeUtc(fixture.PathOf(@"A\one.txt"), DateTime.UtcNow.AddDays(-1));
+        fixture.Read("A", () =>
+        {
+            Assert.IsFalse(fixture.Button("FolderPortalBackButton").IsEnabled);
+            fixture.Select(@"A\two.txt");
+        });
+        Assert.AreSame(list, fixture.List);
+        Assert.AreSame(nested, list.Items[0]);
+        Assert.AreNotSame(before, list.Items[1]);
+        Assert.AreEqual(fixture.PathOf(@"A\two.txt"), fixture.SelectedPath);
+        Assert.IsTrue(fixture.Button("FolderPortalBackButton").IsEnabled);
+        fixture.FailRead = true;
+        fixture.Read("A");
+        Assert.AreSame(list, fixture.List);
+        Assert.IsTrue(Fixture.Descendants(fixture.Visual).OfType<TextBlock>().Any(t => t.Text.Contains("已过期")));
+        fixture.FailRead = false;
+        fixture.Read("B");
+        Assert.AreNotSame(list, fixture.List);
+        Assert.IsNull(fixture.SelectedPath);
+    }
+
+    [STATestMethod]
+    public void SameDirectoryRefresh_EmptyAndErrorDoNotLeavePlaceholdersInRealRows()
+    {
+        using var fixture = new Fixture();
+        fixture.Read("B");
+        var list = fixture.List;
+        Assert.HasCount(1, list.Items);
+        fixture.FailRead = true;
+        fixture.Read("B");
+        Assert.AreSame(list, fixture.List);
+        Assert.AreEqual(0, list.Items.Count);
+        fixture.FailRead = false;
+        File.WriteAllText(fixture.PathOf(@"B\first.txt"), "");
+        fixture.Read("B");
+        Assert.HasCount(1, list.Items);
+        fixture.Select(@"B\first.txt");
+        File.Delete(fixture.SelectedPath!);
+        fixture.Read("B");
+        Assert.HasCount(1, list.Items);
+        Assert.IsNull(((ListBoxItem)list.Items[0]).Tag);
+        Assert.IsNull(list.SelectedItem);
+    }
+
+    [STATestMethod]
     public void BackAndForward_RestoreSelectionForEachSuccessfulVisit()
     {
         using var fixture = new Fixture();
@@ -635,7 +755,7 @@ public sealed class FolderPortalNavigationTests
             }
         }
 
-        private static IEnumerable<DependencyObject> Descendants(DependencyObject root)
+        public static IEnumerable<DependencyObject> Descendants(DependencyObject root)
         {
             yield return root;
             for (int i = 0; i < VisualTreeHelper.GetChildrenCount(root); i++)

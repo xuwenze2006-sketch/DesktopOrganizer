@@ -21,7 +21,7 @@ public partial class MainWindow
                     $"{action}（{shortcut}）：{FormatFolderPortalBreadcrumb(target.RelativePath)}",
                 (_, _) => NavigateFolderPortalHistory(portal, direction));
             button.Name = direction < 0 ? "FolderPortalBackButton" : "FolderPortalForwardButton";
-            button.IsEnabled = target != null && !state.IsLoading;
+            button.IsEnabled = target != null;
             System.Windows.Automation.AutomationProperties.SetName(button, action);
             buttons.Children.Add(button);
         }
@@ -50,7 +50,7 @@ public partial class MainWindow
             Foreground = WarmPaperTheme.SecondaryTextBrush,
             Background = WarmPaperTheme.SoftSurfaceBrush,
             BorderBrush = WarmPaperTheme.BorderBrush,
-            IsEnabled = !state.IsLoading && !string.IsNullOrEmpty(current),
+            IsEnabled = !string.IsNullOrEmpty(current),
             ToolTip = $"{Path.Combine(portal.RootPath, current)}\n点击路径，直接返回任一上级目录"
         };
         System.Windows.Automation.AutomationProperties.SetName(pathButton, "选择上级目录");
@@ -78,6 +78,8 @@ public partial class MainWindow
         pathButton.Click += (_, _) => DesktopContextMenuAppearance.OpenBelow(menu, pathButton);
         Grid.SetColumn(pathButton, 1);
         row.Children.Add(pathButton);
+        // 同目录刷新只需暂时禁用导航，控件和回访目标保持不变。
+        row.IsEnabled = !state.IsLoading;
         return row;
     }
 

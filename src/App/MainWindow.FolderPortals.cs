@@ -37,8 +37,9 @@ namespace DesktopOrganizer
             public bool IsStale { get; set; }
             public string? ErrorMessage { get; set; }
             public PortalReadResult? LastSuccessfulResult { get; set; }
-            public int VisualRevision { get; set; }
-            public ListBox? CurrentList { get; set; }
+            public FolderPortalListView? View { get; set; }
+            public ListBox? CurrentList => View?.List;
+            public FrameworkElement? Navigation { get; set; }
             public string? PendingSelectionPath { get; set; }
             public string? PendingSelectionRelativePath { get; set; }
             public FolderPortalNavigationHistory NavigationHistory { get; } = new();
@@ -88,7 +89,7 @@ namespace DesktopOrganizer
                     continue;
                 }
 
-                string fingerprint = GetFolderPortalVisualFingerprint(portal, state);
+                string fingerprint = GetFolderPortalVisualFingerprint(portal);
                 bool reusable =
                     _folderPortalVisuals.TryGetValue(portal.Id, out FrameworkElement? visual) &&
                     _folderPortalVisualFingerprints.TryGetValue(portal.Id, out string? oldFingerprint) &&
@@ -159,7 +160,8 @@ namespace DesktopOrganizer
             };
             pathPanel.Children.Add(rootPathText);
 
-            pathPanel.Children.Add(CreateFolderPortalNavigation(portal, state));
+            state.Navigation = CreateFolderPortalNavigation(portal, state);
+            pathPanel.Children.Add(state.Navigation);
             Grid.SetRow(pathPanel, 1);
             rootGrid.Children.Add(pathPanel);
 
@@ -280,53 +282,6 @@ namespace DesktopOrganizer
             FolderPortalInfo portal,
             FolderPortalRuntimeState state)
         {
-            var body = new Grid
-            {
-                Margin = new Thickness(10, 0, 10, 10)
-            };
-            body.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto });
-            body.RowDefinitions.Add(new RowDefinition { Height = new GridLength(1, GridUnitType.Star) });
-            body.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto });
-
-            string? statusMessage = null;
-            Brush statusForeground = WarmPaperTheme.MutedTextBrush;
-            if (state.IsLoading)
-            {
-                statusMessage = state.LastSuccessfulResult == null
-                    ? "正在读取文件夹内容…"
-                    : "正在刷新；当前仍显示上次成功内容…";
-            }
-            else if (!string.IsNullOrWhiteSpace(state.ErrorMessage))
-            {
-                statusMessage = state.IsStale
-                    ? $"读取失败，以下为上次成功内容（已过期）：{state.ErrorMessage}"
-                    : $"读取失败：{state.ErrorMessage}";
-                statusForeground = new SolidColorBrush(Color.FromRgb(151, 90, 32));
-            }
-
-            if (!string.IsNullOrWhiteSpace(statusMessage))
-            {
-                var status = new Border
-                {
-                    Background = new SolidColorBrush(Color.FromRgb(255, 241, 214)),
-                    CornerRadius = new CornerRadius(6),
-                    Padding = new Thickness(7, 4, 7, 4),
-                    Margin = new Thickness(0, 0, 0, 6),
-                    Child = new TextBlock
-                    {
-                        Text = statusMessage,
-                        Foreground = statusForeground,
-                        FontSize = 10.5,
-                        TextWrapping = TextWrapping.Wrap,
-                        MaxHeight = 34,
-                        TextTrimming = TextTrimming.CharacterEllipsis,
-                        ToolTip = statusMessage
-                    }
-                };
-                Grid.SetRow(status, 0);
-                body.Children.Add(status);
-            }
-
             var list = new ListBox
             {
                 Background = MediaBrushes.Transparent,
@@ -337,7 +292,6 @@ namespace DesktopOrganizer
                 HorizontalContentAlignment = HorizontalAlignment.Stretch,
                 ToolTip = "方向键选择；Enter 打开或进入；Shift+Enter 在资源管理器中显示；Ctrl+C 复制路径；Alt+←/→ 后退/前进；Alt+↑ 或 Backspace 返回上一级；Alt+Home 返回根目录；F5 手动刷新"
             };
-            state.CurrentList = list;
             ScrollViewer.SetCanContentScroll(list, true);
             VirtualizingPanel.SetIsVirtualizing(list, true);
             VirtualizingPanel.SetVirtualizationMode(list, VirtualizationMode.Recycling);
@@ -425,45 +379,9 @@ namespace DesktopOrganizer
                 OpenFolderPortalEntry(portal, entry!);
             };
 
-            IReadOnlyList<PortalDirectoryEntry> entries =
-                state.LastSuccessfulResult?.Entries ?? Array.Empty<PortalDirectoryEntry>();
-            foreach (PortalDirectoryEntry entry in entries)
-            {
-                list.Items.Add(CreateFolderPortalEntry(portal, entry));
-            }
-
-            if (entries.Count == 0 && !state.IsLoading && string.IsNullOrWhiteSpace(state.ErrorMessage))
-            {
-                list.Items.Add(new ListBoxItem
-                {
-                    IsHitTestVisible = false,
-                    Content = new TextBlock
-                    {
-                        Text = "此文件夹为空",
-                        Foreground = WarmPaperTheme.MutedTextBrush,
-                        Margin = new Thickness(8, 12, 8, 12),
-                        HorizontalAlignment = HorizontalAlignment.Center
-                    }
-                });
-            }
-            Grid.SetRow(list, 1);
-            body.Children.Add(list);
-
-            string footerText = state.LastSuccessfulResult == null
-                ? "未读取 · F5 刷新"
-                : $"{entries.Count} 项" +
-                  (state.LastSuccessfulResult.IsTruncated ? "（仅显示前 500 项）" : string.Empty) +
-                  " · F5 刷新";
-            var footer = new TextBlock
-            {
-                Text = footerText,
-                Foreground = WarmPaperTheme.MutedTextBrush,
-                FontSize = 9.5,
-                Margin = new Thickness(2, 5, 0, 0)
-            };
-            Grid.SetRow(footer, 2);
-            body.Children.Add(footer);
-            return body;
+            state.View = new FolderPortalListView(list, entry => CreateFolderPortalEntry(portal, entry));
+            state.View.Update(state.LastSuccessfulResult, state.IsLoading, state.ErrorMessage);
+            return state.View.Body;
         }
 
         private ListBoxItem CreateFolderPortalEntry(
@@ -740,7 +658,6 @@ namespace DesktopOrganizer
             }
 
             state.ErrorMessage = null;
-            state.VisualRevision++;
             _ = ObserveFolderPortalReadAsync(state.Reads.ReadAsync(
                 _folderPortalService, portal, requestedPath, _lifetimeCts.Token,
                 () => RefreshFolderPortalVisual(portal),
@@ -819,7 +736,6 @@ namespace DesktopOrganizer
                     ? "未能读取文件夹内容。"
                     : result.ErrorMessage;
             }
-            state.VisualRevision++;
             RefreshFolderPortalVisual(portal);
 
             if (result.Success &&
@@ -1117,6 +1033,18 @@ namespace DesktopOrganizer
                 return;
             }
 
+            string fingerprint = GetFolderPortalVisualFingerprint(portal);
+            if (state.View is { } view && state.Navigation is { } navigation && state.PendingSelectionPath == null &&
+                _folderPortalVisualFingerprints.TryGetValue(portal.Id, out string? previous) &&
+                previous == fingerprint &&
+                _folderPortalVisuals.TryGetValue(portal.Id, out var existing) &&
+                IconCanvas.Children.Contains(existing))
+            {
+                navigation.IsEnabled = !state.IsLoading;
+                view.Update(state.LastSuccessfulResult, state.IsLoading, state.ErrorMessage);
+                return;
+            }
+
             bool waitingForSelectionDirectory = state.IsLoading &&
                 !string.Equals(
                     state.PendingSelectionRelativePath,
@@ -1140,8 +1068,7 @@ namespace DesktopOrganizer
             RemoveFolderPortalVisual(portal.Id, removeRuntimeState: false);
             FrameworkElement visual = CreateFolderPortalVisual(portal, state);
             _folderPortalVisuals[portal.Id] = visual;
-            _folderPortalVisualFingerprints[portal.Id] =
-                GetFolderPortalVisualFingerprint(portal, state);
+            _folderPortalVisualFingerprints[portal.Id] = fingerprint;
             IconCanvas.Children.Add(visual);
             Canvas.SetLeft(visual, portal.X);
             Canvas.SetTop(visual, portal.Y);
@@ -1286,7 +1213,8 @@ namespace DesktopOrganizer
                     out FolderPortalRuntimeState? state))
             {
                 if (removeRuntimeState) state.Reads.Cancel();
-                state.CurrentList = null;
+                state.View = null;
+                state.Navigation = null;
             }
             if (removeRuntimeState)
             {
@@ -1603,9 +1531,7 @@ namespace DesktopOrganizer
             return "根目录  ›  " + string.Join("  ›  ", segments);
         }
 
-        private string GetFolderPortalVisualFingerprint(
-            FolderPortalInfo portal,
-            FolderPortalRuntimeState state) =>
+        private string GetFolderPortalVisualFingerprint(FolderPortalInfo portal) =>
             string.Join(
                 '|',
                 portal.Name,
@@ -1614,7 +1540,6 @@ namespace DesktopOrganizer
                 portal.Width.ToString("R", System.Globalization.CultureInfo.InvariantCulture),
                 portal.Height.ToString("R", System.Globalization.CultureInfo.InvariantCulture),
                 portal.IsCollapsed ? "1" : "0",
-                _appLayout.IsEditMode ? "1" : "0",
-                state.VisualRevision.ToString(System.Globalization.CultureInfo.InvariantCulture));
+                _appLayout.IsEditMode ? "1" : "0");
     }
 }
