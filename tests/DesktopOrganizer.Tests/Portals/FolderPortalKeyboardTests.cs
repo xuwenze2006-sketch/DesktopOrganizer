@@ -141,7 +141,7 @@ public sealed class FolderPortalKeyboardTests
     {
         Assert.AreEqual(
             expected,
-            MainWindow.ShouldPreserveFolderPortalPendingSelection(
+            FolderPortalRuntimeState.ShouldPreservePendingSelection(
                 pendingSelectionPath,
                 pendingSelectionRelativePath,
                 requestedRelativePath,
@@ -152,25 +152,25 @@ public sealed class FolderPortalKeyboardTests
     public void CanRetainPendingSelectionAfterFailedRead_RequiresValidatedStaleEntry()
     {
         Assert.IsTrue(
-            MainWindow.CanRetainFolderPortalPendingSelectionAfterFailedRead(
+            FolderPortalRuntimeState.CanRetainPendingSelectionAfterFailedRead(
                 @"C:\Root\Child",
                 "",
                 "",
                 [@"C:\Root\Other", @"c:\root\CHILD"]));
         Assert.IsFalse(
-            MainWindow.CanRetainFolderPortalPendingSelectionAfterFailedRead(
+            FolderPortalRuntimeState.CanRetainPendingSelectionAfterFailedRead(
                 @"C:\Root\Child",
                 @"Child",
                 @"Child\Nested",
                 [@"C:\Root\Child"]));
         Assert.IsFalse(
-            MainWindow.CanRetainFolderPortalPendingSelectionAfterFailedRead(
+            FolderPortalRuntimeState.CanRetainPendingSelectionAfterFailedRead(
                 @"C:\Root\Child",
                 "",
                 "",
                 [@"C:\Root\Other"]));
         Assert.IsFalse(
-            MainWindow.CanRetainFolderPortalPendingSelectionAfterFailedRead(
+            FolderPortalRuntimeState.CanRetainPendingSelectionAfterFailedRead(
                 null,
                 "",
                 "",

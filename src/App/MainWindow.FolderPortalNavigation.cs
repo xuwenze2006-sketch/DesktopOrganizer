@@ -91,19 +91,6 @@ public partial class MainWindow
         StartFolderPortalRead(portal, target.RelativePath, preferredSelectionPath: null, target);
     }
 
-    private static void RememberFolderPortalVisitSelection(FolderPortalRuntimeState state)
-    {
-        if (state.LastSuccessfulResult is not { } result) return;
-        if (state.CurrentList != null)
-            state.NavigationHistory.RememberSelection(result.CurrentRelativePath,
-                (state.CurrentList.SelectedItem as ListBoxItem)?.Tag as PortalDirectoryEntry);
-        else if (string.Equals(state.PendingSelectionRelativePath, result.CurrentRelativePath,
-                     StringComparison.OrdinalIgnoreCase))
-            state.NavigationHistory.RememberSelection(result.CurrentRelativePath,
-                result.Entries.FirstOrDefault(entry => string.Equals(entry.FullPath,
-                    state.PendingSelectionPath, StringComparison.OrdinalIgnoreCase)));
-    }
-
     private void NavigateFolderPortalAncestor(FolderPortalInfo portal, string ancestor)
     {
         if (!IsCurrentFolderPortal(portal)) return;

@@ -23,36 +23,6 @@ namespace DesktopOrganizer
         private bool _folderPortalDragMoved;
         private bool _isCompletingFolderPortalDrag;
 
-        private sealed class FolderPortalRuntimeState(FolderPortalInfo owner)
-        {
-            private readonly string _rootPath = owner.RootPath;
-            private readonly string _rootIdentity = owner.RootIdentity;
-
-            public bool Matches(FolderPortalInfo portal) =>
-                ReferenceEquals(owner, portal) &&
-                _rootPath == portal.RootPath && _rootIdentity == portal.RootIdentity;
-
-            public FolderPortalReadSession Reads { get; } = new();
-            public CancellationTokenSource? PendingCommand { get; set; }
-
-            public void CancelCommand()
-            {
-                PendingCommand?.Cancel();
-                PendingCommand = null;
-            }
-
-            public bool IsLoading => Reads.IsLoading;
-            public bool IsStale { get; set; }
-            public string? ErrorMessage { get; set; }
-            public PortalReadResult? LastSuccessfulResult { get; set; }
-            public FolderPortalListView? View { get; set; }
-            public ListBox? CurrentList => View?.List;
-            public FrameworkElement? Navigation { get; set; }
-            public string? PendingSelectionPath { get; set; }
-            public string? PendingSelectionRelativePath { get; set; }
-            public FolderPortalNavigationHistory NavigationHistory { get; } = new();
-        }
-
         private FolderPortalRuntimeState? FindFolderPortalState(FolderPortalInfo portal) =>
             _folderPortalRuntimeStates.TryGetValue(portal.Id, out var state) && state.Matches(portal)
                 ? state : null;
@@ -63,8 +33,7 @@ namespace DesktopOrganizer
             // 手动刷新可能早于视觉重建。新根和同 ID 新实例都不能复用旧缓存或历史。
             if (_folderPortalRuntimeStates.Remove(portal.Id, out var old))
             {
-                old.Reads.Cancel();
-                old.CancelCommand();
+                old.Cancel();
                 _folderPortalWatcherCoordinator.Unbind(portal.Id);
             }
             var state = new FolderPortalRuntimeState(portal);
@@ -572,25 +541,8 @@ namespace DesktopOrganizer
         {
             if (!IsCurrentFolderPortal(portal) || _lifetimeCts.IsCancellationRequested) return;
             var state = PrepareFolderPortalRead(portal);
-            state.CancelCommand();
             _folderPortalWatcherCoordinator.CancelPending(portal.Id);
-
-            RememberFolderPortalVisitSelection(state);
-            string requestedPath = string.IsNullOrWhiteSpace(requestedRelativePath) ? string.Empty : requestedRelativePath;
-            if (!ShouldPreserveFolderPortalPendingSelection(
-                    state.PendingSelectionPath,
-                    state.PendingSelectionRelativePath,
-                    requestedPath,
-                    preferredSelectionPath))
-            {
-                state.PendingSelectionPath = preferredSelectionPath;
-                state.PendingSelectionRelativePath =
-                    string.IsNullOrWhiteSpace(preferredSelectionPath)
-                        ? null
-                        : requestedPath;
-            }
-
-            state.ErrorMessage = null;
+            string requestedPath = state.BeginRead(requestedRelativePath, preferredSelectionPath);
             _ = ObserveFolderPortalOperationAsync(state.Reads.ReadAsync(
                 _folderPortalService, portal, requestedPath, _lifetimeCts.Token,
                 () => RefreshFolderPortalVisual(portal),
@@ -620,37 +572,11 @@ namespace DesktopOrganizer
             if (!IsCurrentFolderPortal(portal) || !ReferenceEquals(FindFolderPortalState(portal), state))
                 return;
 
+            bool pathChanged = state.ApplyRead(result, historyTarget);
             bool refreshAfterWatcherBind = false;
             if (result.Success)
             {
-                RememberFolderPortalVisitSelection(state);
-                state.NavigationHistory.RecordSuccess(result.CurrentRelativePath, historyTarget);
-                if (historyTarget != null)
-                {
-                    // 失败时仍显示旧目录，只有成功后才能应用回访目标的选择。
-                    state.PendingSelectionPath = historyTarget.RestoreSelection(result);
-                    state.PendingSelectionRelativePath = result.CurrentRelativePath;
-                }
-                else if (state.CurrentList == null &&
-                    state.LastSuccessfulResult is { } previous &&
-                    string.Equals(previous.CurrentRelativePath, result.CurrentRelativePath, StringComparison.OrdinalIgnoreCase) &&
-                    string.Equals(state.PendingSelectionRelativePath, result.CurrentRelativePath, StringComparison.OrdinalIgnoreCase))
-                {
-                    // 折叠期间没有列表执行行差异更新，沿用这次访问记录的文件身份。
-                    state.PendingSelectionPath = state.NavigationHistory.RecallSelection(result);
-                }
-                bool pathChanged = !string.Equals(
-                    portal.CurrentRelativePath,
-                    result.CurrentRelativePath,
-                    StringComparison.OrdinalIgnoreCase);
-                portal.CurrentRelativePath = result.CurrentRelativePath;
-                state.LastSuccessfulResult = result;
-                state.IsStale = false;
-                state.ErrorMessage = null;
-                if (pathChanged)
-                {
-                    SaveLayout();
-                }
+                if (pathChanged) SaveLayout();
 
                 if (!_isSafeModeActive && !_isClosing)
                 {
@@ -661,21 +587,7 @@ namespace DesktopOrganizer
             }
             else
             {
-                if (!CanRetainFolderPortalPendingSelectionAfterFailedRead(
-                        state.PendingSelectionPath,
-                        state.PendingSelectionRelativePath,
-                        state.LastSuccessfulResult?.CurrentRelativePath,
-                        state.LastSuccessfulResult?.Entries.Select(entry => entry.FullPath) ??
-                            Enumerable.Empty<string>()))
-                {
-                    state.PendingSelectionPath = null;
-                    state.PendingSelectionRelativePath = null;
-                }
                 _folderPortalWatcherCoordinator.CancelPending(portal.Id);
-                state.IsStale = state.LastSuccessfulResult != null;
-                state.ErrorMessage = string.IsNullOrWhiteSpace(result.ErrorMessage)
-                    ? "未能读取文件夹内容。"
-                    : result.ErrorMessage;
             }
             RefreshFolderPortalVisual(portal);
 
@@ -883,7 +795,7 @@ namespace DesktopOrganizer
             if (!IsCurrentFolderPortal(portal)) return;
             // 也记录主动清空的选择，防止展开时恢复过时访问记录。
             if (FindFolderPortalState(portal) is { } state)
-                RememberFolderPortalVisitSelection(state);
+                state.RememberVisitSelection();
             portal.IsCollapsed = !portal.IsCollapsed;
             Point clamped = ClampRectToUsableDesktop(
                 portal.X,
@@ -916,24 +828,12 @@ namespace DesktopOrganizer
                 return;
             }
 
-            bool waitingForSelectionDirectory = state.IsLoading &&
-                !string.Equals(
-                    state.PendingSelectionRelativePath,
-                    state.LastSuccessfulResult?.CurrentRelativePath,
-                    StringComparison.OrdinalIgnoreCase);
+            bool waitingForSelectionDirectory = state.WaitingForSelectionDirectory;
             // 收起时没有列表。失败或刷新取代导航后才回取当前访问，不能提前覆盖目标选择。
             string? selectedEntryPath = state.CurrentList == null && !waitingForSelectionDirectory
                 ? state.NavigationHistory.RecallSelection(state.LastSuccessfulResult)
                 : GetSelectedFolderPortalEntryPath(state.CurrentList);
-            if (portal.IsCollapsed &&
-                !string.IsNullOrWhiteSpace(selectedEntryPath) &&
-                string.IsNullOrWhiteSpace(state.PendingSelectionPath))
-            {
-                // 收起后列表会被移除，沿用待恢复选择；导航指定的目录优先。
-                state.PendingSelectionPath = selectedEntryPath;
-                state.PendingSelectionRelativePath =
-                    state.LastSuccessfulResult?.CurrentRelativePath ?? portal.CurrentRelativePath;
-            }
+            state.RememberCollapsedSelection(selectedEntryPath);
             bool previousListHadFocus = state.CurrentList?.IsKeyboardFocusWithin == true;
             RemoveFolderPortalVisual(portal.Id, removeRuntimeState: false);
             FrameworkElement visual = CreateFolderPortalVisual(portal, state);
@@ -971,8 +871,7 @@ namespace DesktopOrganizer
                     replacementList != null,
                     restoredSelectionIndex))
             {
-                state.PendingSelectionPath = null;
-                state.PendingSelectionRelativePath = null;
+                state.ClearPendingSelection();
             }
 
             if (ShouldRestoreFolderPortalListFocus(
@@ -1026,40 +925,6 @@ namespace DesktopOrganizer
             (waitingForSelectionDirectory ||
              (!hasReplacementList && restoredSelectionIndex >= 0));
 
-        internal static bool ShouldPreserveFolderPortalPendingSelection(
-            string? pendingSelectionPath,
-            string? pendingSelectionRelativePath,
-            string requestedRelativePath,
-            string? preferredSelectionPath) =>
-            string.IsNullOrWhiteSpace(preferredSelectionPath) &&
-            !string.IsNullOrWhiteSpace(pendingSelectionPath) &&
-            string.Equals(
-                pendingSelectionRelativePath,
-                requestedRelativePath,
-                StringComparison.OrdinalIgnoreCase);
-
-        internal static bool CanRetainFolderPortalPendingSelectionAfterFailedRead(
-            string? pendingSelectionPath,
-            string? pendingSelectionRelativePath,
-            string? lastSuccessfulRelativePath,
-            IEnumerable<string> lastSuccessfulEntryPaths)
-        {
-            if (string.IsNullOrWhiteSpace(pendingSelectionPath) ||
-                !string.Equals(
-                    pendingSelectionRelativePath,
-                    lastSuccessfulRelativePath,
-                    StringComparison.OrdinalIgnoreCase))
-            {
-                return false;
-            }
-
-            return lastSuccessfulEntryPaths.Any(entryPath =>
-                string.Equals(
-                    entryPath,
-                    pendingSelectionPath,
-                    StringComparison.OrdinalIgnoreCase));
-        }
-
         internal static bool ShouldRestoreFolderPortalListFocus(
             bool previousListHadFocus,
             bool isClosing,
@@ -1102,8 +967,7 @@ namespace DesktopOrganizer
             _folderPortalWatcherCoordinator.UnbindAll();
             foreach (var state in _folderPortalRuntimeStates.Values)
             {
-                state.Reads.Cancel();
-                state.CancelCommand();
+                state.Cancel();
             }
             _folderPortalRuntimeStates.Clear();
             CancelFolderPortalDrag(commit: false);

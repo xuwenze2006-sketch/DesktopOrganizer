@@ -907,10 +907,11 @@ public sealed class FolderPortalNavigationTests
         public DesktopFileClipboardTests.FakeClipboard Clipboard { get; } = new();
         public FolderPortalInfo Portal { get; private set; }
         public bool FailRead { get; set; }
-        private object State => Field<IDictionary>("_folderPortalRuntimeStates")[Portal.Id]!;
-        public bool IsLoading => (bool)State.GetType().GetProperty("IsLoading")!.GetValue(State)!;
-        private bool IsChecking => State.GetType().GetProperty("PendingCommand")!.GetValue(State) != null;
-        public ListBox List => (ListBox)State.GetType().GetProperty("CurrentList")!.GetValue(State)!;
+        private FolderPortalRuntimeState? State =>
+            Field<Dictionary<string, FolderPortalRuntimeState>>("_folderPortalRuntimeStates").GetValueOrDefault(Portal.Id);
+        public bool IsLoading => State?.IsLoading == true;
+        private bool IsChecking => State?.PendingCommand != null;
+        public ListBox List => State!.CurrentList!;
         public string? SelectedPath => ((List.SelectedItem as FrameworkElement)?.Tag as PortalDirectoryEntry)?.FullPath;
         public FrameworkElement Visual => (FrameworkElement)Field<IDictionary>("_folderPortalVisuals")[Portal.Id]!;
 
@@ -1048,7 +1049,7 @@ public sealed class FolderPortalNavigationTests
             Set("_isClosing", true);
             Field<CancellationTokenSource>("_lifetimeCts").Cancel();
             Field<FolderPortalWatcherCoordinator>("_folderPortalWatcherCoordinator").Dispose();
-            PumpUntil(() => State == null || !IsLoading);
+            PumpUntil(() => !IsLoading);
             Field<DispatcherTimer>("_layoutSaveTimer").Stop();
             Field<FileOperationService>("_fileOperationService").Dispose();
             Field<ShellIconLoadService>("_shellIconLoadService").Dispose();

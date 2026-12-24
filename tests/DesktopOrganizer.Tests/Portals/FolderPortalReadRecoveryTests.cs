@@ -285,13 +285,14 @@ public sealed class FolderPortalReadRecoveryTests
         public FolderPortalInfo Portal { get; }
         public FolderPortalWatcherCoordinator Coordinator { get; }
         public int ReadCount => Volatile.Read(ref _readCount);
-        private object State => Field<IDictionary>("_folderPortalRuntimeStates")[Portal.Id]!;
-        private bool IsLoading => (bool)State.GetType().GetProperty("IsLoading")!.GetValue(State)!;
-        public PortalReadResult Result => (PortalReadResult)State.GetType().GetProperty("LastSuccessfulResult")!.GetValue(State)!;
-        public bool IsStale => (bool)State.GetType().GetProperty("IsStale")!.GetValue(State)!;
-        public ListBox List => (ListBox)State.GetType().GetProperty("CurrentList")!.GetValue(State)!;
-        public bool HasList => State.GetType().GetProperty("CurrentList")!.GetValue(State) != null;
-        public string? PendingSelectionPath => State.GetType().GetProperty("PendingSelectionPath")!.GetValue(State) as string;
+        private FolderPortalRuntimeState? State =>
+            Field<Dictionary<string, FolderPortalRuntimeState>>("_folderPortalRuntimeStates").GetValueOrDefault(Portal.Id);
+        private bool IsLoading => State?.IsLoading == true;
+        public PortalReadResult Result => State!.LastSuccessfulResult!;
+        public bool IsStale => State!.IsStale;
+        public ListBox List => State!.CurrentList!;
+        public bool HasList => State?.CurrentList != null;
+        public string? PendingSelectionPath => State?.PendingSelectionPath;
         public bool FailRead { get; set; }
         private object Registration => ((IDictionary)typeof(FolderPortalWatcherCoordinator)
             .GetField("_registrations", PrivateInstance)!.GetValue(Coordinator)!)[Portal.Id]!;
@@ -406,7 +407,7 @@ public sealed class FolderPortalReadRecoveryTests
             Set("_isClosing", true);
             Field<CancellationTokenSource>("_lifetimeCts").Cancel();
             Coordinator.Dispose();
-            PumpUntil(() => State == null || !IsLoading);
+            PumpUntil(() => !IsLoading);
             Field<DispatcherTimer>("_layoutSaveTimer").Stop();
             Field<FileOperationService>("_fileOperationService").Dispose();
             Field<ShellIconLoadService>("_shellIconLoadService").Dispose();
