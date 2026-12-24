@@ -542,6 +542,127 @@ public sealed class PhysicalFolderDropTests
     }
 
     [STATestMethod]
+    [DataRow("same", 0)]
+    [DataRow("different-identity", 1)]
+    [DataRow("different-source", 1)]
+    public void Undo_LaterMoveToDifferentFolderRetiresOnlySameOriginal(string scenario, int expected)
+    {
+        using var fixture = new CompletionFixture();
+        var first = HistoryMove(fixture, 1);
+        var later = HistoryMove(fixture, 1);
+        later.DestinationPath = Path.Combine(fixture.TargetPath, "elsewhere", later.DisplayName);
+        if (scenario == "different-identity") later.ExpectedIdentity = "another";
+        if (scenario == "different-source") later.SourcePath = Path.Combine(fixture.Root, "elsewhere", later.DisplayName);
+        LoadHistory(fixture, [first, later, HistoryUndo(later)]);
+
+        Assert.AreEqual(expected, fixture.HistoryCount);
+    }
+
+    [STATestMethod]
+    public void Undo_FailedSnapshotPublicationBlocksStaleHistory()
+    {
+        using var fixture = new CompletionFixture();
+        LoadHistory(fixture, [HistoryMove(fixture, 1)]);
+        var current = fixture.Field<FileMoveUndoHistory>("_fileMoveHistory");
+        var journal = fixture.Field<FileOperationJournalData>("_fileOperationJournal");
+        // 模拟快照构建中断，损坏只存在于测试内存，不写入磁盘。
+        journal.Entries.Add(null!);
+        fixture.Invoke("PublishFileOperationJournalSnapshot");
+
+        Assert.AreSame(current, fixture.Field<FileMoveUndoHistory>("_fileMoveHistory"));
+        Assert.IsTrue(fixture.Field<bool>("_fileOperationJournalProtected"));
+        Assert.IsFalse(fixture.Window.UndoFileMoveButton.IsEnabled);
+        Assert.IsFalse((bool)fixture.Invoke("QueueUndoLastFileMove")!);
+        Assert.HasCount(1, new FileOperationJournalStore(fixture.JournalPath).Load().Journal!.Entries);
+    }
+
+    [STATestMethod]
+    public void Undo_WindowDoesNotRefillAfterUndoAndNewMove()
+    {
+        using var fixture = new CompletionFixture();
+        var moves = Enumerable.Range(1, 20).Select(i => HistoryMove(fixture, i)).ToList();
+        moves.Add(HistoryUndo(moves[^1]));
+        LoadHistory(fixture, moves);
+        Assert.AreEqual(19, fixture.HistoryCount);
+        fixture.PrepareFreeDragWithNeighborPreview();
+        fixture.Complete((_, _, _, _, _) => MessageBoxResult.OK);
+        fixture.WaitForOperationsAndRefresh();
+
+        var history = fixture.Field<FileMoveUndoHistory>("_fileMoveHistory");
+        Assert.AreEqual(FileMoveUndoStatus.Unavailable, history.StatusOf(moves[0].Id));
+        Assert.AreEqual(19, history.Candidates.Count);
+        Assert.AreEqual(CompletionFixture.SourceName, history.Next?.DisplayName);
+        fixture.Invoke("InitializeFileOperationJournal");
+        CollectionAssert.AreEqual(history.Candidates.Select(entry => entry.Id).ToArray(),
+            fixture.Field<FileMoveUndoHistory>("_fileMoveHistory").Candidates.Select(entry => entry.Id).ToArray());
+    }
+
+    [STATestMethod]
+    [DataRow("same-path")]
+    [DataRow("root")]
+    [DataRow("relative")]
+    public void Undo_ConflictingPathEvidenceNeverBecomesCandidate(string scenario)
+    {
+        using var fixture = new CompletionFixture();
+        var move = HistoryMove(fixture, 1);
+        move.DestinationPath = scenario switch
+        {
+            "same-path" => move.SourcePath!.ToUpperInvariant(),
+            "root" => Path.GetPathRoot(move.SourcePath),
+            _ => "relative-file.txt"
+        };
+        LoadHistory(fixture, [move]);
+
+        Assert.AreEqual(0, fixture.HistoryCount);
+        Assert.AreEqual(FileMoveUndoStatus.NeedsReview,
+            fixture.Field<FileMoveUndoHistory>("_fileMoveHistory").StatusOf(move.Id));
+    }
+
+    [STATestMethod]
+    public void Undo_QueuedAndCompletedStatesAgreeAcrossAllEntrances()
+    {
+        using var fixture = new CompletionFixture();
+        fixture.PrepareFreeDragWithNeighborPreview();
+        fixture.Complete((_, _, _, _, _) => MessageBoxResult.OK);
+        fixture.WaitForOperationsAndRefresh();
+        FileMoveUndoAvailability Current() => (FileMoveUndoAvailability)typeof(MainWindow)
+            .GetProperty("CurrentUndoAvailability", BindingFlags.NonPublic | BindingFlags.Instance)!
+            .GetValue(fixture.Window)!;
+        string moveId = Current().History.Next!.Id;
+        var key = NativeMethods.DesktopKeyboardCommand.UndoFileMove;
+        void Check(bool enabled, string expected)
+        {
+            var availability = Current();
+            Assert.AreEqual(enabled, availability.CanUndo);
+            Assert.AreEqual(enabled, fixture.Window.UndoFileMoveButton.IsEnabled);
+            Assert.AreEqual(enabled, (bool)fixture.Invoke("CanExecuteDesktopKeyboardCommand", key)!);
+            StringAssert.Contains(availability.DescribeMove(moveId), expected);
+        }
+        Check(true, "下一项撤销");
+        using var release = new ManualResetEventSlim();
+        var barrier = fixture.Field<FileOperationService>("_fileOperationService")
+            .Enqueue<int>(token => { release.Wait(token); return 0; });
+        try
+        {
+            Assert.IsTrue((bool)fixture.Invoke("QueueUndoLastFileMove")!);
+            Check(false, "正在撤销");
+            Assert.IsFalse((bool)fixture.Invoke("DesktopKeyboardCommandReceived", key)!);
+            Assert.IsFalse((bool)fixture.Invoke("QueueUndoLastFileMove")!);
+        }
+        finally
+        {
+            release.Set();
+            fixture.PumpUntil(() => barrier.IsCompleted);
+            fixture.WaitForOperationsAndRefresh();
+        }
+        Check(false, "已成功撤销");
+        fixture.Invoke("InitializeFileOperationJournal");
+        Check(false, "已成功撤销");
+        Assert.HasCount(2, new FileOperationJournalStore(fixture.JournalPath).Load().Journal!.Entries);
+        Assert.AreEqual("source content", File.ReadAllText(fixture.SourcePath));
+    }
+
+    [STATestMethod]
     public void Undo_SuccessConsumesHistoryAfterReconstructingJournalSnapshot()
     {
         using var fixture = new CompletionFixture();

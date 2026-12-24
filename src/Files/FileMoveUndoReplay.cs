@@ -12,6 +12,8 @@ internal static class FileMoveUndoReplay
         MatchesIdentity(move.ResultIdentity, move.ExpectedIdentity) &&
         Path.IsPathFullyQualified(move.SourcePath ?? "") &&
         Path.IsPathFullyQualified(move.DestinationPath ?? "") &&
+        !string.Equals(move.SourcePath, move.DestinationPath, StringComparison.OrdinalIgnoreCase) &&
+        !string.IsNullOrWhiteSpace(Path.GetFileName(move.DestinationPath)) &&
         !string.IsNullOrWhiteSpace(Path.GetFileName(move.SourcePath)) &&
         MatchesName(move.DisplayName, move.SourcePath!);
 
@@ -35,15 +37,15 @@ internal static class FileMoveUndoReplay
     private static bool MatchesIdentity(string? result, string expected) =>
         string.IsNullOrWhiteSpace(result) || string.Equals(result, expected, StringComparison.Ordinal);
 
+    internal static (string Path, string Identity) OriginalKey(FileOperationJournalEntry move) =>
+        (move.SourcePath!.ToUpperInvariant(), move.ExpectedIdentity!);
+
     public static IEnumerable<Request> Pending(
         IReadOnlyList<FileOperationJournalEntry> entries, IReadOnlySet<string> processed)
     {
         var moves = new Dictionary<string, FileOperationJournalEntry>(StringComparer.OrdinalIgnoreCase);
         var pending = new List<Request>();
         var latest = new Dictionary<(string Path, string Identity), string>();
-        static (string, string) Key(FileOperationJournalEntry move) =>
-            (move.SourcePath!.ToUpperInvariant(), move.ExpectedIdentity!);
-
         // 账本按操作追加。已处理的后一次撤销也能使前一次待补回失效，不能按系统时间排序。
         foreach (var entry in entries)
         {
@@ -56,12 +58,12 @@ internal static class FileMoveUndoReplay
                 !moves.TryGetValue(entry.UndoOfEntryId ?? "", out var move) || !Matches(entry, move))
                 continue;
 
-            latest[Key(move)] = entry.Id;
+            latest[OriginalKey(move)] = entry.Id;
             if (entry.UndoLayoutReplayVersion == 1 && !processed.Contains(entry.Id) && move.LayoutSnapshot != null)
                 pending.Add(new(entry, move, false));
         }
 
         foreach (var request in pending)
-            yield return request with { Superseded = latest[Key(request.Move)] != request.Undo.Id };
+            yield return request with { Superseded = latest[OriginalKey(request.Move)] != request.Undo.Id };
     }
 }

@@ -212,8 +212,16 @@ namespace DesktopOrganizer
 
         private void PublishFileOperationJournalSnapshot()
         {
-            // 在账本锁内一次替换整份视图。界面和按键不读取后台正在改写的条目。
-            _fileMoveHistory = new(_fileOperationJournal.Entries.Select(CloneJournalEntry).ToArray());
+            try
+            {
+                // 在账本锁内一次替换整份视图。界面和按键不读取后台正在改写的条目。
+                _fileMoveHistory = new(_fileOperationJournal.Entries.Select(CloneJournalEntry).ToArray());
+            }
+            catch (Exception error)
+            {
+                // 保存已经成功。保留上一份可读视图，但不能再用它决定下一次文件操作。
+                ProtectFileOperationJournal($"操作账本视图更新失败，请重新加载后核对。{error.Message}");
+            }
         }
 
         private static FileOperationJournalEntry CloneJournalEntry(

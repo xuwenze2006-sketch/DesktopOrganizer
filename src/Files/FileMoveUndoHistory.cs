@@ -17,8 +17,9 @@ internal sealed class FileMoveUndoHistory
 {
     private const int Capacity = 20;
     private readonly HashSet<string> _conflicts = new(StringComparer.OrdinalIgnoreCase);
-    public bool HasConflictingEvidence(string id) => _conflicts.Contains(id);
     private readonly Dictionary<string, FileMoveUndoStatus> _status = new(StringComparer.OrdinalIgnoreCase);
+
+    public bool HasConflictingEvidence(string id) => _conflicts.Contains(id);
 
     public IReadOnlyList<FileOperationJournalEntry> Entries { get; }
     public IReadOnlyList<FileOperationJournalEntry> Candidates { get; }
@@ -67,10 +68,14 @@ internal sealed class FileMoveUndoHistory
 
         // 先限定最近 20 次有效移动。撤销、失效或再次占用同一目标不会补入更早的记录。
         var destinations = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+        var originals = new HashSet<(string Path, string Identity)>();
         var candidates = new List<FileOperationJournalEntry>();
         foreach (var move in valid.TakeLast(Capacity).Reverse())
         {
-            bool newest = destinations.Add(move.DestinationPath!);
+            // 两个集合都要更新，即使最新一条已经撤销。不同原路径的硬链接不能仅凭身份互相淘汰。
+            bool latestDestination = destinations.Add(move.DestinationPath!);
+            bool latestOriginal = originals.Add(FileMoveUndoReplay.OriginalKey(move));
+            bool newest = latestDestination && latestOriginal;
             if (_status.ContainsKey(move.Id))
                 continue;
             _status[move.Id] = newest ? FileMoveUndoStatus.Candidate : FileMoveUndoStatus.Superseded;
@@ -112,7 +117,7 @@ internal readonly record struct FileMoveUndoAvailability(
         FileMoveUndoStatus.Undone => "已成功撤销，不可再次撤销",
         FileMoveUndoStatus.Missing => "原记录路径找不到项目，已移出候选",
         FileMoveUndoStatus.Replaced => "移动后的项目已被替换，已移出候选",
-        FileMoveUndoStatus.Superseded => "同一目标已有后续移动，已移出候选",
+        FileMoveUndoStatus.Superseded => "已有后续移动，已移出候选",
         FileMoveUndoStatus.NeedsReview => "撤销证据不足，需人工核对",
         FileMoveUndoStatus.Pending when IsProtected => "账本保护中，需人工核对",
         FileMoveUndoStatus.Pending => "正在撤销，请勿重复发起",
