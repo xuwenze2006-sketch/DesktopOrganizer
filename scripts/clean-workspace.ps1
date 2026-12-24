@@ -1,7 +1,8 @@
 [CmdletBinding(SupportsShouldProcess = $true)]
 param(
     [switch]$Apply,
-    [switch]$PermanentlyDelete
+    [switch]$PermanentlyDelete,
+    [ValidateNotNullOrEmpty()][string[]]$BuildTask
 )
 
 $ErrorActionPreference = "Stop"
@@ -25,6 +26,40 @@ $relativePaths = @(
     "tests/DesktopOrganizer.Tests/bin", "tests/DesktopOrganizer.Tests/obj",
     "artifacts/build/bin", "artifacts/build/obj"
 )
+if ($PSBoundParameters.ContainsKey('BuildTask')) {
+    if ($PermanentlyDelete) { throw "Named builds are recycle only." }
+    $relativePaths = @(foreach ($name in ($BuildTask | Sort-Object -Unique)) {
+        if ($name -notmatch '\A[a-z0-9][a-z0-9_-]{0,99}\z' -or $name -in 'bin', 'obj') {
+            throw "Invalid build task: $name"
+        }
+        "artifacts/build/$name"
+    })
+}
+
+function Assert-TaskBuildOutput([string]$Path) {
+    # Check only explicitly selected --artifacts-path outputs, after the link check.
+    $entries = @(Get-ChildItem -LiteralPath $Path -Force)
+    if ($entries.Count -ne 2 -or $entries.Name -notcontains 'bin' -or $entries.Name -notcontains 'obj' -or
+        ($entries | Where-Object { -not $_.PSIsContainer })) {
+        throw "Unexpected task contents: $Path"
+    }
+    foreach ($entry in $entries) {
+        foreach ($project in Get-ChildItem -LiteralPath $entry.FullName -Force) {
+            if (-not $project.PSIsContainer -or
+                $project.Name -notmatch '^DesktopOrganizer(\.Tests|_[a-z0-9]+_wpftmp)?$') {
+                throw "Unexpected project output: $($project.FullName)"
+            }
+        }
+    }
+    $output = Join-Path $Path 'obj/DesktopOrganizer'
+    $assets = Join-Path $output 'project.assets.json'
+    if (-not (Test-Path -LiteralPath $assets -PathType Leaf)) { throw "Project restore record missing: $assets" }
+    $restore = (Get-Content -LiteralPath $assets -Encoding UTF8 -Raw | ConvertFrom-Json).project.restore
+    if ($restore.projectPath -ne (Join-Path $repositoryRoot 'DesktopOrganizer.csproj') -or
+        ([string]$restore.outputPath).TrimEnd('\') -ne $output) {
+        throw "Project restore record does not match this checkout and task: $assets"
+    }
+}
 
 function Get-CheckedBuildDirectory {
     param([string]$RelativePath)
@@ -44,7 +79,10 @@ function Get-CheckedBuildDirectory {
         }
         $ancestor = Split-Path -Parent $ancestor
     }
-    if (-not (Test-Path -LiteralPath $fullPath)) { return }
+    if (-not (Test-Path -LiteralPath $fullPath)) {
+        if ($BuildTask) { throw "Build task does not exist: $RelativePath" }
+        return
+    }
     if (-not (Test-Path -LiteralPath $fullPath -PathType Container)) {
         throw "Expected a build directory: $fullPath"
     }
@@ -69,6 +107,7 @@ function Get-CheckedBuildDirectory {
             else { $bytes += $entry.Length; $files++ }
         }
     }
+    if ($BuildTask) { Assert-TaskBuildOutput $fullPath }
     [pscustomobject]@{ Path = $RelativePath; FullPath = $fullPath; Files = $files; Bytes = $bytes }
 }
 
@@ -79,10 +118,12 @@ if ($targets.Count -eq 0) {
     return
 }
 $targets | Select-Object Path, Files, @{Name = "MiB"; Expression = { [math]::Round($_.Bytes / 1MB, 2) }} |
-    Format-Table -AutoSize | Out-Host
+    Format-Table -AutoSize -Wrap | Out-Host
+Write-Host ("Total: {0} directories, {1} files, {2:N2} MiB." -f $targets.Count,
+    ($targets | Measure-Object Files -Sum).Sum, (($targets | Measure-Object Bytes -Sum).Sum / 1MB))
 
 if (-not $Apply) {
-    Write-Host "Preview only. Use -Apply to recycle, or -Apply -PermanentlyDelete to release disk space."
+    Write-Host "Preview only. Use -Apply to recycle the listed directories."
     return
 }
 

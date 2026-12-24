@@ -38,7 +38,16 @@
 .\scripts\clean-workspace.ps1 -Apply -PermanentlyDelete
 ```
 
-脚本只处理目录表中的常规缓存及 `artifacts/build/bin`、`artifacts/build/obj`，不遍历查找所有名为 `bin` 或 `obj` 的目录。清理前检查主线分支、目录边界、Git 跟踪与忽略状态、链接或目录联接，以及从目标目录运行的进程。也可使用 `-Apply -WhatIf` 或 `-Apply -PermanentlyDelete -WhatIf` 查看操作。单独传入 `-PermanentlyDelete` 仍只预览，实际执行必须同时传入 `-Apply`。
+默认范围只有根目录、测试项目和 `artifacts/build/` 直属的 `bin`、`obj`。脚本在清理前检查主线分支、目录边界、Git 跟踪与忽略状态、链接或目录联接，以及从目标目录运行的进程。也可使用 `-Apply -WhatIf` 或 `-Apply -PermanentlyDelete -WhatIf` 查看操作。单独传入 `-PermanentlyDelete` 仍只预览，实际执行必须同时传入 `-Apply`。
+
+如曾用独立的 `--artifacts-path artifacts/build/<任务名>`，在 PowerShell 中指定需要回收的任务名。用实际任务名替换示例，检查预览中的路径、文件数、大小和目录内是否有手工存放的文件。
+
+```powershell
+.\scripts\clean-workspace.ps1 -BuildTask demo-one,demo-two
+.\scripts\clean-workspace.ps1 -BuildTask demo-one,demo-two -Apply
+```
+
+`-BuildTask` 仅处理点名的任务，不连带清理常规缓存。任务名使用英文字母、数字、连字符或下划线，以字母或数字开头。每个目录只能包含 `bin` 和 `obj`，其中的项目目录须匹配本应用、测试项目或 WPF 临时项目，应用的还原记录须指向当前源码和任务输出。任一目标不符合条件就停止。此模式只支持移入回收站，禁止永久删除。若目录曾混放个人文件，应保留该目录。
 
 下一次构建会重新生成缓存。`-Apply` 默认移入回收站，文件仍占磁盘空间且可恢复；`-Apply -PermanentlyDelete` 直接删除缓存，无法从回收站恢复，报告大小为文件逻辑大小，实际释放量取决于磁盘分配。两种方式都不处理回收站已有内容。不要为了日常清理执行发布流程，也不要清空整个 `artifacts/` 或 `release/`。
 

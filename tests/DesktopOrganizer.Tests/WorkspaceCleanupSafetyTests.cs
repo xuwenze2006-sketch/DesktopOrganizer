@@ -8,6 +8,57 @@ namespace DesktopOrganizer.Tests;
 public sealed class WorkspaceCleanupSafetyTests
 {
     [TestMethod]
+    public void NamedBuild_PreviewsOnlyRequestedTaskAndPreservesOtherOutputs()
+    {
+        using var fixture = new Fixture();
+        string first = fixture.CreateTask("first");
+        string other = fixture.CreateTask("other");
+        string regular = fixture.Create("bin/cache.dll", "regular");
+        Assert.AreEqual(0, fixture.Run("-BuildTask first"), fixture.Output);
+        StringAssert.Contains(fixture.Output, "artifacts/build/first");
+        Assert.IsFalse(fixture.Output.Contains("artifacts/build/other"));
+        Assert.AreEqual(0, fixture.Run("-BuildTask first -Apply -WhatIf"), fixture.Output);
+        Assert.AreEqual(0, fixture.Run("-Apply -PermanentlyDelete"), fixture.Output);
+        Assert.IsFalse(File.Exists(regular));
+        Assert.IsTrue(File.Exists(first));
+        Assert.IsTrue(File.Exists(other));
+    }
+
+    [TestMethod]
+    [DataRow("../backups", "Invalid build task")]
+    [DataRow("*", "Invalid build task")]
+    [DataRow("bin", "Invalid build task")]
+    [DataRow("second", "Unexpected task contents")]
+    [DataRow("wrong", "Project restore record")]
+    [DataRow("extra", "Unexpected project output")]
+    public void NamedBuild_RejectsUnsafeTasksBeforeTouchingTheFirst(string name, string message)
+    {
+        using var fixture = new Fixture();
+        string first = fixture.CreateTask("first");
+        fixture.CreateTask("second");
+        fixture.Create("artifacts/build/second/notes.txt", "keep");
+        fixture.CreateTask("wrong", wrongProject: true);
+        fixture.CreateTask("extra");
+        fixture.Create("artifacts/build/extra/bin/Artwork/source.kra", "keep");
+        Assert.AreNotEqual(0, fixture.Run($"-BuildTask first,'{name}' -Apply -WhatIf"), fixture.Output);
+        StringAssert.Contains(fixture.Output, message);
+        Assert.IsTrue(File.Exists(first));
+        Assert.IsTrue(File.Exists(fixture.PathFor("artifacts/build/second/notes.txt")));
+    }
+
+    [TestMethod]
+    public void NamedBuild_RejectsPermanentRemovalAndRunningOutput()
+    {
+        using var fixture = new Fixture();
+        string first = fixture.CreateTask("first");
+        Assert.AreNotEqual(0, fixture.Run("-BuildTask first -Apply -PermanentlyDelete -WhatIf"), fixture.Output);
+        StringAssert.Contains(fixture.Output, "recycle only");
+        Assert.AreNotEqual(0, fixture.Run("-BuildTask first -Apply -WhatIf", "RunningTask"), fixture.Output);
+        StringAssert.Contains(fixture.Output, "process is running");
+        Assert.IsTrue(File.Exists(first));
+    }
+
+    [TestMethod]
     [DataRow("")]
     [DataRow("-PermanentlyDelete")]
     [DataRow("-Apply -PermanentlyDelete -WhatIf")]
@@ -82,6 +133,19 @@ public sealed class WorkspaceCleanupSafetyTests
 
         public string PathFor(string relativePath) => Path.Combine(_root, relativePath);
 
+        public string CreateTask(string name, bool wrongProject = false)
+        {
+            string root = $"artifacts/build/{name}";
+            string output = $"{root}/obj/DesktopOrganizer";
+            var restore = new
+            {
+                projectPath = PathFor(wrongProject ? "Other.csproj" : "DesktopOrganizer.csproj"),
+                outputPath = Path.GetFullPath(PathFor(output)) + Path.DirectorySeparatorChar
+            };
+            Create($"{output}/project.assets.json", System.Text.Json.JsonSerializer.Serialize(new { project = new { restore } }));
+            return Create($"{root}/bin/DesktopOrganizer/release/app.dll", "build output");
+        }
+
         public string Create(string relativePath, string content)
         {
             string path = PathFor(relativePath);
@@ -119,6 +183,9 @@ public sealed class WorkspaceCleanupSafetyTests
                     if ($ClassName -ne 'Win32_Process') { throw 'Unexpected process query.' }
                     if ($env:CLEANUP_TEST_SCENARIO -eq 'RunningOutput') {
                         [pscustomobject]@{ Name = 'DesktopOrganizer.exe'; ExecutablePath = (Join-Path $env:CLEANUP_TEST_ROOT 'bin/app.exe'); CommandLine = '' }
+                    }
+                    if ($env:CLEANUP_TEST_SCENARIO -eq 'RunningTask') {
+                        [pscustomobject]@{ Name = 'DesktopOrganizer.exe'; ExecutablePath = (Join-Path $env:CLEANUP_TEST_ROOT 'artifacts\build\first\bin\app.exe'); CommandLine = '' }
                     }
                     if ($env:CLEANUP_TEST_SCENARIO -eq 'RelativeBuild') {
                         [pscustomobject]@{ Name = 'dotnet.exe'; ExecutablePath = ''; CommandLine = 'dotnet build DesktopOrganizer.slnx -c Release' }
