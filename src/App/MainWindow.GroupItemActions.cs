@@ -475,11 +475,11 @@ namespace DesktopOrganizer
             }
         }
 
-        private static void RevealInExplorer(string path)
+        private static void RevealInExplorer(string path, bool? isDirectory = null)
         {
             try
             {
-                string arguments = Directory.Exists(path)
+                string arguments = (isDirectory ?? Directory.Exists(path))
                     ? $"\"{path}\""
                     : $"/select,\"{path}\"";
 

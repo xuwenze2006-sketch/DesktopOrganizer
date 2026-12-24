@@ -33,6 +33,14 @@ namespace DesktopOrganizer
                 _rootPath == portal.RootPath && _rootIdentity == portal.RootIdentity;
 
             public FolderPortalReadSession Reads { get; } = new();
+            public CancellationTokenSource? PendingCommand { get; set; }
+
+            public void CancelCommand()
+            {
+                PendingCommand?.Cancel();
+                PendingCommand = null;
+            }
+
             public bool IsLoading => Reads.IsLoading;
             public bool IsStale { get; set; }
             public string? ErrorMessage { get; set; }
@@ -56,6 +64,7 @@ namespace DesktopOrganizer
             if (_folderPortalRuntimeStates.Remove(portal.Id, out var old))
             {
                 old.Reads.Cancel();
+                old.CancelCommand();
                 _folderPortalWatcherCoordinator.Unbind(portal.Id);
             }
             var state = new FolderPortalRuntimeState(portal);
@@ -175,7 +184,7 @@ namespace DesktopOrganizer
             card.ContextMenu = FolderPortalMenu.ForCard(portal, _appLayout.IsEditMode,
                 isCurrent: () => IsCurrentFolderPortal(portal) && ReferenceEquals(FindFolderPortalState(portal), state) &&
                     _folderPortalVisuals.TryGetValue(portal.Id, out var current) && ReferenceEquals(current, card),
-                openRoot: () => { if (CanUseFolderPortalPath(portal, portal.RootPath)) OpenPath(portal.RootPath); },
+                openRoot: () => RunFolderPortalCommand(portal, null, () => OpenPath(portal.RootPath)),
                 refresh: () => QueueFolderPortalRead(portal, portal.CurrentRelativePath),
                 rename: () => RenameFolderPortalTitle(portal),
                 resize: (width, height) => ResizeFolderPortal(portal, width, height),
@@ -563,6 +572,7 @@ namespace DesktopOrganizer
         {
             if (!IsCurrentFolderPortal(portal) || _lifetimeCts.IsCancellationRequested) return;
             var state = PrepareFolderPortalRead(portal);
+            state.CancelCommand();
             _folderPortalWatcherCoordinator.CancelPending(portal.Id);
 
             RememberFolderPortalVisitSelection(state);
@@ -581,17 +591,17 @@ namespace DesktopOrganizer
             }
 
             state.ErrorMessage = null;
-            _ = ObserveFolderPortalReadAsync(state.Reads.ReadAsync(
+            _ = ObserveFolderPortalOperationAsync(state.Reads.ReadAsync(
                 _folderPortalService, portal, requestedPath, _lifetimeCts.Token,
                 () => RefreshFolderPortalVisual(portal),
                 (result, refresh) => CompleteFolderPortalRead(portal, state, historyTarget, result, refresh)));
         }
 
-        private async Task ObserveFolderPortalReadAsync(Task read)
+        private async Task ObserveFolderPortalOperationAsync(Task operation)
         {
             try
             {
-                await read.ConfigureAwait(false);
+                await operation.ConfigureAwait(false);
             }
             catch (Exception error)
             {
@@ -731,26 +741,6 @@ namespace DesktopOrganizer
                     Path.GetFullPath(Path.Combine(rootPath, rootBranch)));
         }
 
-        private void OpenFolderPortalEntry(
-            FolderPortalInfo portal,
-            PortalDirectoryEntry entry)
-        {
-            if (!CanUseFolderPortalEntry(portal, entry))
-            {
-                return;
-            }
-
-            if (entry.CanNavigate)
-            {
-                string relativePath = Path.GetRelativePath(portal.RootPath, entry.FullPath);
-                QueueFolderPortalRead(portal, relativePath);
-                return;
-            }
-
-            // 文件和重解析点只交给 Shell 外部打开；重解析目录绝不进入 Portal 内部。
-            OpenPath(entry.FullPath);
-        }
-
         internal static Key ResolveFolderPortalKeyboardKey(
             Key key,
             Key systemKey) =>
@@ -815,69 +805,6 @@ namespace DesktopOrganizer
             modifiers == ModifierKeys.Control &&
             !isRepeat &&
             hasEntry;
-
-        private bool CanUseFolderPortalPath(FolderPortalInfo portal, string path)
-        {
-            if (!IsCurrentFolderPortal(portal) ||
-                !FolderPortalService.IsPathWithinRoot(portal.RootPath, path))
-            {
-                StatusText.Text = "入口项目已不属于当前真实文件夹，未执行操作";
-                return false;
-            }
-
-            if (!FileOperationIdentityGuard.Matches(portal.RootPath, portal.RootIdentity))
-            {
-                StatusText.Text = "入口根目录身份已改变；为避免打开错误目录，操作已停止";
-                return false;
-            }
-
-            return true;
-        }
-
-        private bool CanUseFolderPortalEntry(FolderPortalInfo portal, PortalDirectoryEntry entry)
-        {
-            if (!CanUseFolderPortalPath(portal, entry.FullPath)) return false;
-            // 菜单可能比原行活得更久。只接受当前列表仍在使用的那条记录。
-            if (FindFolderPortalState(portal) is { IsStale: false, IsLoading: false, CurrentList: { } list } &&
-                list.Items.Cast<ListBoxItem>().Any(row => ReferenceEquals(row.Tag, entry)) &&
-                _folderPortalService.IsCurrentEntry(portal, entry))
-                return true;
-
-            StatusText.Text = "入口内容已变化或暂时无法确认，请刷新后重新选择";
-            return false;
-        }
-
-        private void RevealFolderPortalEntry(
-            FolderPortalInfo portal,
-            PortalDirectoryEntry entry)
-        {
-            if (CanUseFolderPortalEntry(portal, entry))
-            {
-                RevealInExplorer(entry.FullPath);
-            }
-        }
-
-        private void CopyFolderPortalPath(FolderPortalInfo portal, PortalDirectoryEntry entry)
-        {
-            if (!CanUseFolderPortalEntry(portal, entry))
-            {
-                return;
-            }
-
-            try
-            {
-                _writeClipboardText(entry.FullPath);
-                StatusText.Text = "已复制真实路径";
-            }
-            catch (Exception exception)
-            {
-                MessageBox.Show(
-                    $"无法复制路径：{exception.Message}",
-                    "复制失败",
-                    MessageBoxButton.OK,
-                    MessageBoxImage.Warning);
-            }
-        }
 
         private void RenameFolderPortalTitle(FolderPortalInfo portal)
         {
@@ -1156,6 +1083,7 @@ namespace DesktopOrganizer
                     out FolderPortalRuntimeState? state))
             {
                 if (removeRuntimeState) state.Reads.Cancel();
+                state.CancelCommand();
                 state.View = null;
                 state.Navigation = null;
             }
@@ -1173,7 +1101,10 @@ namespace DesktopOrganizer
         {
             _folderPortalWatcherCoordinator.UnbindAll();
             foreach (var state in _folderPortalRuntimeStates.Values)
+            {
                 state.Reads.Cancel();
+                state.CancelCommand();
+            }
             _folderPortalRuntimeStates.Clear();
             CancelFolderPortalDrag(commit: false);
         }

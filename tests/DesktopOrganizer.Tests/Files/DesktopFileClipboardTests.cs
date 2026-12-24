@@ -234,7 +234,7 @@ public sealed class DesktopFileClipboardTests
     {
         public bool HasFiles = true;
         public bool ContainsFiles => HasFiles;
-        public uint Sequence => 77;
+        public uint Sequence { get; set; } = 77;
         public string[] Sources = [];
         public string[]? Copied;
         public string? PastedTo;

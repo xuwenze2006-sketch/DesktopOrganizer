@@ -13,6 +13,121 @@ namespace DesktopOrganizer.Tests;
 public sealed class FolderPortalNavigationTests
 {
     [STATestMethod]
+    public void EntryCommand_ChangedRootFailsBeforeUsingAnExistingRow()
+    {
+        using var fixture = new Fixture();
+        fixture.Read("A");
+        fixture.Select(@"A\one.txt");
+        string root = fixture.Root;
+        string moved = root + "-moved";
+        Directory.Move(root, moved);
+        try
+        {
+            Directory.CreateDirectory(root);
+            fixture.CompleteRead(() => fixture.ClickSelectedCommand(2));
+            Assert.IsEmpty(fixture.Copies);
+            StringAssert.Contains(fixture.Window.StatusText.Text, "入口根目录身份已改变");
+        }
+        finally
+        {
+            Directory.Delete(root);
+            Directory.Move(moved, root);
+        }
+    }
+
+    [STATestMethod]
+    public void EntryCommand_VerifiedFolderOpensInsideTheSamePortal()
+    {
+        using var fixture = new Fixture();
+        fixture.Read("A");
+        fixture.Select(@"A\Nested");
+        fixture.CompleteRead(() => fixture.ClickSelectedCommand(0));
+        Assert.AreEqual(@"A\Nested", fixture.Portal.CurrentRelativePath);
+        fixture.Click("FolderPortalBackButton");
+        Assert.AreEqual(fixture.PathOf(@"A\Nested"), fixture.SelectedPath);
+    }
+
+    [STATestMethod]
+    [DataRow("current")]
+    [DataRow("refresh")]
+    [DataRow("navigated")]
+    [DataRow("collapsed")]
+    [DataRow("workspace")]
+    [DataRow("newer")]
+    [DataRow("clipboard")]
+    [DataRow("other-portal")]
+    [DataRow("closing")]
+    public void EntryCommand_SlowCheckCannotBlockUiOrOutliveItsView(string change)
+    {
+        using var fixture = new Fixture();
+        fixture.Read("A");
+        fixture.Select(@"A\one.txt");
+        int uiThread = Environment.CurrentManagedThreadId;
+        int verificationThread = 0;
+        using var entered = new ManualResetEventSlim(false);
+        using var release = new ManualResetEventSlim(false);
+        fixture.Set("_folderPortalService", new FolderPortalService(
+            FileOperationIdentityGuard.TryCapture, Directory.Exists, null, File.GetAttributes, File.GetLastWriteTimeUtc,
+            (string path, out string identity) =>
+            {
+                verificationThread = Environment.CurrentManagedThreadId;
+                entered.Set();
+                if (verificationThread != uiThread && !release.Wait(TimeSpan.FromSeconds(5)))
+                    throw new TimeoutException("测试未放行核验。");
+                return FileOperationIdentityGuard.TryCapture(path, out identity);
+            }));
+
+        var context = new HeldCompletion();
+        var previous = SynchronizationContext.Current;
+        try
+        {
+            SynchronizationContext.SetSynchronizationContext(context);
+            fixture.ClickSelectedCommand(2);
+            Assert.IsTrue(entered.Wait(TimeSpan.FromSeconds(5)));
+            Assert.AreNotEqual(uiThread, verificationThread, "入口命令仍在界面线程上核验文件身份。");
+            Assert.IsEmpty(fixture.Copies);
+        }
+        finally
+        {
+            SynchronizationContext.SetSynchronizationContext(previous);
+            release.Set();
+        }
+
+        // 旧核验已经完成，故意晚于用户的下一次操作提交。
+        Action complete = context.WaitForPost();
+        switch (change)
+        {
+            case "refresh": fixture.Read("A"); break;
+            case "navigated": fixture.Read("B"); break;
+            case "collapsed": fixture.Invoke("ToggleFolderPortalCollapsed", fixture.Portal); break;
+            case "workspace": fixture.Invoke("CancelAllPortalReads"); break;
+            case "closing": fixture.Set("_isClosing", true); break;
+            case "clipboard": fixture.Clipboard.Sequence++; break;
+            case "other-portal":
+                fixture.AddSecondPortal();
+                fixture.Read("");
+                fixture.Select(@"B\other.txt");
+                fixture.CompleteRead(() => fixture.ClickSelectedCommand(2));
+                break;
+            case "newer":
+                fixture.Select(@"A\two.txt");
+                fixture.CompleteRead(() => fixture.ClickSelectedCommand(2));
+                break;
+        }
+        fixture.Window.StatusText.Text = "new status";
+        complete();
+        string[] expected = change switch
+        {
+            "current" => [fixture.PathOf(@"A\one.txt")],
+            "newer" => [fixture.PathOf(@"A\two.txt")],
+            "other-portal" => [fixture.PathOf(@"B\other.txt")],
+            _ => []
+        };
+        CollectionAssert.AreEqual(expected, fixture.Copies);
+        if (change != "current") Assert.AreEqual("new status", fixture.Window.StatusText.Text);
+    }
+
+    [STATestMethod]
     [DataRow("back", true)]
     [DataRow("back", false)]
     [DataRow("collapsed", true)]
@@ -74,7 +189,7 @@ public sealed class FolderPortalNavigationTests
             Copy();
             Assert.IsEmpty(fixture.Copies);
         });
-        Copy();
+        fixture.CompleteRead(Copy);
         string path = fixture.PathOf(@"A\one.txt");
         CollectionAssert.AreEqual(new[] { path }, fixture.Copies);
         File.AppendAllText(path, "edited");
@@ -789,10 +904,12 @@ public sealed class FolderPortalNavigationTests
         public string Root { get; } = Path.Combine(Path.GetTempPath(), "DesktopOrganizer.Tests", Guid.NewGuid().ToString("N"));
         public MainWindow Window { get; }
         public List<string> Copies { get; } = [];
-        public FolderPortalInfo Portal { get; }
+        public DesktopFileClipboardTests.FakeClipboard Clipboard { get; } = new();
+        public FolderPortalInfo Portal { get; private set; }
         public bool FailRead { get; set; }
         private object State => Field<IDictionary>("_folderPortalRuntimeStates")[Portal.Id]!;
         public bool IsLoading => (bool)State.GetType().GetProperty("IsLoading")!.GetValue(State)!;
+        private bool IsChecking => State.GetType().GetProperty("PendingCommand")!.GetValue(State) != null;
         public ListBox List => (ListBox)State.GetType().GetProperty("CurrentList")!.GetValue(State)!;
         public string? SelectedPath => ((List.SelectedItem as FrameworkElement)?.Tag as PortalDirectoryEntry)?.FullPath;
         public FrameworkElement Visual => (FrameworkElement)Field<IDictionary>("_folderPortalVisuals")[Portal.Id]!;
@@ -804,7 +921,8 @@ public sealed class FolderPortalNavigationTests
             File.WriteAllText(PathOf(@"A\one.txt"), "one");
             File.WriteAllText(PathOf(@"A\two.txt"), "two");
             Assert.IsTrue(FileOperationIdentityGuard.TryCapture(Root, out string identity));
-            Window = new MainWindow(false, backgroundLayoutWriter: _ => { }, writeClipboardText: Copies.Add);
+            Window = new MainWindow(false, backgroundLayoutWriter: _ => { },
+                desktopFileClipboard: Clipboard, writeClipboardText: Copies.Add);
             Set("_layoutWriteProtected", true);
             Set("_isSafeModeActive", true);
             Field<ShellIconLoadService>("_shellIconLoadService").Dispose();
@@ -827,6 +945,21 @@ public sealed class FolderPortalNavigationTests
         }
 
         public string PathOf(string relative) => Path.Combine(Root, relative);
+        public void AddSecondPortal()
+        {
+            File.WriteAllText(PathOf(@"B\other.txt"), "");
+            Assert.IsTrue(FileOperationIdentityGuard.TryCapture(PathOf("B"), out string id));
+            Portal = new FolderPortalInfo { RootPath = PathOf("B"), RootIdentity = id };
+            Field<AppLayoutData>("_appLayout").FolderPortals.Add(Portal);
+        }
+
+        public void ClickSelectedCommand(int index)
+        {
+            var row = (ListBoxItem)List.SelectedItem;
+            var menu = GroupContextMenuTests.MenuForRightClick(((Grid)row.Content).Children[1]);
+            ((MenuItem)menu.Items[index]).RaiseEvent(new RoutedEventArgs(MenuItem.ClickEvent));
+        }
+
         public void WaitForReadStarted() => Assert.IsTrue(_readEntered.Wait(TimeSpan.FromSeconds(5)));
         public T Field<T>(string name) => (T)typeof(MainWindow).GetField(name, PrivateInstance)!.GetValue(Window)!;
         public void Set(string name, object value) => typeof(MainWindow).GetField(name, PrivateInstance)!.SetValue(Window, value);
@@ -879,7 +1012,7 @@ public sealed class FolderPortalNavigationTests
                 finally
                 {
                     _readGate?.Set();
-                    PumpUntil(() => !IsLoading);
+                    PumpUntil(() => !IsChecking && !IsLoading);
                 }
             }
             finally

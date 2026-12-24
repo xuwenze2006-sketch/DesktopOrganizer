@@ -211,17 +211,20 @@ namespace DesktopOrganizer
         }
 
         // 根配置和根身份由入口统一核对，命令还需验证当前目录及直属项。
-        public bool IsCurrentEntry(FolderPortalInfo portal, PortalDirectoryEntry entry)
+        public bool IsCurrentEntry(FolderPortalInfo portal, PortalDirectoryEntry entry,
+            CancellationToken cancellationToken = default)
         {
+            cancellationToken.ThrowIfCancellationRequested();
             if (string.IsNullOrWhiteSpace(entry.Identity) ||
                 !TryResolveRelativePath(portal.RootPath, portal.CurrentRelativePath, out string directory,
                     out string relative, out _) || !IsDirectChild(directory, entry.FullPath) ||
-                !TryValidateNavigablePath(portal.RootPath, relative, CancellationToken.None, out _))
+                !TryValidateNavigablePath(portal.RootPath, relative, cancellationToken, out _))
                 return false;
 
             try
             {
                 var attributes = _getAttributes(entry.FullPath);
+                cancellationToken.ThrowIfCancellationRequested();
                 return attributes.HasFlag(FileAttributes.Directory) == entry.IsDirectory &&
                     attributes.HasFlag(FileAttributes.ReparsePoint) == entry.IsReparsePoint &&
                     _tryReadEntryIdentity(entry.FullPath, out string id) && id == entry.Identity;

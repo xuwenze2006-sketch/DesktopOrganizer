@@ -57,14 +57,14 @@ public sealed class FolderPortalEntryMenuTests
         Assert.AreNotSame(first.ContextMenu, second.ContextMenu);
 
         fixture.Layout.FolderPortals.Add(fixture.First);
-        AssertRejected(first, "入口根目录身份已改变", fixture);
+        AssertRejected(first, "入口内容已变化", fixture);
         AssertRejected(second, "入口项目已不属于当前真实文件夹", fixture);
 
         // 复用菜单也须在点击时读取当前归属，而不是沿用首次打开时的校验结果。
         fixture.Layout.FolderPortals.Clear();
         fixture.Layout.FolderPortals.Add(fixture.Second);
         AssertRejected(first, "入口项目已不属于当前真实文件夹", fixture);
-        AssertRejected(second, "入口根目录身份已改变", fixture);
+        AssertRejected(second, "入口内容已变化", fixture);
     }
 
     [STATestMethod]
