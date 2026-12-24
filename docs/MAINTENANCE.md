@@ -22,7 +22,7 @@
 | 桌面刷新、路径和同名替换 | `MainWindow.DesktopPaths.cs`、`MainWindow.DesktopRefresh.cs`、`MainWindow.DesktopSnapshot.cs`、`MainWindow.DesktopIdentity.cs` | `src/Desktop/DesktopDirectoryScanner.cs`、`src/Desktop/DesktopRefreshDebouncer.cs`、`DesktopPathResolver`、`_desktopItems`、布局内的文件身份 | `DesktopDirectoryScannerTests`、`DesktopRefreshDebouncerTests`、`DesktopPathRefreshTests`、`DesktopIdentityContinuityTests` | 扫描不完整或已知身份暂时不可读时保留上次可靠快照。 |
 | 图标和分组 | `MainWindow.AsyncIcons.cs`、`MainWindow.GroupVisuals.cs` | `ShellIconLoadService`、`VirtualizingGroupPanel` | `ShellIconLoadGenerationTests`、`GroupRefreshTests` | 丢弃过期图标回调。未显示的分组项仍属于布局。 |
 | 拖动、多屏与智能布局 | `MainWindow.FreeIconDrag.cs`、`MainWindow.SmartLayout.cs` | `DesktopGeometry`、`src/Layout/` 中的放置策略 | `DesktopGeometryTests`、`SmartLayoutUndoTests` | 按各屏工作区约束位置。松手时再次判断目标。 |
-| 真实移动、回收站与撤销 | `MainWindow.FileOperations.cs`、`MainWindow.OperationJournal.cs`、`MainWindow.RecycleBinWidget.cs` | `src/Files/FileMoveUndoReplay.cs`、`src/Files/FileMoveUndoLayout.cs`、`FileOperationService`、`FileOperationJournalStore`、`operation-journal.json` | `FileOperationJournalTests`、`PhysicalFolderDropTests`、`DesktopIdentityContinuityTests` | 先分清磁盘结果、账本保存和布局回填。见[撤销恢复排查](#撤销恢复排查)。 |
+| 真实移动、回收站与撤销 | `MainWindow.FileOperations.cs`、`MainWindow.OperationJournal.cs`、`OperationCenterWindow.xaml.cs`、`MainWindow.RecycleBinWidget.cs` | `src/Files/FileMoveUndoHistory.cs`、`src/Files/FileMoveUndoExecutor.cs`、`src/Files/FileMoveUndoReplay.cs`、`src/Files/FileMoveUndoLayout.cs`、`FileOperationService`、`FileOperationJournalStore`、`operation-journal.json` | `FileOperationJournalTests`、`PhysicalFolderDropTests`、`OperationCenterWindowTests`、`DesktopIdentityContinuityTests` | 先分清磁盘结果、账本保存和布局回填。见[撤销恢复排查](#撤销恢复排查)。 |
 | 文件剪贴板 | `MainWindow.Clipboard.cs` | `DesktopFileClipboard`、`NativeMethods.FileClipboard.cs` | `DesktopFileClipboardTests` | 粘贴交给 Windows Shell，不进入应用撤销账本。 |
 | 布局恢复与工作区 | `src/Persistence/MainWindow.Persistence.cs`、`MainWindow.Workspaces.cs` | `PendingExitLayoutRecovery`、`WorkspaceLayoutManager`、`layout.json` | `PendingExitLayoutRecoveryTests`、`WorkspaceLayoutManagerTests` | 读失败时保护原文件。工作区切换只替换约定的视觉字段。 |
 | 只读文件夹入口 | `MainWindow.FolderPortals.cs`、`MainWindow.FolderPortalCommands.cs`、`MainWindow.FolderPortalNavigation.cs`、`src/App/FolderPortalListView.cs`、`src/App/FolderPortalMenu.cs` | `src/App/FolderPortalRuntimeState.cs`、`FolderPortalReadSession.cs`、`FolderPortalService.cs`、`FolderPortalWatcherCoordinator.cs`、`FolderPortalNavigationHistory.cs` | `FolderPortalRuntimeStateTests`、`FolderPortalNavigationTests`、`FolderPortalReadRecoveryTests`、`FolderPortalServiceTests`、`FolderPortalWatcherCoordinatorTests` | 仅当前请求成功时更新历史。排查取消、旧列表或重复刷新见[读取流程](#文件夹入口的读取与刷新)。 |
@@ -87,12 +87,16 @@
 
 ### 撤销恢复排查
 
-先查原移动和撤销两条账本记录，再查布局中的处理回执。启动核验不会重新移动文件。复现时使用 `PhysicalFolderDropTests` 的隔离目录和测试账本。下表最后一列是可直接搜索的用例名前缀。
+先按追加顺序查原移动和撤销两条记录，再查布局中的处理回执。操作中心按时间展示，用户排序不影响撤销顺序。启动核验不会重新移动文件。下列用例在 `PhysicalFolderDropTests` 的隔离目录或 `OperationCenterWindowTests` 的离屏控件中运行，最后一列可按用例名前缀搜索。
 
 | 现象 | 检查位置 | 离线回归 |
 |---|---|---|
 | 同名新文件改名后，撤销原文件去了错误位置 | `ApplyDesktopRenameBatch` 迁移当前布局，撤销目标始终取移动时的原路径。 | `Undo_RenamingAnotherItem` |
-| 文件已经回来，仍显示可以再次撤销 | `CompleteUndoFileMoveAsync` 按磁盘结果移除本次历史。旧记录没有快照时不创建虚构布局。 | `Undo_LegacyMoveWithoutLayout` |
+| 文件已经回来，仍显示可以再次撤销 | `FileMoveUndoHistory` 在账本加载和保存后统一计算。只有匹配原引用、顺序、路径、名称和身份的成功撤销才能标为已撤销。无快照时仍可移回文件。 | `Undo_LegacyMoveWithoutLayout`、`RefreshView_ContradictoryUndo` |
+| 重启或时钟回拨后下一项变了 | 先取最后 20 次证据有效的成功移动，再排除失效记录。已撤销的项目仍占用名额。同一目标，或同一原路径及身份的后续移动会淘汰旧记录。 | `Undo_History`、`Undo_WindowDoesNotRefill`、`Undo_LaterMoveToDifferentFolder` |
+| 操作中心提示与按钮或 Ctrl+Z 不一致 | `CurrentUndoAvailability` 合并历史、忙碌和保护状态。保护优先。按键异步派发前后要比较下一项的账本 ID。 | `Undo_ProtectionDisables`、`Undo_QueuedShortcut`、`RefreshView_BusyAndProtected`、`Undo_QueuedAndCompleted` |
+| 账本保存后视图没有更新 | `PublishFileOperationJournalSnapshot` 更新失败时保留上次视图并保护账本，禁止按旧候选操作。 | `Undo_FailedSnapshotPublication`、`Undo_ConflictingPathEvidence` |
+| 移回前身份读不到或原目录消失 | `FileMoveUndoExecutor` 用同一句柄核验并移回。原位置冲突、原目录不可用和临时读取失败可手动重试。记录路径缺失或身份确定变化时移出候选，移回后身份不确定时转人工核对。 | `Undo_TemporaryFailure`、`Undo_HandleMoves`、`Undo_FailedAfterRefresh` |
 | 重启后标签或分组回到更早的状态 | `FileMoveUndoReplay.Pending` 按账本追加顺序比较同一路径、同一身份的有效撤销。较新记录即使已有回执也能阻止旧回填。 | `Undo_LaterMoveOfSameFile`、`Undo_SavedReplayReceipt` |
 | 原文件暂时不可读，或同一路径换了文件 | `Matches` 核对账本，`RestoreLayoutAfterUndoCore` 核对磁盘。身份暂不可读时保留待处理记录，确认替换后只写跳过回执。 | `Undo_StartupRejectsMismatched`、`Undo_StartupRetriesTemporarilyMissing`、`Undo_StartupRecordsReplacementSkip` |
 | 切换或删除工作区后，原分组在别处出现或消失 | `FileMoveUndoLayout.PlacementFor` 区分逐工作区位置和旧来源快照。标签、收件箱全局恢复，分组、坐标和本次运行内的取消分类标记按工作区处理。 | `Undo_LegacyPlacement`、`Undo_ClearAutomaticGroups`、`Undo_UnnamedSource` |
@@ -152,7 +156,7 @@
 ```powershell
 $filters = @{
     Portals = 'FullyQualifiedName~FolderPortal'
-    Undo = 'FullyQualifiedName~PhysicalFolderDropTests|FullyQualifiedName~FileOperation|FullyQualifiedName~RestoreLayoutAfterUndo|FullyQualifiedName~DesktopIdentityContinuityTests|FullyQualifiedName~WorkspaceLayoutManagerTests|FullyQualifiedName~OperationCenterWindowTests'
+    Undo = 'FullyQualifiedName~PhysicalFolderDropTests|FullyQualifiedName~FileOperation|FullyQualifiedName~RestoreLayoutAfterUndo|FullyQualifiedName~DesktopIdentityContinuityTests|FullyQualifiedName~WorkspaceLayoutManagerTests|FullyQualifiedName~OperationCenterWindowTests|FullyQualifiedName~DesktopKeyboardCommand|FullyQualifiedName~DesktopItemRename'
     Workbench = 'FullyQualifiedName~Focus|FullyQualifiedName~Study|FullyQualifiedName~Search|FullyQualifiedName~Agenda|FullyQualifiedName~TestProjectFiles'
     Refresh = 'FullyQualifiedName~DesktopRefreshDebouncerTests|FullyQualifiedName~DesktopPathRefreshTests|FullyQualifiedName~SafeModeTests|FullyQualifiedName~DesktopIdentityContinuityTests|FullyQualifiedName~WatcherError_RecoversChanges|FullyQualifiedName~DesktopDirectoryScannerTests'
     Maintenance = 'FullyQualifiedName~ProjectHealthTests|FullyQualifiedName~WorkspaceCleanupSafetyTests|FullyQualifiedName~TestProjectFilesTests|FullyQualifiedName~TestRunArtifactsTests|FullyQualifiedName~CiOutputSafetyTests|FullyQualifiedName~CommandWrapperExitCodeTests|FullyQualifiedName~LocalPublishSafetyTests'

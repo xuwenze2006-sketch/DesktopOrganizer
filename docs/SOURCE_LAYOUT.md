@@ -20,7 +20,7 @@
 | `src/Pet/` | 桌宠目录、素材库、场景与动画 |
 | `src/Inbox/` | 待整理收件箱队列、窗口与标签策略 |
 | `src/Rules/` | 整理规则引擎、用户规则与自动分类 |
-| `src/Files/` | 真实文件操作、操作账本、撤销证据与布局恢复、文件夹入口 |
+| `src/Files/` | 真实文件操作、操作账本、撤销历史、文件句柄核验与布局恢复、文件夹入口 |
 | `src/Persistence/` | `MainWindow.Persistence.cs`、`AppDiagnostics.cs`、桌面路径、启动项、托盘 |
 | `src/ShellInterop/` | `NativeMethods` 系列 P/Invoke 与 Shell 图标/命名空间互操作 |
 | `docs/` | 架构、变更日志、实机清单、开源参考与历史报告 |
@@ -60,7 +60,7 @@
 | `Icons/` | 图标加载、缓存、失效处理和图标交互 |
 | `Layout/` | 多屏几何、放置、智能布局与布局撤销 |
 | `Groups/` | 分组、展开、拖放、滚动与虚拟化 |
-| `Files/` | 文件操作、账本、重命名、剪贴板与回收站。撤销及跨工作区恢复用例见 `PhysicalFolderDropTests.cs` 和[排查表](MAINTENANCE.md#撤销恢复排查) |
+| `Files/` | 文件操作、账本、重命名、剪贴板与回收站。撤销及跨工作区恢复用例见 `PhysicalFolderDropTests.cs`、`OperationCenterWindowTests.cs` 和[排查表](MAINTENANCE.md#撤销恢复排查) |
 | `Portals/` | 只读目录入口、导航、监听与读取恢复 |
 | `Inbox/` | 收件箱、批量归组、标签与未保存编辑 |
 | `Rules/` | 自动分类、规则预览和整理数据导入 |
