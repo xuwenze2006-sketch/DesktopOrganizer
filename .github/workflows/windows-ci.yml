@@ -20,6 +20,7 @@ jobs:
 
     env:
       CI: "true"
+      TEST_REPORT_ID: ${{ github.run_id }}-${{ github.run_attempt }}
       DOTNET_CLI_TELEMETRY_OPTOUT: "true"
       DOTNET_NOLOGO: "true"
       DOTNET_SKIP_FIRST_TIME_EXPERIENCE: "true"
@@ -37,14 +38,14 @@ jobs:
 
       - name: Build, test and publish
         shell: pwsh
-        run: ./scripts/ci.ps1
+        run: ./scripts/ci.ps1 -ReportId $env:TEST_REPORT_ID
 
       - name: Upload test results and coverage
         if: always()
         uses: actions/upload-artifact@v7
         with:
           name: DesktopOrganizer-test-results-${{ github.run_number }}
-          path: artifacts/test-results/**
+          path: artifacts/test-results/${{ env.TEST_REPORT_ID }}/**
           if-no-files-found: warn
           retention-days: 14
 

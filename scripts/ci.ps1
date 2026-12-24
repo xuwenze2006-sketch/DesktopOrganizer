@@ -6,7 +6,11 @@ param(
     [ValidatePattern('^[a-z0-9]+(?:-[a-z0-9]+)+$')]
     [string]$RuntimeIdentifier = "win-x64",
 
-    [switch]$SkipPublish
+    [switch]$SkipPublish,
+    [switch]$LocalTests,
+
+    [ValidatePattern('\A(?:[0-9]+-[0-9]+|[0-9a-f]{32})\z')]
+    [string]$ReportId = [Guid]::NewGuid().ToString("N")
 )
 
 $ErrorActionPreference = "Stop"
@@ -17,7 +21,6 @@ $solution = Join-Path $repositoryRoot "DesktopOrganizer.slnx"
 $appProject = Join-Path $repositoryRoot "DesktopOrganizer.csproj"
 $testProject = Join-Path $repositoryRoot "tests\DesktopOrganizer.Tests\DesktopOrganizer.Tests.csproj"
 $artifacts = Join-Path $repositoryRoot "artifacts"
-$testResults = Join-Path $artifacts "test-results"
 $publishDirectory = Join-Path $artifacts "publish\$RuntimeIdentifier"
 $archivePath = Join-Path $artifacts "DesktopOrganizer-$RuntimeIdentifier.zip"
 $hashPath = Join-Path $artifacts "DesktopOrganizer-$RuntimeIdentifier.sha256"
@@ -56,7 +59,7 @@ foreach ($requiredFile in @($solution, $appProject, $testProject)) {
     }
 }
 
-function Remove-CiOutput {
+function Assert-CiOutputPath {
     param([Parameter(Mandatory)][string]$Path)
 
     $fullPath = [IO.Path]::GetFullPath($Path)
@@ -77,22 +80,18 @@ function Remove-CiOutput {
         }
         $ancestor = Split-Path -Parent $ancestor
     }
+}
 
-    if (Test-Path -LiteralPath $fullPath) {
-        Remove-Item -LiteralPath $fullPath -Recurse -Force
+function Remove-CiOutput {
+    param([Parameter(Mandatory)][string]$Path)
+
+    Assert-CiOutputPath $Path
+    if (Test-Path -LiteralPath $Path) {
+        Remove-Item -LiteralPath $Path -Recurse -Force
     }
 }
 
-Set-Location $repositoryRoot
-# Preserve art sources and backups in artifacts; remove only CI-owned outputs.
-Remove-CiOutput -Path $testResults
-if (-not $SkipPublish) {
-    Remove-CiOutput -Path $publishDirectory
-    Remove-CiOutput -Path $archivePath
-    Remove-CiOutput -Path $hashPath
-}
-New-Item -ItemType Directory -Path $testResults -Force | Out-Null
-
+Set-Location -LiteralPath $repositoryRoot
 Write-Host "Using .NET SDK $sdkVersion" -ForegroundColor Green
 Invoke-DotNet -Arguments @(
     "restore", $solution,
@@ -107,18 +106,29 @@ Invoke-DotNet -Arguments @(
     "-warnaserror"
 )
 
-Invoke-DotNet -Arguments @(
+$testArguments = @(
     "test", $testProject,
     "--configuration", $Configuration,
     "--no-build",
     "--no-restore",
-    "--nologo",
-    "--logger", "trx;LogFileName=DesktopOrganizer.Tests.trx",
-    "--results-directory", $testResults,
-    "--collect", "XPlat Code Coverage"
+    "--nologo"
 )
+if ($LocalTests) {
+    $testArguments += @("--logger", "console;verbosity=normal")
+} else {
+    # Only this invocation owns this new directory. Never clear earlier results.
+    $testResults = Join-Path $artifacts "test-results\$ReportId"
+    Assert-CiOutputPath $testResults
+    New-Item -ItemType Directory -Path $testResults | Out-Null
+    $testArguments += @(
+        "--logger", "trx;LogFileName=DesktopOrganizer.Tests.trx",
+        "--results-directory", $testResults,
+        "--collect", "XPlat Code Coverage"
+    )
+}
+Invoke-DotNet -Arguments $testArguments
 
-if ($SkipPublish) {
+if ($LocalTests -or $SkipPublish) {
     Write-Host "Build and tests completed. Publish was skipped." -ForegroundColor Green
     exit 0
 }
@@ -134,6 +144,10 @@ Invoke-DotNet -Arguments @(
     "--nologo"
 )
 
+# Only replace published outputs once the build, tests and runtime restore pass.
+Remove-CiOutput -Path $publishDirectory
+Remove-CiOutput -Path $archivePath
+Remove-CiOutput -Path $hashPath
 New-Item -ItemType Directory -Path $publishDirectory -Force | Out-Null
 Invoke-DotNet -Arguments @(
     "publish", $appProject,

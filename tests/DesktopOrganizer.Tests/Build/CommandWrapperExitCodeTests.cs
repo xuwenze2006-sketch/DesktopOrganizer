@@ -33,7 +33,8 @@ public sealed class CommandWrapperExitCodeTests
             File.Copy(Path.Combine(TestProjectFiles.Root, "scripts", wrapperName), wrapper);
             // Only replace CI's expensive build/test/publish work; execute the real CMD wrapper.
             File.WriteAllText(Path.Combine(scriptsDirectory, "ci.ps1"),
-                "param([switch]$SkipPublish)\n" +
+                "[CmdletBinding()]param([switch]$LocalTests)\n" +
+                "Write-Output ('LOCAL:' + $LocalTests.IsPresent)\n" +
                 "Write-Output ('SHELL:' + $PSVersionTable.PSEdition)\n" +
                 $"exit {expectedExitCode}\n");
 
@@ -69,6 +70,7 @@ public sealed class CommandWrapperExitCodeTests
             string output = stdout.GetAwaiter().GetResult() + stderr.GetAwaiter().GetResult();
             StringAssert.Contains(output, usePwsh ? "SHELL:Core" : "SHELL:Desktop",
                 "The intended shell branch must execute the isolated CI stub.\n" + output);
+            StringAssert.Contains(output, "LOCAL:" + (wrapperName == "run-tests.cmd"), output);
             Assert.AreEqual(expectedExitCode, process.ExitCode,
                 $"{wrapperName} must preserve CI's exit code.\n{output}");
         }
