@@ -69,13 +69,10 @@ namespace DesktopOrganizer
 
             bool processedUndoLayout = false;
             var processedIds = new HashSet<string>(
-                _appLayout.ProcessedUndoLayoutEntryIds ?? new(), StringComparer.OrdinalIgnoreCase);
-            foreach (FileOperationJournalEntry undo in _fileOperationJournal.Entries.Where(entry =>
-                         entry.Kind == FileOperationJournalKind.UndoMove &&
-                         entry.State == FileOperationJournalState.Succeeded &&
-                         entry.UndoLayoutReplayVersion == 1))
+                _appLayout.ProcessedUndoLayoutEntryIds ??= new(), StringComparer.OrdinalIgnoreCase);
+            foreach (var request in FileMoveUndoReplay.Pending(_fileOperationJournal.Entries, processedIds))
             {
-                processedUndoLayout |= TryProcessUndoLayout(undo, processedIds);
+                processedUndoLayout |= ApplyUndoLayout(request);
             }
 
             RebuildFileMoveHistoryFromJournal();
@@ -87,46 +84,31 @@ namespace DesktopOrganizer
             }
         }
 
-        private bool TryProcessUndoLayout(
-            FileOperationJournalEntry undo,
-            HashSet<string>? processedIds = null)
+        private void TryProcessUndoLayout(FileOperationJournalEntry undo)
         {
-            _appLayout.ProcessedUndoLayoutEntryIds ??= new();
-            processedIds ??= new HashSet<string>(
-                _appLayout.ProcessedUndoLayoutEntryIds, StringComparer.OrdinalIgnoreCase);
-            if (processedIds.Contains(undo.Id))
+            var original = FindOriginalMoveEntry(undo.UndoOfEntryId);
+            if (original?.LayoutSnapshot == null || !FileMoveUndoReplay.Matches(undo, original) ||
+                _appLayout.ProcessedUndoLayoutEntryIds.Contains(undo.Id, StringComparer.OrdinalIgnoreCase))
+                return;
+
+            ApplyUndoLayout(new(undo, original, Superseded: false));
+        }
+
+        private bool ApplyUndoLayout(FileMoveUndoReplay.Request request)
+        {
+            if (!request.Superseded)
             {
-                return false;
+                var record = CreateUndoRecordFromJournalEntry(request.Move);
+                if (record == null)
+                    return false;
+
+                RestoreLayoutAfterUndoCore(record, out bool handled);
+                if (!handled)
+                    return false;
             }
 
-            FileOperationJournalEntry? original = FindOriginalMoveEntry(undo.UndoOfEntryId);
-            if (original?.State != FileOperationJournalState.Succeeded ||
-                original.LayoutSnapshot == null ||
-                !PathsEqual(undo.SourcePath, original.DestinationPath) ||
-                !PathsEqual(undo.DestinationPath, original.SourcePath) ||
-                !string.Equals(undo.ExpectedIdentity,
-                    original.ResultIdentity ?? original.ExpectedIdentity, StringComparison.Ordinal) ||
-                (!string.IsNullOrWhiteSpace(undo.ResultIdentity) &&
-                 !string.Equals(undo.ResultIdentity, undo.ExpectedIdentity, StringComparison.Ordinal)))
-            {
-                _diagnostics.Log($"UNDO_MOVE layout restore skipped: original move evidence mismatch entry={undo.Id}");
-                return false;
-            }
-
-            FileMoveUndoRecord? record = CreateUndoRecordFromJournalEntry(original);
-            if (record == null)
-            {
-                return false;
-            }
-            RestoreLayoutAfterUndoCore(record, out bool handled);
-            if (!handled)
-            {
-                return false;
-            }
-
-            // No separate journal acknowledgement: restored state and receipt enter the same atomic layout JSON.
-            processedIds.Add(undo.Id);
-            _appLayout.ProcessedUndoLayoutEntryIds.Add(undo.Id);
+            // 回执与布局原子保存。已被后续撤销取代的记录只写回执，不再触碰当前布局。
+            _appLayout.ProcessedUndoLayoutEntryIds.Add(request.Undo.Id);
             return true;
         }
 
@@ -293,27 +275,21 @@ namespace DesktopOrganizer
         private static FileMoveUndoRecord? CreateUndoRecordFromJournalEntry(
             FileOperationJournalEntry entry)
         {
-            if (string.IsNullOrWhiteSpace(entry.SourcePath) ||
-                string.IsNullOrWhiteSpace(entry.DestinationPath) ||
-                string.IsNullOrWhiteSpace(entry.ExpectedIdentity))
-            {
+            if (!FileMoveUndoReplay.IsValidMove(entry))
                 return null;
-            }
 
             FileOperationLayoutSnapshot snapshot = entry.LayoutSnapshot ?? new();
             return new FileMoveUndoRecord(
-                string.IsNullOrWhiteSpace(entry.DisplayName)
-                    ? Path.GetFileName(entry.SourcePath)
-                    : entry.DisplayName,
-                entry.SourcePath,
-                entry.DestinationPath,
+                Path.GetFileName(entry.SourcePath!),
+                entry.SourcePath!,
+                entry.DestinationPath!,
                 snapshot.SourceWorkspaceId,
                 snapshot.SourceGroupId,
                 FromJournalGroupSnapshot(snapshot.SourceGroup),
                 snapshot.SourceGroupItemIndex,
                 FromJournalPosition(snapshot.FreePosition),
                 FromJournalPosition(snapshot.AutoClassificationOriginalPosition),
-                entry.ResultIdentity ?? entry.ExpectedIdentity,
+                entry.ExpectedIdentity!,
                 entry.CompletedUtc ?? entry.RequestedUtc,
                 entry.Id);
         }

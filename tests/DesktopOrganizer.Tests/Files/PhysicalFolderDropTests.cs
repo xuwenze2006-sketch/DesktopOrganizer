@@ -577,10 +577,73 @@ public sealed class PhysicalFolderDropTests
     }
 
     [STATestMethod]
+    [DataRow("saved")]
+    [DataRow("pending")]
+    [DataRow("unrelated")]
+    [DataRow("other-identity")]
+    [DataRow("invalid")]
+    public void Undo_LaterMoveOfSameFileSupersedesPendingReplay(string newer)
+    {
+        using var fixture = new CompletionFixture();
+        var first = PrepareUndoCrash(fixture, FileOperationJournalState.Succeeded, replayVersion: 1);
+        const string name = CompletionFixture.SourceName;
+        string aside = Path.Combine(fixture.Root, "absent.txt");
+        File.Move(fixture.SourcePath, aside);
+        fixture.Invoke("InitializeFileOperationJournal");
+        Assert.IsFalse(fixture.Layout.ProcessedUndoLayoutEntryIds.Contains(first.Id));
+        File.Move(aside, fixture.SourcePath);
+
+        var store = new FileOperationJournalStore(fixture.JournalPath);
+        var journal = store.Load().Journal!;
+        // 同一文件第二次移出再撤销。模拟系统时钟回拨，仍按真实操作的追加顺序判断。
+        var second = store.Load().Journal!;
+        var move = second.Entries.First();
+        var undo = second.Entries.Last();
+        move.Id = Guid.NewGuid().ToString("N");
+        undo.Id = Guid.NewGuid().ToString("N");
+        undo.UndoOfEntryId = move.Id;
+        move.LayoutSnapshot!.ItemTags = ["第二次"];
+        undo.CompletedUtc = first.CompletedUtc!.Value.AddDays(-1);
+        if (newer == "invalid") undo.SourcePath = Path.Combine(fixture.TargetPath, "other.txt");
+        if (newer == "unrelated")
+            move.SourcePath = undo.DestinationPath = Path.Combine(fixture.Root, "other", name);
+        if (newer == "other-identity")
+            move.ResultIdentity = move.ExpectedIdentity = undo.ExpectedIdentity = undo.ResultIdentity = "different-file";
+        journal.Entries.AddRange(second.Entries);
+        Assert.IsTrue(store.TrySave(journal, out string? error), error);
+        if (newer == "saved")
+        {
+            fixture.Layout.ProcessedUndoLayoutEntryIds.Add(undo.Id);
+            fixture.Layout.ItemTags[name] = ["第二次之后编辑"];
+            fixture.Layout.InboxItems.Remove(name);
+        }
+
+        fixture.Invoke("InitializeFileOperationJournal");
+        fixture.ReloadSavedLayout();
+        fixture.Invoke("InitializeFileOperationJournal");
+        Assert.Contains(first.Id, fixture.Layout.ProcessedUndoLayoutEntryIds);
+        Assert.AreEqual(newer is "saved" or "pending" or "other-identity",
+            fixture.Layout.ProcessedUndoLayoutEntryIds.Contains(undo.Id));
+        if (newer == "saved")
+        {
+            CollectionAssert.AreEqual(new[] { "第二次之后编辑" }, fixture.Layout.ItemTags[name]);
+            Assert.IsFalse(fixture.Layout.InboxItems.ContainsKey(name));
+            Assert.IsFalse(fixture.Layout.Groups.Single().ItemNames.Contains(name));
+        }
+        else if (newer == "pending")
+            CollectionAssert.AreEqual(new[] { "第二次" }, fixture.Layout.ItemTags[name]);
+        else
+            AssertCrashUndoOrganizationRestored(fixture);
+    }
+
+    [STATestMethod]
     [DataRow("reference")]
     [DataRow("source")]
     [DataRow("destination")]
     [DataRow("identity")]
+    [DataRow("display-name")]
+    [DataRow("move-identity")]
+    [DataRow("result-identity")]
     public void Undo_StartupRejectsMismatchedOriginalMoveEvidence(string mismatch)
     {
         using var fixture = new CompletionFixture();
@@ -594,6 +657,9 @@ public sealed class PhysicalFolderDropTests
             case "source": invalidUndo.SourcePath = Path.Combine(fixture.TargetPath, "other.txt"); break;
             case "destination": invalidUndo.DestinationPath = Path.Combine(fixture.DesktopPath, "other.txt"); break;
             case "identity": invalidUndo.ExpectedIdentity = "other-file-identity"; break;
+            case "display-name": journal.Entries.First().DisplayName = "before.txt"; break;
+            case "move-identity": journal.Entries.First().ExpectedIdentity = "other-file-identity"; break;
+            case "result-identity": invalidUndo.ResultIdentity = "other-file-identity"; break;
         }
         Assert.IsTrue(store.TrySave(journal, out string? saveError), saveError);
 
@@ -601,6 +667,7 @@ public sealed class PhysicalFolderDropTests
 
         AssertReplacementHasNoRestoredPlacement(fixture, beforeRefresh: true);
         Assert.IsFalse(fixture.Layout.ItemTags.ContainsKey(CompletionFixture.SourceName));
+        Assert.IsFalse(fixture.Layout.ItemTags.ContainsKey("before.txt"));
         Assert.IsFalse(fixture.Layout.ProcessedUndoLayoutEntryIds.Contains(undo.Id));
         Assert.AreEqual("source content", File.ReadAllText(fixture.SourcePath));
     }
