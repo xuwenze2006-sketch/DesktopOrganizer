@@ -72,6 +72,18 @@ def check_details(doc, data):
             assert np.array_equal(coord[start,1],coord[end,1])
             v = coord[start,1].astype(int)
             assert v[0] == 0 and v[-1] == 65535 and np.all(np.diff(v)>0)
+        if mesh["name"] == "Upper lashes":
+            # The wing should turn gradually, with both strokes tapering
+            # to a single point even when the lid closes.
+            columns = len(np.unique(posed(mesh,"")[:,0]))
+            for cue in ("","happy","blink","surprised","puzzled"):
+                rows = posed(mesh,cue).reshape(-1,columns,3)
+                width = np.ptp(rows[:,:,1],axis=0)
+                assert width[[0,-1]].max() < 1e-6 and np.all(width[1:-1] > 0)
+                assert np.all(np.diff(width[width.argmax():]) < 0), cue
+                x,y = rows[:,columns//2:,:2].mean(axis=0).T
+                angle = np.arctan2(np.diff(y),np.abs(np.diff(x)))
+                assert np.max(np.abs(np.diff(angle))) < np.deg2rad(7), cue
         if mesh["name"] in {"Honey iris","Sclera"}:
             # The painted lid shadow must extend over both eye surfaces.
             rgb = read(attrs["COLOR_0"], "<f4", 3)
@@ -117,6 +129,15 @@ def check_details(doc, data):
         assert np.array_equal(posed(parts[name], ""), posed(parts[name], "blink"))
     skin = parts["Porcelain"]
     neutral = posed(skin, "")
+    # Each pair of neighbouring skin rings is joined by two triangles
+    # per quad. Lifting the jaw must not fold them back over each other.
+    indices = skin["primitives"][0]["indices"]
+    dtype = {5123:"<u2",5125:"<u4"}[doc["accessors"][indices]["componentType"]]
+    triangles = read(indices,dtype,1).reshape(-1,3)
+    for cue in ("","happy","puzzled","surprised"):
+        a,b,c = posed(skin,cue)[triangles].transpose(1,0,2)
+        first,second = np.split(np.cross(b-a,c-a),2)
+        assert np.all((first*second).sum(axis=1) > 0), cue
     for cue in ("happy","puzzled","surprised"):
         change = posed(skin,cue)-neutral
         assert np.max(np.abs(change[:,2])) > .0005
