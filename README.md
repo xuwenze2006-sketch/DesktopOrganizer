@@ -17,7 +17,7 @@
 预览版用于试用与反馈，实机兼容性仍在完善。自包含构建无需另装 .NET Runtime。
 
 1. 在发布页的 **Assets** 中下载 `DesktopOrganizer-win-x64.zip`。`Source code` 是源码，不是可直接运行的程序。
-2. 完整解压 ZIP，保留 `DesktopOrganizer.exe`、`LICENSE` 和 `ThirdParty` 目录在一起，双击 EXE 运行。
+2. 完整解压 ZIP，保留 `DesktopOrganizer.exe`、`LICENSE`、`Assets`、`ThirdParty` 及其他随包文件的相对位置，双击 EXE 运行。
 3. 可先体验虚拟分类、布局和只读文件夹入口。拖入真实文件夹、删除、撤销和清空回收站会实际操作文件；操作边界见[安全说明](#安全说明)。
 4. 点击“暂停整理”恢复 Windows 原生桌面图标，或从托盘菜单退出程序。
 
@@ -194,9 +194,9 @@ artifacts\DesktopOrganizer-win-x64.sha256
 
 ### 开发工作区维护
 
-目录用途、临时产物位置与保留规则见 [开发工作区维护](docs/WORKSPACE.md)。执行 `.\scripts\clean-workspace.ps1` 可预览构建缓存，添加 `-Apply` 后移入回收站。源码、素材、历史发布包、验证记录和用户运行数据均保留。
+在项目根目录运行 `.\scripts\clean-workspace.ps1` 可预览常规构建缓存。旧构建任务需用 `-BuildTask` 单独点名，确认预览后加 `-Apply` 移入回收站。运行 `.\scripts\get-backup-index.ps1` 可查找本地程序备份和历史归档。操作示例与保留规则见[开发工作区维护](docs/WORKSPACE.md)。
 
-技术接续入口见 [程序维护指南](docs/MAINTENANCE.md)，包含主流程、模块联系、数据边界及验证定位。
+改功能时可先按[程序维护指南](docs/MAINTENANCE.md#按功能查找代码和测试)查找界面入口、数据文件和相关测试。
 
 ## 常用操作
 
@@ -327,14 +327,14 @@ Issue 和附件公开可见。请隐藏截图与日志片段中的用户名、�
 
 | 目录 | 内容 |
 |---|---|
-| `src/App/` | 应用启动、`MainWindow` 全部分部类、各个窗口、主题 |
-| `src/Desktop/` | 桌面宿主、图标布局与几何、搜索、回收站与剪贴板 |
+| `src/App/` | 主窗口的大部分分部类、专注工作台、计划和聊天界面、主题 |
+| `src/Desktop/` | 桌面宿主、图标布局与几何、搜索、回收站与剪贴板、专注与学习计划逻辑 |
 | `src/Layout/` | 工作区布局、布局持久化、网格与分组放置策略 |
 | `src/Pet/` | 桌宠目录、素材库、场景与动画 |
 | `src/Inbox/` | 待整理收件箱与标签 |
 | `src/Rules/` | 整理规则引擎与自动分类 |
 | `src/Files/` | 文件操作、操作日志、文件夹门户 |
-| `src/Persistence/` | 布局持久化、桌面路径解析、启动项与诊断 |
+| `src/Persistence/` | 主窗口的布局持久化分部、桌面路径、启动项与诊断、专注和学习计划存储 |
 | `src/ShellInterop/` | `NativeMethods` 系列与 Shell 图标/命名空间互操作 |
 | `docs/` | 项目文档与历史报告 |
 | `scripts/` | 构建、发布与测试脚本 |

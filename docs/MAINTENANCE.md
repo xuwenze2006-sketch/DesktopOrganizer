@@ -2,7 +2,7 @@
 
 本项目是用户个人使用的 Windows 桌面工具。用户负责提出想要的体验并反馈结果；Codex 负责把需求转为可实现的改动，判断影响、验证和完成本地提交。日常优先可靠、简单、容易恢复，具体协作边界以 [AGENTS.md](../AGENTS.md) 为准。
 
-本指南依据 2026-09-19 的源码梳理。它和 understand 图谱是导航资料，不能替代修改时读取当前代码，也不能证明实际桌面交互已通过验证。
+接手改动时，先按下表找到入口和相关测试，再核对当前源码。指南和 understand 图谱都用于导航，实际桌面交互需要单独验证。
 
 ## 程序结构
 
@@ -10,19 +10,47 @@
 
 大部分界面协调代码属于同一个 `MainWindow` 分部类，分散到多个文件；`NativeMethods` 也采用分部类。目录表达职责，不能据此认为状态已经彼此隔离。`_desktopItems` 是已接受的文件快照，`_appLayout` 是持久化状态，图标与分组控件字典属于界面缓存。
 
-| 要处理的需求 | 主要入口 | 关联逻辑与验证入口 |
-|---|---|---|
-| 启动、桌面层级、系统图标恢复 | `App.xaml.cs`、`MainWindow.DesktopHost.cs` | `NativeMethods.DesktopLayer.cs`、`DesktopIconVisibilityTests`、`DesktopCompanionWindowPolicyTests` |
-| 桌面路径迁移、刷新、项目改名 | `MainWindow.DesktopPaths.cs`、`MainWindow.DesktopRefresh.cs`、`MainWindow.DesktopIdentity.cs` | `DesktopPathResolver.cs`、`DesktopPathRefreshTests`、`DesktopRenameSelectionTests` |
-| 图标、分组、拖动、多屏布局 | `MainWindow.AsyncIcons.cs`、`GroupVisuals`、`FreeIconDrag`、`DesktopGeometry` 分部 | `ShellIconLoadService.cs`、`VirtualizingGroupPanel.cs`、`src/Layout/` 中的纯逻辑策略与对应测试 |
-| 文件移动、回收站、撤销 | `MainWindow.FileOperations.cs`、`MainWindow.OperationJournal.cs`、`MainWindow.RecycleBinWidget.cs` | `FileOperationService.cs`、`FileOperationJournal.cs`、`FileOperationJournalStore.cs`、身份及账本测试 |
-| 文件剪贴板 | `MainWindow.Clipboard.cs` | `DesktopFileClipboard.cs`、`NativeMethods.FileClipboard.cs`、`DesktopFileClipboardTests` |
-| 布局保存、退出恢复、工作区 | `src/Persistence/MainWindow.Persistence.cs`、`MainWindow.Workspaces.cs` | `PendingExitLayoutRecovery.cs`、`WorkspaceLayoutManager.cs`、布局读保护/后台写入/恢复测试 |
-| 规则、收件箱、标签、搜索 | `MainWindow.Rules.cs`、`Inbox`、`Search` 分部 | `src/Rules/`、`src/Inbox/`、`DesktopSearchIndex.cs` 及相应测试 |
-| 只读文件夹入口 | `MainWindow.FolderPortals.cs` | `FolderPortalService.cs`、`FolderPortalWatcherCoordinator.cs`、入口服务与快捷键测试 |
-| 桌宠、场景、个人素材库 | `MainWindow.DesktopPet.cs`、`DesktopPetPicker.xaml.cs` | `src/Pet/`、`DesktopPetLibraryTests`、`DesktopPetTests` |
+## 按功能查找代码和测试
 
-除单独注明者外，`MainWindow.*` 位于 `src/App/`。完整路径分类见 [SOURCE_LAYOUT.md](SOURCE_LAYOUT.md)，详细设计见 [ARCHITECTURE.md](ARCHITECTURE.md)。测试名称只表示定位入口，不代表某一轮已经执行。
+下表列出常用入口和代表性测试类。文件名可在 `src/` 搜索，未注明路径的 `MainWindow.*` 文件位于 `src/App/`。运行数据路径相对于 `%AppData%\DesktopOrganizer\`，不在项目清理范围内。
+
+### 桌面与文件
+
+| 需要改什么 | 从哪里开始 | 核心逻辑和数据 | 代表测试类 | 修改时注意 |
+|---|---|---|---|---|
+| 启动、桌面层级、原生图标 | `App.xaml.cs`、`MainWindow.DesktopHost.cs` | `DesktopIconVisibility`、`NativeMethods.DesktopLayer.cs` | `DesktopIconVisibilityTests`、`DesktopCompanionWindowPolicyTests` | 宿主和首份快照都可靠后才能隐藏原生图标。 |
+| 桌面刷新、路径和同名替换 | `MainWindow.DesktopRefresh.cs`、`MainWindow.DesktopIdentity.cs` | `DesktopPathResolver`、`_desktopItems`、布局内的文件身份 | `DesktopPathRefreshTests`、`DesktopIdentityContinuityTests` | 扫描不完整或已知身份暂时不可读时保留上次可靠快照。 |
+| 图标和分组 | `MainWindow.AsyncIcons.cs`、`MainWindow.GroupVisuals.cs` | `ShellIconLoadService`、`VirtualizingGroupPanel` | `ShellIconLoadGenerationTests`、`GroupRefreshTests` | 丢弃过期图标回调。未显示的分组项仍属于布局。 |
+| 拖动、多屏与智能布局 | `MainWindow.FreeIconDrag.cs`、`MainWindow.SmartLayout.cs` | `DesktopGeometry`、`src/Layout/` 中的放置策略 | `DesktopGeometryTests`、`SmartLayoutUndoTests` | 按各屏工作区约束位置。松手时再次判断目标。 |
+| 真实移动、回收站与撤销 | `MainWindow.FileOperations.cs`、`MainWindow.OperationJournal.cs`、`MainWindow.RecycleBinWidget.cs` | `FileOperationService`、`FileOperationJournalStore`、`operation-journal.json` | `FileOperationJournalTests`、`PhysicalFolderDropTests` | 分别处理磁盘结果、账本保存和布局回填。恢复只核验，不重做文件操作。 |
+| 文件剪贴板 | `MainWindow.Clipboard.cs` | `DesktopFileClipboard`、`NativeMethods.FileClipboard.cs` | `DesktopFileClipboardTests` | 粘贴交给 Windows Shell，不进入应用撤销账本。 |
+| 布局恢复与工作区 | `src/Persistence/MainWindow.Persistence.cs`、`MainWindow.Workspaces.cs` | `PendingExitLayoutRecovery`、`WorkspaceLayoutManager`、`layout.json` | `PendingExitLayoutRecoveryTests`、`WorkspaceLayoutManagerTests` | 读失败时保护原文件。工作区切换只替换约定的视觉字段。 |
+| 只读文件夹入口 | `MainWindow.FolderPortals.cs`、`MainWindow.FolderPortalNavigation.cs` | `FolderPortalService`、`FolderPortalNavigationHistory` | `FolderPortalNavigationTests`、`FolderPortalReadRecoveryTests` | 仅在当前请求读取成功后更新导航历史。阻止越界、目录联接和写入。 |
+
+### 整理、查找与规则
+
+| 需要改什么 | 从哪里开始 | 核心逻辑和数据 | 代表测试类 | 修改时注意 |
+|---|---|---|---|---|
+| 收件箱与标签 | `MainWindow.Inbox.cs`、`InboxWindow.xaml.cs` | `InboxQueueManager`、`ItemTagPolicy`、根布局 | `InboxActionIdentityTests`、`InboxBatchSelectionTests` | 保留未保存的标签。批量归组逐项核对身份，区分选中项和全部可靠建议。 |
+| 搜索、筛选与定位 | `MainWindow.Search.cs`、`DesktopSearchWindow.Filters.cs` | `DesktopSearchIndex`、`DesktopSearchIndexCache` | `DesktopSearchFilterFlowTests`、`DesktopSearchLocateTests` | 筛选项消失时保留原条件，避免悄悄扩大搜索范围。 |
+| 自动分类与规则 | `MainWindow.AutoClassification.cs`、`MainWindow.Rules.cs` | `DesktopCategoryClassifier`、`OrganizationRuleEngine`、根布局 | `RulePreviewIdentityTests`、`OrganizationRuleEngineTests` | 执行前重新核对已确认的计划与身份，尊重手工归组。 |
+
+### 专注、学习与桌宠
+
+| 需要改什么 | 从哪里开始 | 核心逻辑和数据 | 代表测试类 | 修改时注意 |
+|---|---|---|---|---|
+| 专注计时、任务和记录 | `MainWindow.FocusTimer.cs`、`MainWindow.FocusWorkspace.cs`、`FocusWorkbenchWindow.xaml.cs` | `FocusCountdown`、`FocusWorkspaceController`、`FocusWorkspaceStore` | `FocusWorkspaceControllerTests`、`FocusWorkspaceStoreTests` | 专注资料与视觉布局分开保存。按轮次 ID 去重，重启不补算离线时长。 |
+| 今日计划与桌面日程 | `DailyStudyPlanView.xaml.cs`、`MainWindow.DesktopAgenda.cs` | `StudyDayCoordinator`、`DesktopAgendaSnapshot`、`Focus/Plans/yyyy-MM-dd.json` | `StudyDayCoordinatorTests`、`StudyPlanReservationTests`、`DesktopAgendaHostTests` | 工作台和聊天共享草稿。采用后才写入计划，启动学习段时先预留，再用专注检查点确认。 |
+| 到点提醒 | `MainWindow.StudyReminders.cs`、`StudyReminderWindow.xaml.cs` | `StudyReminderSchedule`、`Focus/study-reminder-choices.json` | `StudyReminderCoordinatorTests`、`StudyReminderHostTests` | 开始、延后或关闭前核对当前时段。计时或暂停期间不弹出其他时段。 |
+| 学习助手和桌宠聊天 | `MainWindow.StudyAssistant.cs`、`StudyPetChatWindow.xaml.cs` | `StudyAssistantClient`、`Focus/Assistant/assistant-settings.json` | `StudyAssistantSettingsTests`、`StudyPetChatTests` | 密钥由 Windows 凭据管理器保存。测试使用隔离凭据和模拟响应。 |
+| 桌宠素材、动作与陪读 | `MainWindow.DesktopPet.cs`、`DesktopPetPicker.xaml.cs` | `DesktopPetLibrary`、`DesktopPetWidget.Companion.cs`、`PetLibrary/library.json` | `DesktopPetLibraryTests`、`PetCompanionMotionTests` | 素材导入保留源文件，测试使用隔离素材库。 |
+| 三维黑发伙伴 | `DesktopPetWidget.Realtime.cs`、`DesktopPetRealtimeRenderer.cs` | `scripts/pet-animation/realtime/desktop.html` 与项目文件声明的随包资源 | `RealtimePetTests`、`RealtimePetGroundTests` | 发布需保留 `Assets/Pets/Realtime/`。同时检查 WebView2 不可用时的二维回退。 |
+
+专注工作台的任务和方案保存在 `Focus/state.json`，活动轮和待写记录保存在 `Focus/checkpoint.json`，历史按开始日期归入 `Focus/history/yyyy-MM.json`。如需修改计划启动恢复，联读 `StudyDayCoordinator.Recovery.cs` 和 `FocusWorkspaceStore.cs`。
+
+三维黑发伙伴的[独立工作室](../scripts/pet-animation/realtime/index.html)和[银发模型预览](../scripts/pet-animation/realtime/silver/README.md)可用于查看素材。银发预览尚未接入桌面。真实桌面三维显示还涉及 WebView2、窗口层级和鼠标命中，网页预览无法覆盖这些环节。
+
+目录约定见 [源码目录结构](SOURCE_LAYOUT.md)，数据边界见 [架构说明](ARCHITECTURE.md)，清理与保留规则见 [开发工作区维护](WORKSPACE.md)。表中测试类用于定位相关用例，实际执行范围以本轮结果为准。
 
 ## 需要一直掌握的流程
 
@@ -58,7 +86,9 @@
 
 Portal 是只读目录查看器：复核根身份，拒绝越界与重解析点导航，只枚举当前目录直属项且最多 500 项。异步结果要核对代次，失败保留上次成功内容并显示过期；监听不递归。
 
-个人桌宠素材库位于 `%AppData%\DesktopOrganizer\PetLibrary`。导入通过 STA 队列进行复制与解码验证，暂存完整后提交目录和索引，索引成功落盘后发布不可变快照；失败只回收本次自有副本，不删除导入源文件。角色目录、场景和动画按快照缓存，桌宠用单计时器绘制背景、角色和前景，并按透明像素命中。测试必须使用隔离素材库。
+个人桌宠素材库位于 `%AppData%\DesktopOrganizer\PetLibrary`。导入通过 STA 队列进行复制与解码验证，暂存完整后提交目录和索引，索引成功落盘后发布不可变快照。失败只回收本次自有副本，保留导入源文件。测试必须使用隔离素材库。
+
+二维桌宠用单计时器绘制背景、角色和前景，并按透明像素命中。三维黑发伙伴由 WebView2 加载随包的 `desktop.html`。排查三维显示时，同时检查发布目录中的资源、渲染器初始化和失败后的二维回退。
 
 ## 改动与验证
 
