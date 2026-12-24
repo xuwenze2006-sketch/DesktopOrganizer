@@ -572,6 +572,90 @@ public sealed class DesktopPathRefreshTests
     }
 
     [STATestMethod]
+    [DataRow(false)]
+    [DataRow(true)]
+    public void Scan_SupersededPathsDiscardSuccessAndFailureBeforeRetrying(bool oldPathUnavailable)
+    {
+        using var fixture = new Fixture();
+        File.WriteAllText(Path.Combine(fixture.UserA, "old.txt"), "old");
+        File.WriteAllText(Path.Combine(fixture.UserB, "current.txt"), "current");
+        if (oldPathUnavailable) fixture.CommonPath = string.Empty;
+
+        var recorder = RequestScanBeforeUiCallback(fixture);
+        fixture.UserPath = fixture.UserB;
+        fixture.CommonPath = fixture.Common;
+        fixture.Resolver.Refresh();
+        fixture.WaitForRefreshIdle();
+
+        CollectionAssert.AreEqual(new[] { "current.txt" }, fixture.Items.Keys.ToArray());
+        Assert.AreEqual(2, recorder.Samples.Count(sample => sample.Stage == "scan"));
+        Assert.AreEqual(1, recorder.Samples.Count(sample => sample.Stage == "compare"),
+            "只有当前路径的结果可以进入快照比较。");
+        Assert.IsFalse(fixture.Field<bool>("_desktopScanUnavailable"));
+        Assert.AreEqual(0, fixture.Field<int>("_consecutiveIncompleteScans"));
+        Assert.IsFalse(fixture.HasPendingRefresh);
+    }
+
+    [STATestMethod]
+    [DataRow(false)]
+    [DataRow(true)]
+    public void Scan_ClosingOrCancellationBeforeCallbackDiscardsFailure(bool closing)
+    {
+        using var fixture = new Fixture();
+        fixture.WriteLayoutItems();
+        fixture.SeedLayout();
+        fixture.Refresh();
+        DesktopPathSnapshot acceptedPaths = fixture.Field<DesktopPathSnapshot>("_desktopPaths");
+        string before = fixture.LayoutPositionsAndGroups();
+        fixture.CommonPath = string.Empty;
+
+        var recorder = RequestScanBeforeUiCallback(fixture);
+        if (closing) fixture.Set("_isClosing", true);
+        else fixture.Invoke("CancelActiveDesktopRefresh");
+        fixture.WaitForRefreshIdle();
+
+        Assert.AreSame(acceptedPaths, fixture.Field<DesktopPathSnapshot>("_desktopPaths"));
+        Assert.AreEqual(before, fixture.LayoutPositionsAndGroups());
+        Assert.IsFalse(fixture.Field<bool>("_desktopScanUnavailable"));
+        Assert.AreEqual(0, fixture.Field<int>("_consecutiveIncompleteScans"));
+        Assert.IsFalse(recorder.Completed);
+    }
+
+    [STATestMethod]
+    public void AutoClassification_PathChangedAndReturnedDuringConfirmationRequiresNewPreview()
+    {
+        using var fixture = new Fixture();
+        fixture.WriteLayoutItems();
+        fixture.SeedLayout();
+        fixture.Refresh();
+        string before = fixture.LayoutPositionsAndGroups();
+
+        fixture.Classify(_ =>
+        {
+            fixture.UserPath = fixture.UserB;
+            fixture.Resolver.Refresh();
+            fixture.UserPath = fixture.UserA;
+            return System.Windows.MessageBoxResult.Yes;
+        });
+        fixture.WaitForRefreshIdle();
+
+        Assert.AreEqual(before, fixture.LayoutPositionsAndGroups());
+        StringAssert.Contains(fixture.Window.StatusText.Text, "重新预览");
+        Assert.IsTrue(fixture.Window.AutoClassifyButton.IsEnabled);
+        Assert.IsFalse(fixture.Field<bool>("_autoClassifyInProgress"));
+    }
+
+    private static DesktopRefreshPerformanceRecorder RequestScanBeforeUiCallback(Fixture fixture)
+    {
+        var recorder = new DesktopRefreshPerformanceRecorder();
+        fixture.Window.RefreshPerformanceRecorder = recorder;
+        fixture.Invoke("RequestDesktopRefresh", false, null);
+        Assert.IsTrue(SpinWait.SpinUntil(() => recorder.Samples.Any(sample => sample.Stage == "scan"),
+            TimeSpan.FromSeconds(8)), "先等后台枚举完成，此时尚未处理快照的 UI 回调。");
+        return recorder;
+    }
+
+    [STATestMethod]
     [DataRow("startup")]
     [DataRow("migration")]
     [DataRow("rebind")]
@@ -588,11 +672,7 @@ public sealed class DesktopPathRefreshTests
                 fixture.Invoke("StopDesktopWatchers");
         }
 
-        var recorder = new DesktopRefreshPerformanceRecorder();
-        fixture.Window.RefreshPerformanceRecorder = recorder;
-        fixture.Invoke("RequestDesktopRefresh", false, null);
-        Assert.IsTrue(SpinWait.SpinUntil(() => recorder.Samples.Any(sample => sample.Stage == "scan"),
-            TimeSpan.FromSeconds(8)), "先等后台枚举完成，此时尚未泵送绑定监听的 UI 回调。");
+        var recorder = RequestScanBeforeUiCallback(fixture);
         Assert.IsFalse(fixture.Watchers.Any(watcher => watcher.Path == fixture.UserPath));
         string missed = Path.Combine(fixture.UserPath, "during-bind.txt");
         File.WriteAllText(missed, "created before monitoring");
@@ -646,11 +726,7 @@ public sealed class DesktopPathRefreshTests
     public void BackgroundProbe_RebindsFailedWatcherAndRecoversChangesWithoutAPathRevision()
     {
         using var fixture = new Fixture(safeMode: false);
-        var recorder = new DesktopRefreshPerformanceRecorder();
-        fixture.Window.RefreshPerformanceRecorder = recorder;
-        fixture.Invoke("RequestDesktopRefresh", false, null);
-        Assert.IsTrue(SpinWait.SpinUntil(() => recorder.Samples.Any(sample => sample.Stage == "scan"),
-            TimeSpan.FromSeconds(8)), "首次扫描应已完成，UI 尚未绑定监听。");
+        RequestScanBeforeUiCallback(fixture);
         string missedPath = Path.Combine(fixture.UserA, "before-monitoring.txt");
         File.WriteAllText(missedPath, "created after enumeration");
         // 真实目录占用让监听启动失败，不伪造监听列表或路径可用性。

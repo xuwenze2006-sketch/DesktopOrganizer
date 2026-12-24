@@ -86,25 +86,8 @@ namespace DesktopOrganizer
                     () => ScanDesktopSnapshot(_lifetimeCts.Token),
                     _lifetimeCts.Token);
 
-                if (_isClosing)
+                if (!ValidateDesktopSnapshot(snapshot, DesktopSnapshotUse.ClassificationPreview))
                 {
-                    return;
-                }
-
-                if (!ApplyDesktopPaths(snapshot.Paths))
-                {
-                    RequestDesktopRefresh(clearIconCache: false, statusMessage: null);
-                    return;
-                }
-
-                if (!snapshot.PhysicalScanComplete || !snapshot.ShellScanComplete)
-                {
-                    RejectIncompleteDesktopSnapshot(snapshot);
-                    return;
-                }
-                if (HasUnreadableKnownDesktopIdentity(snapshot.Identities))
-                {
-                    RejectIncompleteDesktopSnapshot(snapshot, identityReadIncomplete: true);
                     return;
                 }
 
@@ -147,26 +130,8 @@ namespace DesktopOrganizer
                 DesktopScanSnapshot verifiedSnapshot = await Task.Run(
                     () => ScanDesktopSnapshot(_lifetimeCts.Token),
                     _lifetimeCts.Token);
-                if (_isClosing)
+                if (!ValidateDesktopSnapshot(verifiedSnapshot, DesktopSnapshotUse.ClassificationConfirmation))
                 {
-                    return;
-                }
-
-                if (!ApplyDesktopPaths(verifiedSnapshot.Paths))
-                {
-                    StatusText.Text = "桌面位置已变化，请刷新后重新预览分类";
-                    RequestDesktopRefresh(clearIconCache: false, statusMessage: null);
-                    return;
-                }
-
-                if (!verifiedSnapshot.PhysicalScanComplete || !verifiedSnapshot.ShellScanComplete)
-                {
-                    RejectIncompleteDesktopSnapshot(verifiedSnapshot);
-                    return;
-                }
-                if (HasUnreadableKnownDesktopIdentity(verifiedSnapshot.Identities))
-                {
-                    RejectIncompleteDesktopSnapshot(verifiedSnapshot, identityReadIncomplete: true);
                     return;
                 }
 
