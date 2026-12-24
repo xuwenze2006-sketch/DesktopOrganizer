@@ -704,6 +704,10 @@ namespace DesktopOrganizer
             StatusText.Text = $"已创建“{portal.Name}”只读入口；不会移动或修改真实文件";
         }
 
+        // 工作区会复制同一 ID 的入口。旧菜单和异步回调只能操作原实例。
+        private bool IsCurrentFolderPortal(FolderPortalInfo portal) =>
+            !_isClosing && _appLayout.FolderPortals.Any(current => ReferenceEquals(current, portal));
+
         private void QueueFolderPortalRead(
             FolderPortalInfo portal,
             string? requestedRelativePath,
@@ -716,12 +720,7 @@ namespace DesktopOrganizer
             string? preferredSelectionPath,
             FolderPortalNavigationHistory.Visit? historyTarget)
         {
-            if (!_appLayout.FolderPortals.Any(current => ReferenceEquals(current, portal)))
-            {
-                _folderPortalWatcherCoordinator.Unbind(portal.Id);
-                _folderPortalRefreshAfterRead.Remove(portal.Id);
-                return;
-            }
+            if (!IsCurrentFolderPortal(portal)) return;
 
             CancelFolderPortalRead(portal.Id);
             _folderPortalWatcherCoordinator.CancelPending(portal.Id);
@@ -810,7 +809,7 @@ namespace DesktopOrganizer
             if (!_folderPortalRuntimeStates.TryGetValue(portal.Id, out FolderPortalRuntimeState? currentState) ||
                 !ReferenceEquals(currentState, state) ||
                 currentState.Generation != generation ||
-                !_appLayout.FolderPortals.Any(current => ReferenceEquals(current, portal)))
+                !IsCurrentFolderPortal(portal))
             {
                 return;
             }
@@ -1018,7 +1017,7 @@ namespace DesktopOrganizer
 
         private bool CanUseFolderPortalPath(FolderPortalInfo portal, string path)
         {
-            if (!_appLayout.FolderPortals.Any(current => ReferenceEquals(current, portal)) ||
+            if (!IsCurrentFolderPortal(portal) ||
                 !FolderPortalService.IsPathWithinRoot(portal.RootPath, path))
             {
                 StatusText.Text = "入口项目已不属于当前真实文件夹，未执行操作";
@@ -1068,6 +1067,7 @@ namespace DesktopOrganizer
 
         private void RenameFolderPortalTitle(FolderPortalInfo portal)
         {
+            if (!IsCurrentFolderPortal(portal)) return;
             if (!_appLayout.IsEditMode)
             {
                 StatusText.Text = "请先开启编辑布局";
@@ -1077,7 +1077,8 @@ namespace DesktopOrganizer
             SimpleInputDialog dialog = CreateInputDialog(
                 "重命名入口标题（只改本地显示名，不重命名真实文件夹）：",
                 portal.Name);
-            if (dialog.ShowDialog() != true || string.IsNullOrWhiteSpace(dialog.ResultText))
+            if (dialog.ShowDialog() != true || string.IsNullOrWhiteSpace(dialog.ResultText) ||
+                !IsCurrentFolderPortal(portal) || !_appLayout.IsEditMode)
             {
                 return;
             }
@@ -1090,6 +1091,7 @@ namespace DesktopOrganizer
 
         private void RemoveFolderPortalConfiguration(FolderPortalInfo portal)
         {
+            if (!IsCurrentFolderPortal(portal)) return;
             if (!_appLayout.IsEditMode)
             {
                 StatusText.Text = "请先开启编辑布局";
@@ -1102,7 +1104,7 @@ namespace DesktopOrganizer
                 "移除入口配置",
                 MessageBoxButton.YesNo,
                 MessageBoxImage.Question);
-            if (result != MessageBoxResult.Yes)
+            if (result != MessageBoxResult.Yes || !IsCurrentFolderPortal(portal) || !_appLayout.IsEditMode)
             {
                 return;
             }
@@ -1115,6 +1117,7 @@ namespace DesktopOrganizer
 
         private void ResizeFolderPortal(FolderPortalInfo portal, double width, double height)
         {
+            if (!IsCurrentFolderPortal(portal)) return;
             if (!_appLayout.IsEditMode)
             {
                 return;
@@ -1136,6 +1139,7 @@ namespace DesktopOrganizer
 
         private void ToggleFolderPortalCollapsed(FolderPortalInfo portal)
         {
+            if (!IsCurrentFolderPortal(portal)) return;
             // 也记录主动清空的选择，防止展开时恢复过时访问记录。
             if (_folderPortalRuntimeStates.TryGetValue(portal.Id, out FolderPortalRuntimeState? state))
                 RememberFolderPortalVisitSelection(state);
@@ -1464,6 +1468,7 @@ namespace DesktopOrganizer
                 e.ChangedButton != MouseButton.Left ||
                 sender is not FrameworkElement header ||
                 header.Tag is not FolderPortalInfo portal ||
+                !IsCurrentFolderPortal(portal) ||
                 _draggedElement != null ||
                 _draggedFolderPortal != null ||
                 IsFolderPortalButtonSource(e.OriginalSource as DependencyObject))

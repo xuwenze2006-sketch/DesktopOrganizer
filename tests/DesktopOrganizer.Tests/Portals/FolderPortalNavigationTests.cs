@@ -270,6 +270,39 @@ public sealed class FolderPortalNavigationTests
     }
 
     [STATestMethod]
+    [DataRow("刷新入口")]
+    [DataRow("收起入口")]
+    [DataRow("入口尺寸")]
+    public void OldMenu_AfterWorkspaceSwitchDoesNotDisturbReplacementWithSameId(string command)
+    {
+        using var fixture = new Fixture();
+        fixture.Set("_isSafeModeActive", false);
+        fixture.Field<AppLayoutData>("_appLayout").IsEditMode = true;
+        fixture.Read("");
+        MenuItem oldItem = fixture.Visual.ContextMenu.Items.OfType<MenuItem>()
+            .Single(item => Equals(item.Header, command));
+        if (command == "入口尺寸") oldItem = oldItem.Items.Cast<MenuItem>().First();
+
+        fixture.Invoke("CancelAllPortalReads", true);
+        FolderPortalInfo replacement = FolderPortalLayoutPolicy.Clone(fixture.Portal);
+        replacement.CurrentRelativePath = "A";
+        fixture.Field<AppLayoutData>("_appLayout").FolderPortals = [replacement];
+        fixture.CompleteRead(() => fixture.Invoke("EnsureFolderPortalVisuals"));
+        var watcher = fixture.Field<FolderPortalWatcherCoordinator>("_folderPortalWatcherCoordinator");
+        Assert.AreEqual(fixture.PathOf("A"), watcher.GetBoundPath(replacement.Id));
+        ListBox currentList = fixture.List;
+        fixture.Select(@"A\two.txt");
+
+        oldItem.RaiseEvent(new RoutedEventArgs(MenuItem.ClickEvent));
+
+        Assert.AreEqual(fixture.PathOf("A"), watcher.GetBoundPath(replacement.Id));
+        Assert.IsFalse(fixture.Portal.IsCollapsed);
+        Assert.AreEqual(replacement.Width, fixture.Portal.Width);
+        Assert.AreSame(currentList, fixture.List);
+        Assert.AreEqual(fixture.PathOf(@"A\two.txt"), fixture.SelectedPath);
+    }
+
+    [STATestMethod]
     public void WorkspaceRuntimeReset_DropsHistoryEvenWhenPortalConfigurationIsReused()
     {
         using var fixture = new Fixture();

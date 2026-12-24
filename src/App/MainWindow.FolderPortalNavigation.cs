@@ -102,6 +102,7 @@ public partial class MainWindow
 
     private void NavigateFolderPortalAncestor(FolderPortalInfo portal, string ancestor)
     {
+        if (!IsCurrentFolderPortal(portal)) return;
         string current = portal.CurrentRelativePath;
         if (string.Equals(current, ancestor, StringComparison.OrdinalIgnoreCase) ||
             !GetFolderPortalAncestorPaths(current).Contains(ancestor, StringComparer.OrdinalIgnoreCase))
