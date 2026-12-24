@@ -309,6 +309,27 @@ namespace DesktopOrganizer
             return false;
         }
 
+        public void CancelQueued(FileOperationJournalData journal, IReadOnlyList<FileOperationJournalEntry> entries)
+        {
+            lock (_journalGate)
+            {
+                var pending = entries.Where(entry => entry.State == FileOperationJournalState.Queued &&
+                    journal.Entries.Contains(entry)).ToArray();
+                if (pending.Length == 0) return;
+
+                var now = _utcNow();
+                foreach (var entry in pending)
+                    FileOperationJournalStateMachine.TryTransition(entry, FileOperationJournalState.Canceled, now);
+
+                if (TrySave(journal, out _)) return;
+                foreach (var entry in pending)
+                {
+                    entry.State = FileOperationJournalState.Queued;
+                    entry.CompletedUtc = null;
+                }
+            }
+        }
+
         /// <summary>只执行已经在后台入队前持久化为 Queued 的条目。</summary>
         public FileOperationDispatchResult DispatchQueued(
             FileOperationJournalData journal,

@@ -543,17 +543,16 @@ namespace DesktopOrganizer
                 return PhysicalFolderMoveResult.Rejected;
             }
 
-            if (!FileOperationIdentityGuard.TryCapture(sourcePath, out string sourceIdentity))
+            if (!TryCaptureDisplayedItem(displayName, sourcePath, out string sourceIdentity))
             {
-                StatusText.Text = $"无法确认“{displayName}”仍是当前项目，未排队移动";
+                StatusText.Text = $"无法确认“{displayName}”仍是所选项目，请刷新后重试";
                 return PhysicalFolderMoveResult.Rejected;
             }
 
-            if (!FileOperationIdentityGuard.TryCapture(
-                    targetFolderPath,
-                    out string targetFolderIdentity))
+            string targetName = Path.GetFileName(Path.TrimEndingDirectorySeparator(targetFolderPath));
+            if (!TryCaptureDisplayedItem(targetName, targetFolderPath, out string targetFolderIdentity))
             {
-                StatusText.Text = "无法确认目标文件夹身份，未排队移动";
+                StatusText.Text = "无法确认目标文件夹身份，请刷新后重试";
                 return PhysicalFolderMoveResult.Rejected;
             }
 

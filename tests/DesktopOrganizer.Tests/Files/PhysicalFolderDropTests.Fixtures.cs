@@ -67,6 +67,14 @@ public sealed partial class PhysicalFolderDropTests
             Layout.FreeIcons["target"] = new IconPosition { X = 600, Y = 480 };
             Field<Dictionary<string, string>>("_desktopItems")[SourceName] = SourcePath;
             Field<Dictionary<string, string>>("_desktopItems")["target"] = TargetPath;
+            foreach (var (name, path) in Field<Dictionary<string, string>>("_desktopItems"))
+            {
+                Assert.IsTrue(FileOperationIdentityGuard.TryCapture(path, out string fileId));
+                Layout.ItemIdentities[name] = new DesktopItemIdentityInfo
+                {
+                    LastKnownPath = path, FileId = fileId, IsDirectory = Directory.Exists(path)
+                };
+            }
             Field<Dictionary<string, System.Windows.Media.Imaging.BitmapSource?>>("_iconCache")["ext:.txt"] = null;
             Window.RootGrid = new Grid();
             Window.IconCanvas = new Canvas { Width = 1200, Height = 800 };

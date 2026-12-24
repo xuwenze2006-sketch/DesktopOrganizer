@@ -354,6 +354,31 @@ public sealed class FileOperationJournalTests
     }
 
     [TestMethod]
+    [DataRow(false)]
+    [DataRow(true)]
+    public void Coordinator_DroppedBatchOnlyCancelsItsOwnQueuedEntries(bool fail)
+    {
+        var store = new CapturingStore(fail ? 2 : null);
+        var coordinator = new FileOperationWriteAheadCoordinator(store);
+        var journal = new FileOperationJournalData();
+        var first = NewEntry();
+        var second = NewEntry();
+        var other = NewEntry();
+        var removed = NewEntry();
+        Assert.IsTrue(coordinator.TryQueue(journal, [first, second, other], out _));
+        Assert.IsTrue(FileOperationJournalStateMachine.TryTransition(first, FileOperationJournalState.Running, FirstUtc));
+
+        coordinator.CancelQueued(journal, [first, second, removed]);
+
+        Assert.AreEqual(FileOperationJournalState.Running, first.State);
+        Assert.AreEqual(fail ? FileOperationJournalState.Queued : FileOperationJournalState.Canceled, second.State);
+        Assert.AreEqual(!fail, second.CompletedUtc.HasValue);
+        Assert.AreEqual(FileOperationJournalState.Queued, other.State);
+        Assert.AreEqual(FileOperationJournalState.Queued, removed.State);
+        Assert.HasCount(2, store.SavedStates);
+    }
+
+    [TestMethod]
     public void Coordinator_RunningPersistenceFailureNeverInvokesOperation()
     {
         var store = new CapturingStore(failSaveNumber: 2);

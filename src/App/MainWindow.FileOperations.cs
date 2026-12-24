@@ -55,70 +55,6 @@ namespace DesktopOrganizer
             bool JournalPersisted,
             string? JournalError);
 
-        private bool HasPendingFileOperations => _fileOperationCount > 0;
-
-        private static string GetFileOperationPathKey(string path)
-        {
-            try
-            {
-                return Path.TrimEndingDirectorySeparator(Path.GetFullPath(path));
-            }
-            catch
-            {
-                return path;
-            }
-        }
-
-        private bool IsFileOperationPending(string path) =>
-            _pendingFileOperationPaths.Contains(GetFileOperationPathKey(path));
-
-        private bool TryReserveFileOperation(
-            IEnumerable<string> paths,
-            string busyMessage,
-            out List<string> reservedKeys)
-        {
-            reservedKeys = paths
-                .Where(path => !string.IsNullOrWhiteSpace(path))
-                .Select(GetFileOperationPathKey)
-                .Distinct(StringComparer.OrdinalIgnoreCase)
-                .ToList();
-            if (_isClosing || reservedKeys.Count == 0)
-            {
-                return false;
-            }
-
-            if (reservedKeys.Any(key => _pendingFileOperationPaths.Contains(key)))
-            {
-                StatusText.Text = busyMessage;
-                return false;
-            }
-
-            foreach (string key in reservedKeys)
-            {
-                _pendingFileOperationPaths.Add(key);
-            }
-
-            _fileOperationCount++;
-            UpdateUndoFileMoveButton();
-            return true;
-        }
-
-        private void ReleaseFileOperation(IReadOnlyList<string> reservedKeys)
-        {
-            foreach (string key in reservedKeys)
-            {
-                _pendingFileOperationPaths.Remove(key);
-            }
-
-            _fileOperationCount = Math.Max(0, _fileOperationCount - 1);
-            UpdateUndoFileMoveButton();
-        }
-
-        private string FormatFileOperationStatus(string message) =>
-            HasPendingFileOperations
-                ? $"{message}（另有 {_fileOperationCount} 个后台文件任务等待或执行）"
-                : message;
-
         private void RemoveDesktopItemAfterPhysicalOperation(
             string displayName,
             string fullPath)
@@ -189,89 +125,31 @@ namespace DesktopOrganizer
                 return PhysicalFolderMoveResult.Rejected;
             }
 
-            if (!TryReserveFileOperation(
-                    [pending.SourcePath, pending.TargetFolderPath],
-                    $"“{pending.DisplayName}”或目标文件夹已有文件操作正在进行",
-                    out List<string> reservedKeys))
-            {
-                return PhysicalFolderMoveResult.Rejected;
-            }
-
-            if (!TryPersistQueuedJournalEntries([journalEntry], out string queueError))
-            {
-                ReleaseFileOperation(reservedKeys);
-                StatusText.Text =
-                    $"未排队移动“{pending.DisplayName}”：操作账本无法安全写入";
-                _diagnostics.Log($"MOVE queue journal failed error={queueError}");
-                return PhysicalFolderMoveResult.Rejected;
-            }
-
-            // 当前仍位于 MouseUp 调用栈内，直接重建会与拖拽清理争用同一个视觉。
-            // 延迟到本次输入事件结束后，再把图标放回原布局并显示半透明等待状态。
-            string queuedStatus = $"已排队：正在把“{pending.DisplayName}”移入“{Path.GetFileName(pending.TargetFolderPath)}”…";
-            _ = Dispatcher.BeginInvoke(
-                DispatcherPriority.Background,
-                new Action(() =>
-                {
-                    if (!_isClosing && IsFileOperationPending(pending.SourcePath))
-                    {
-                        RebuildDesktopIcons();
-                        StatusText.Text = queuedStatus;
-                    }
-                }));
-            StatusText.Text = queuedStatus;
-            _ = CompletePhysicalFolderMoveAsync(pending, journalEntry, reservedKeys);
-            return PhysicalFolderMoveResult.Queued;
+            return TryQueueFileOperation(
+                [journalEntry], [pending.SourcePath, pending.TargetFolderPath, destinationPath],
+                $"“{pending.DisplayName}”或目标文件夹已有文件操作正在进行", $"移动“{pending.DisplayName}”",
+                token => ExecuteJournaledPhysicalFolderMove(pending, journalEntry, token),
+                result => CompletePhysicalFolderMove(pending, result),
+                () => ShowQueuedPhysicalMove(pending, journalEntry))
+                ? PhysicalFolderMoveResult.Queued : PhysicalFolderMoveResult.Rejected;
         }
 
-        private async Task CompletePhysicalFolderMoveAsync(
-            PendingPhysicalMove pending,
-            FileOperationJournalEntry journalEntry,
-            IReadOnlyList<string> reservedKeys)
+        private void ShowQueuedPhysicalMove(PendingPhysicalMove pending, FileOperationJournalEntry entry)
         {
-            JournaledPhysicalMoveCompletion completion;
-            try
+            StatusText.Text = $"已排队：正在把“{pending.DisplayName}”移入“{Path.GetFileName(pending.TargetFolderPath)}”…";
+            // 在 MouseUp 清理完成后再重建。沿用同一路径的新任务不应被旧提示覆盖。
+            _ = Dispatcher.BeginInvoke(DispatcherPriority.Background, new Action(() =>
             {
-                completion = await _fileOperationService.Enqueue(
-                    token => ExecuteJournaledPhysicalFolderMove(
-                        pending,
-                        journalEntry,
-                        token),
-                    _lifetimeCts.Token);
-            }
-            catch (OperationCanceledException)
-            {
-                completion = new JournaledPhysicalMoveCompletion(
-                    new PhysicalMoveCompletion(
-                        Success: false,
-                        Canceled: true,
-                        SourcePath: pending.SourcePath,
-                        DestinationPath: null,
-                        ErrorMessage: null),
-                    JournalEntry: null,
-                    JournalPersisted: false,
-                    JournalError: "任务在写入运行状态前被取消。");
-            }
-            catch (Exception exception)
-            {
-                completion = new JournaledPhysicalMoveCompletion(
-                    new PhysicalMoveCompletion(
-                        Success: false,
-                        Canceled: false,
-                        SourcePath: pending.SourcePath,
-                        DestinationPath: null,
-                        ErrorMessage: exception.Message),
-                    JournalEntry: null,
-                    JournalPersisted: false,
-                    JournalError: exception.Message);
-            }
+                if (!_isClosing && IsFileOperationPending(pending.SourcePath) &&
+                    _fileMoveHistory.Entries.Any(item => item.Id == entry.Id &&
+                        item.State is FileOperationJournalState.Queued or FileOperationJournalState.Running))
+                    RebuildIconsKeepingFileOperationStatus();
+            }));
+        }
 
-            if (_isClosing || Dispatcher.HasShutdownStarted)
-            {
-                return;
-            }
-
-            ReleaseFileOperation(reservedKeys);
+        private void CompletePhysicalFolderMove(
+            PendingPhysicalMove pending, JournaledPhysicalMoveCompletion completion)
+        {
             PhysicalMoveCompletion operation = completion.Operation;
             if (operation.Success && operation.DestinationPath != null)
             {
@@ -507,69 +385,23 @@ namespace DesktopOrganizer
                     }))
                 .ToList();
 
-            if (!TryReserveFileOperation(
-                    requests.Select(request => request.FullPath),
-                    "所选项目中已有文件操作正在进行",
-                    out List<string> reservedKeys))
-            {
-                return;
-            }
-
-            if (!TryPersistQueuedJournalEntries(
-                    journaledRequests.Select(request => request.JournalEntry).ToList(),
-                    out string queueError))
-            {
-                ReleaseFileOperation(reservedKeys);
-                StatusText.Text = "未排队回收站操作：操作账本无法安全写入";
-                _diagnostics.Log($"RECYCLE queue journal failed error={queueError}");
-                return;
-            }
-
-            RebuildDesktopIcons();
-            StatusText.Text = requests.Count == 1
-                ? $"已排队：正在把“{requests[0].DisplayName}”移到回收站…"
-                : $"已排队：正在把 {requests.Count} 个项目移到回收站…";
-            _ = CompleteRecycleOperationAsync(journaledRequests, reservedKeys);
+            TryQueueFileOperation(
+                journaledRequests.Select(item => item.JournalEntry).ToArray(),
+                requests.Select(request => request.FullPath),
+                "所选项目中已有文件操作正在进行", "回收站操作",
+                token => ExecuteJournaledRecycleOperation(journaledRequests, token),
+                CompleteRecycleOperation,
+                () =>
+                {
+                    RebuildDesktopIcons();
+                    StatusText.Text = requests.Count == 1
+                        ? $"已排队：正在把“{requests[0].DisplayName}”移到回收站…"
+                        : $"已排队：正在把 {requests.Count} 个项目移到回收站…";
+                });
         }
 
-        private async Task CompleteRecycleOperationAsync(
-            IReadOnlyList<JournaledRecycleRequest> requests,
-            IReadOnlyList<string> reservedKeys)
+        private void CompleteRecycleOperation(RecycleBatchCompletion completion)
         {
-            RecycleBatchCompletion completion;
-            try
-            {
-                completion = await _fileOperationService.Enqueue(
-                    token => ExecuteJournaledRecycleOperation(requests, token),
-                    _lifetimeCts.Token);
-            }
-            catch (OperationCanceledException)
-            {
-                completion = new RecycleBatchCompletion(
-                    requests.Select(journaled => new RecycleItemCompletion(
-                        journaled.Request.DisplayName,
-                        journaled.Request.FullPath,
-                        Success: false,
-                        Canceled: true,
-                        ErrorMessage: null)).ToList());
-            }
-            catch (Exception exception)
-            {
-                completion = new RecycleBatchCompletion(
-                    requests.Select(journaled => new RecycleItemCompletion(
-                        journaled.Request.DisplayName,
-                        journaled.Request.FullPath,
-                        Success: false,
-                        Canceled: false,
-                        exception.Message)).ToList());
-            }
-
-            if (_isClosing || Dispatcher.HasShutdownStarted)
-            {
-                return;
-            }
-
-            ReleaseFileOperation(reservedKeys);
             List<RecycleItemCompletion> succeeded = completion.Items.Where(item => item.Success).ToList();
             List<RecycleItemCompletion> failed = completion.Items.Where(item => !item.Success && !item.Canceled).ToList();
             List<RecycleItemCompletion> canceled = completion.Items.Where(item => item.Canceled).ToList();
@@ -787,65 +619,16 @@ namespace DesktopOrganizer
                 UndoLayoutReplayVersion = 1
             };
 
-            if (!TryReserveFileOperation(
-                    [record.DestinationPath, record.SourcePath],
-                    "已有文件操作正在进行，请完成后再撤销",
-                    out List<string> reservedKeys))
-            {
-                return false;
-            }
-
-            if (!TryPersistQueuedJournalEntries([journalEntry], out string queueError))
-            {
-                ReleaseFileOperation(reservedKeys);
-                StatusText.Text = "未排队撤销：操作账本无法安全写入";
-                _diagnostics.Log($"UNDO_MOVE queue journal failed error={queueError}");
-                return false;
-            }
-
-            StatusText.Text = $"已排队：正在撤销“{record.DisplayName}”的文件移动…";
-            _ = CompleteUndoFileMoveAsync(record, journalEntry, reservedKeys);
-            return true;
+            return TryQueueFileOperation(
+                [journalEntry], [record.DestinationPath, record.SourcePath],
+                "已有文件操作正在进行，请完成后再撤销", "撤销文件移动",
+                token => ExecuteJournaledUndoFileMove(record, journalEntry, token),
+                result => CompleteUndoFileMove(record, result),
+                () => StatusText.Text = $"已排队：正在撤销“{record.DisplayName}”的文件移动…");
         }
 
-        private async Task CompleteUndoFileMoveAsync(
-            FileMoveUndoRecord record,
-            FileOperationJournalEntry journalEntry,
-            IReadOnlyList<string> reservedKeys)
+        private void CompleteUndoFileMove(FileMoveUndoRecord record, JournaledUndoMoveCompletion completion)
         {
-            JournaledUndoMoveCompletion completion;
-            try
-            {
-                completion = await _fileOperationService.Enqueue(
-                    token => ExecuteJournaledUndoFileMove(
-                        record,
-                        journalEntry,
-                        token),
-                    _lifetimeCts.Token);
-            }
-            catch (OperationCanceledException)
-            {
-                completion = new JournaledUndoMoveCompletion(
-                    new UndoMoveCompletion(UndoMoveCompletionKind.Canceled, null),
-                    JournalEntry: null,
-                    JournalPersisted: false,
-                    JournalError: "任务在写入运行状态前被取消。");
-            }
-            catch (Exception exception)
-            {
-                completion = new JournaledUndoMoveCompletion(
-                    new UndoMoveCompletion(UndoMoveCompletionKind.Failed, exception.Message),
-                    JournalEntry: null,
-                    JournalPersisted: false,
-                    JournalError: exception.Message);
-            }
-
-            if (_isClosing || Dispatcher.HasShutdownStarted)
-            {
-                return;
-            }
-
-            ReleaseFileOperation(reservedKeys);
             UndoMoveCompletion operation = completion.Operation;
             if (operation.Kind == UndoMoveCompletionKind.Success)
             {

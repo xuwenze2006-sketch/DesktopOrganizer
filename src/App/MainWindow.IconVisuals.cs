@@ -776,7 +776,7 @@ namespace DesktopOrganizer
                 .Select(name =>
                 {
                     string path = _desktopItems[name];
-                    return FileOperationIdentityGuard.TryCapture(path, out string identity)
+                    return TryCaptureDisplayedItem(name, path, out string identity)
                         ? new RecycleRequest(name, path, identity)
                         : null;
                 })
@@ -788,7 +788,7 @@ namespace DesktopOrganizer
                 !ShellItemLocation.TryDecode(location, out _, out _));
             if (selected.Count != selectedPhysicalCount)
             {
-                StatusText.Text = "无法确认部分所选项目的身份，未排队删除";
+                StatusText.Text = "无法确认部分所选项目的身份，请刷新后重试";
                 return;
             }
 

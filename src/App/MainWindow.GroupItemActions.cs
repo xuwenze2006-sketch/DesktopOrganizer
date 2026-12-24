@@ -338,9 +338,9 @@ namespace DesktopOrganizer
                 return;
             }
 
-            if (!FileOperationIdentityGuard.TryCapture(fullPath, out string expectedIdentity))
+            if (!TryCaptureDisplayedItem(displayName, fullPath, out string expectedIdentity))
             {
-                StatusText.Text = $"无法确认“{displayName}”仍是当前项目，未排队删除";
+                StatusText.Text = $"无法确认“{displayName}”仍是所选项目，请刷新后重试";
                 return;
             }
 
