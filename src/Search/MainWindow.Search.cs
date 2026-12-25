@@ -24,7 +24,7 @@ namespace DesktopOrganizer
         {
             try
             {
-                var dialog = new DesktopSearchWindow(this);
+                var dialog = new DesktopSearchWindow(this, _writeClipboardText);
                 ConfigureModalDialogOwner(dialog);
                 dialog.ShowDialog();
                 return true;
@@ -107,9 +107,11 @@ namespace DesktopOrganizer
             if (group != null)
             {
                 string groupId = group.Id;
+                var target = CaptureSearchTarget(displayName);
                 _ = Dispatcher.BeginInvoke(DispatcherPriority.Loaded, new Action(() =>
                 {
                     if (_isClosing || !_selectedItemNames.Contains(displayName) ||
+                        !target.Matches(CaptureSearchTarget(displayName)) ||
                         !_groupItemPanels.TryGetValue(groupId, out VirtualizingGroupPanel? panel)) return;
                     GroupInfo? currentGroup = _appLayout.Groups.FirstOrDefault(candidate =>
                         candidate.Id.Equals(groupId, StringComparison.OrdinalIgnoreCase));
@@ -137,16 +139,13 @@ namespace DesktopOrganizer
             return Math.Max(0, itemIndex / columns) * GetGroupedIconRowHeight();
         }
 
-        internal void OpenDesktopSearchResult(string location) => OpenDesktopItem(location);
-
-        internal void RevealDesktopSearchResult(string location)
+        internal void RunSearchShellAction(DesktopSearchKeyboardAction action, DesktopSearchResult result, bool? isDirectory)
         {
-            if (ShellItemLocation.TryDecode(location, out _, out _))
-            {
-                OpenDesktopItem(location);
-                return;
-            }
-            RevealInExplorer(location);
+            if (action == DesktopSearchKeyboardAction.Reveal &&
+                !ShellItemLocation.TryDecode(result.Location, out _, out _))
+                RevealInExplorer(result.Location, isDirectory);
+            else
+                OpenDesktopItem(result.Location);
         }
     }
 }

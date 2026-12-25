@@ -9,6 +9,7 @@ public partial class MainWindow
     private DesktopRefreshRequest? _readingRefresh;
     private bool _clearIconsOnRecovery;
     private Task? _refreshWorker;
+    private long _acceptedDesktopRefreshVersion;
     internal bool IsDesktopRefreshRunning => _refreshWorker != null;
     internal bool HasPendingScanRetry => _incompleteScanRetry.IsPending;
 
@@ -70,6 +71,18 @@ public partial class MainWindow
         var request = new DesktopRefreshRequest(clearIconCache, statusMessage);
         _pendingRefresh = _pendingRefresh?.Merge(request) ?? request;
         return StartPendingDesktopRefresh();
+    }
+
+    // 手动刷新需要一次点击后才开始的有效扫描。已在读取的结果可能早于文件替换。
+    internal async Task<bool> RefreshForSearchAsync()
+    {
+        if (_refreshWorker is { } earlier) await earlier;
+        if (_isClosing) return false;
+        long version = _acceptedDesktopRefreshVersion;
+        // 前一轮结束时若已启动合并的后续请求，可直接等待，避免重复扫描。
+        await (_refreshWorker ?? RefreshDesktopSnapshotAsync(false, null));
+        return !_isClosing && !_desktopScanUnavailable && version != _acceptedDesktopRefreshVersion &&
+            IsCurrentDesktop(_desktopPaths);
     }
 
     private bool ShouldDeferDesktopRefresh() =>

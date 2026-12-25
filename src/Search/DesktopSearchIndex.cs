@@ -171,6 +171,32 @@ namespace DesktopOrganizer
             Array.AsReadOnly(options.OrderBy(option => option.Name, StringComparer.OrdinalIgnoreCase)
                 .ThenBy(option => option.Name, StringComparer.Ordinal).ThenBy(option => option.Value, StringComparer.Ordinal).ToArray());
 
+        // 只核实点选的行。其他文件增删、排序改变或普通内容编辑不应打断操作。
+        internal bool StillMatches(DesktopSearchResult displayed, DesktopSearchRequest request,
+            bool checkDisplayedFields = true)
+        {
+            // Build 已按不区分大小写的名称升序排列并去重。
+            int low = 0, high = _items.Count - 1;
+            while (low <= high)
+            {
+                int middle = low + (high - low) / 2;
+                var item = _items[middle];
+                int order = StringComparer.OrdinalIgnoreCase.Compare(item.DisplayName, displayed.DisplayName);
+                if (order < 0) { low = middle + 1; continue; }
+                if (order > 0) { high = middle - 1; continue; }
+                var group = item.Groups.FirstOrDefault();
+                var now = request.UtcNow;
+                return (!checkDisplayedFields || (item.DisplayName == displayed.DisplayName && item.Location == displayed.Location &&
+                    item.TypeKey == displayed.TypeKey && item.TypeDisplayName == displayed.TypeDisplayName &&
+                    group?.Id == displayed.GroupId && group?.Name == displayed.GroupName &&
+                    item.IsPendingConfirmation == displayed.IsPendingConfirmation &&
+                    item.Tags.SequenceEqual(displayed.Tags, StringComparer.Ordinal))) &&
+                    MatchesView(item, request.View, now - (request.RecentWindow ?? DefaultRecentWindow), now) &&
+                    MatchesFilters(item, request.Filters) && TryScore(item, Tokenize(request.Text), out _);
+            }
+            return false;
+        }
+
         public DesktopSearchPage SearchPage(DesktopSearchRequest request)
         {
             ArgumentNullException.ThrowIfNull(request);

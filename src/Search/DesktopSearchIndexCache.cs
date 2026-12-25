@@ -19,7 +19,11 @@ namespace DesktopOrganizer
                 return _index!;
             }
 
-            var metadata = items.Keys.ToDictionary(
+            // 撤销先恢复布局，直到扫描核实身份前不展示占位项，也不计入筛选数量。
+            var visible = layout.UndoItemsAwaitingScan.Count == 0 ? items :
+                items.Where(pair => !layout.UndoItemsAwaitingScan.Contains(pair.Key))
+                    .ToDictionary(pair => pair.Key, pair => pair.Value, items.Comparer);
+            var metadata = visible.Keys.ToDictionary(
                 name => name,
                 name => new DesktopSearchItemMetadata(
                     layout.ItemTags.TryGetValue(name, out List<string>? tags)
@@ -29,7 +33,7 @@ namespace DesktopOrganizer
                     TryReadMetadataTime(layout.ItemLastMovedUtcTicks, name),
                     layout.InboxItems.ContainsKey(name)),
                 StringComparer.OrdinalIgnoreCase);
-            DesktopSearchIndex index = DesktopSearchIndex.Build(items, categories, layout.Groups, metadata);
+            DesktopSearchIndex index = DesktopSearchIndex.Build(visible, categories, layout.Groups, metadata);
             var snapshot = new InputSnapshot(items, categories, layout);
             _snapshot = snapshot;
             _index = index;
@@ -61,6 +65,7 @@ namespace DesktopOrganizer
             private readonly DictionarySnapshot<long> _firstSeen;
             private readonly DictionarySnapshot<long> _lastMoved;
             private readonly HashSet<string> _inboxNames;
+            private readonly HashSet<string> _awaitingScan;
             private readonly IEqualityComparer<string> _inboxComparer;
             private readonly GroupSnapshot?[] _groups;
 
@@ -75,6 +80,7 @@ namespace DesktopOrganizer
                 _firstSeen = new(layout.ItemFirstSeenUtcTicks);
                 _lastMoved = new(layout.ItemLastMovedUtcTicks);
                 _inboxNames = new(layout.InboxItems.Keys, StringComparer.Ordinal);
+                _awaitingScan = new(layout.UndoItemsAwaitingScan, StringComparer.OrdinalIgnoreCase);
                 _inboxComparer = layout.InboxItems.Comparer;
                 _groups = layout.Groups.Select(group => group is null ? null : new GroupSnapshot(
                     group.Id, group.Name, group.ItemNames?.ToArray() ?? [])).ToArray();
@@ -91,6 +97,7 @@ namespace DesktopOrganizer
                     !_lastMoved.Matches(layout.ItemLastMovedUtcTicks) ||
                     !_inboxComparer.Equals(layout.InboxItems.Comparer) ||
                     _inboxNames.Count != layout.InboxItems.Count ||
+                    !_awaitingScan.SetEquals(layout.UndoItemsAwaitingScan) ||
                     _groups.Length != layout.Groups.Count)
                 {
                     return false;

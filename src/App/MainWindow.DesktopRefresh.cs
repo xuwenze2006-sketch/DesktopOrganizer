@@ -646,6 +646,7 @@ namespace DesktopOrganizer
                     // 整棵视觉树，否则持续的无效通知仍会周期性占用 UI 线程。
                     if (!snapshotChanged && !clearIconCache)
                     {
+                        _acceptedDesktopRefreshVersion++;
                         if (ResolveRefreshStatus(request.Status) is { } status)
                             StatusText.Text = status;
                         recorder?.Complete();
@@ -745,6 +746,7 @@ namespace DesktopOrganizer
                     }
                     if (completionStatus != null)
                         StatusText.Text = completionStatus;
+                    _acceptedDesktopRefreshVersion++;
                     recorder?.Complete();
                 }, DispatcherPriority.Background, cancellationToken);
             }

@@ -32,6 +32,9 @@
             <Grid.ColumnDefinitions><ColumnDefinition Width="*"/><ColumnDefinition Width="Auto"/></Grid.ColumnDefinitions>
             <TextBlock Text="搜索桌面" FontSize="20" FontWeight="SemiBold"/>
                 <DockPanel x:Name="ResultPagingPanel" Grid.Column="1" Margin="12,0,0,0" VerticalAlignment="Center">
+                    <Button x:Name="RefreshButton" DockPanel.Dock="Right" Content="刷新" Margin="8,0,0,0"
+                            MinHeight="22" Padding="6,1" Style="{StaticResource WarmDialogQuietButtonStyle}"
+                            Click="Refresh_Click" ToolTip="重新读取桌面并更新搜索结果（F5），保留查询和筛选"/>
                     <Button x:Name="LoadMoreButton" DockPanel.Dock="Right" Content="再显示 50 项" MinHeight="22" Padding="6,1" Visibility="Collapsed" Style="{StaticResource WarmDialogQuietButtonStyle}" Click="LoadMore_Click" ToolTip="继续查看匹配项目，保留当前选择和浏览位置"/>
                     <TextBlock x:Name="ResultCountText" FontSize="11" Foreground="{StaticResource WarmDialogSecondaryTextBrush}" VerticalAlignment="Center"/>
                 </DockPanel>
@@ -105,7 +108,7 @@
                 Padding="12,10" Margin="0,0,0,10" CornerRadius="6"
                 Background="#FFF3EEE3" BorderBrush="#FFC7B98F" BorderThickness="3,0,0,0">
             <ScrollViewer MaxHeight="72" VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Disabled"
-                          AutomationProperties.Name="定位反馈">
+                          AutomationProperties.Name="搜索操作反馈">
                 <TextBlock x:Name="LocateFeedbackText" FontSize="12.5" LineHeight="19"
                            Foreground="{StaticResource WarmDialogTextBrush}" TextWrapping="Wrap"/>
             </ScrollViewer>

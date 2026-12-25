@@ -22,13 +22,14 @@ namespace DesktopOrganizer
         private int _resultLimit = ResultBatchSize;
         private int _totalMatches;
         private string? _explicitSelectionDisplayName;
+        private MainWindow.SearchTarget? _firstClick;
         private bool _isRefreshingResults;
         private bool _isCalculatorMode;
         private string? _calculationValue;
 
         private sealed record SmartViewChoice(DesktopSmartView View, string Name);
 
-        private sealed record SearchListItem(DesktopSearchResult Result)
+        private sealed record SearchListItem(DesktopSearchResult Result, MainWindow.SearchTarget Target)
         {
             public string DisplayName => Result.DisplayName;
 
@@ -59,12 +60,19 @@ namespace DesktopOrganizer
         }
 
         internal DesktopSearchWindow(MainWindow mainWindow, Action<string>? writeClipboardText = null,
-            TimeProvider? timeProvider = null, Func<ModifierKeys>? readModifiers = null)
+            TimeProvider? timeProvider = null, Func<ModifierKeys>? readModifiers = null,
+            Action<DesktopSearchKeyboardAction, DesktopSearchResult, bool?>? runShellAction = null)
         {
             _mainWindow = mainWindow;
             _writeClipboardText = writeClipboardText ?? Clipboard.SetText;
             _timeProvider = timeProvider ?? TimeProvider.System;
             _readModifiers = readModifiers ?? (() => Keyboard.Modifiers);
+            _runShellAction = runShellAction ?? mainWindow.RunSearchShellAction;
+            Closed += (_, _) =>
+            {
+                _closed = true;
+                CancelSearchAction();
+            };
             InitializeComponent();
             ResultsList.ItemsSource = _resultItems;
             ViewSelector.ItemsSource = new[]
@@ -90,6 +98,12 @@ namespace DesktopOrganizer
                 return;
             }
             ModifierKeys modifiers = _readModifiers();
+            if (e.Key == Key.F5 && modifiers == ModifierKeys.None && !_isCalculatorMode)
+            {
+                e.Handled = true;
+                if (!e.IsRepeat) _ = RefreshFromDesktopAsync();
+                return;
+            }
             if (TryExecuteCalculatorShortcut(e.Key, modifiers, e.IsRepeat))
             {
                 e.Handled = true;
@@ -124,6 +138,7 @@ namespace DesktopOrganizer
 
         private void RefreshResultsCore(bool preserveViewport)
         {
+            CancelSearchAction();
             ClearActionFeedback();
             string query = QueryBox.Text.TrimStart();
             _isCalculatorMode = query.StartsWith('=');
@@ -162,20 +177,31 @@ namespace DesktopOrganizer
                 return;
             }
 
-            DesktopSmartView view = (ViewSelector.SelectedItem as SmartViewChoice)?.View ??
-                                    DesktopSmartView.All;
             DesktopSearchIndex indexSnapshot = _mainWindow.GetLoadedDesktopSearchIndex();
             RefreshFilterChoices(indexSnapshot.GetFilterOptions());
             UpdateFilterSummary();
-            DesktopSearchPage page = indexSnapshot.SearchPage(new DesktopSearchRequest(
-                QueryBox.Text, view, DateTimeOffset.UtcNow, _resultLimit, Filters: SelectedFilters));
+            var request = CurrentRequest();
+            DesktopSearchPage page = indexSnapshot.SearchPage(request);
             List<SearchListItem> items = page.Items
-                .Select(result => new SearchListItem(result))
+                .Select(result => new SearchListItem(result, _mainWindow.CaptureSearchTarget(result.DisplayName)))
                 .ToList();
+            var previous = Selected;
             string? explicitSelectionDisplayName = _explicitSelectionDisplayName;
             int selectionIndex = ResolveRefreshedSelectionIndex(
                 items.Select(item => item.DisplayName).ToList(),
-                preserveViewport ? Selected?.DisplayName : explicitSelectionDisplayName);
+                preserveViewport ? previous?.DisplayName : explicitSelectionDisplayName);
+            // 翻页、刷新或展开筛选不是重新选择。查询改变时仍按排名推荐首项，但同名替换不得继承选择。
+            bool outsideFirstPage = false;
+            if (selectionIndex >= 0)
+            {
+                var next = items[selectionIndex];
+                bool sameName = string.Equals(previous?.DisplayName, next.DisplayName, StringComparison.OrdinalIgnoreCase);
+                outsideFirstPage = !preserveViewport && !sameName && page.HasMore && previous != null &&
+                    explicitSelectionDisplayName != null &&
+                    indexSnapshot.StillMatches(previous.Result, request, checkDisplayedFields: false);
+                if (outsideFirstPage || ((sameName || preserveViewport && _resultItems.Count > 0) &&
+                    previous?.Target.Matches(next.Target) != true)) selectionIndex = -1;
+            }
             bool preservedExplicitSelection =
                 explicitSelectionDisplayName is not null &&
                 selectionIndex >= 0 &&
@@ -197,7 +223,8 @@ namespace DesktopOrganizer
                 for (int index = 0; index < items.Count; index++)
                 {
                     if (index >= _resultItems.Count) _resultItems.Add(items[index]);
-                    else if (_resultItems[index].Result != items[index].Result) _resultItems[index] = items[index];
+                    else if (_resultItems[index].Result != items[index].Result ||
+                             !_resultItems[index].Target.Matches(items[index].Target)) _resultItems[index] = items[index];
                 }
                 while (_resultItems.Count > items.Count) _resultItems.RemoveAt(_resultItems.Count - 1);
                 ResultsList.SelectedIndex = selectionIndex;
@@ -223,7 +250,7 @@ namespace DesktopOrganizer
             LoadMoreButton.Visibility = page.HasMore ? Visibility.Visible : Visibility.Collapsed;
             if (loadButtonHadFocus && !page.HasMore)
             {
-                if (items.Count > 0) ResultsList.Focus();
+                if (selectionIndex >= 0) ResultsList.Focus();
                 else QueryBox.Focus();
             }
             if (scroll != null)
@@ -232,7 +259,15 @@ namespace DesktopOrganizer
                 scroll.ScrollToVerticalOffset(offset);
             }
             UpdateResultActionAvailability();
+            if (outsideFirstPage)
+                ShowActionProblem("原选择在后面的结果中。请点“再显示”或缩小范围后重新选择。");
+            else if (selectionIndex < 0 && previous != null && items.Count > 0)
+                ShowActionProblem("原选择已变化或不在结果中，请重新选择。");
         }
+
+        private DesktopSearchRequest CurrentRequest() =>
+            new(QueryBox.Text, (ViewSelector.SelectedItem as SmartViewChoice)?.View ?? DesktopSmartView.All,
+                _timeProvider.GetUtcNow(), _resultLimit, Filters: SelectedFilters);
 
         private void LoadMore_Click(object sender, RoutedEventArgs e)
         {
@@ -304,6 +339,7 @@ namespace DesktopOrganizer
 
         private void ResultsList_PreviewMouseLeftButtonDown(object sender, MouseButtonEventArgs e)
         {
+            if (e.ClickCount == 1) _firstClick = null;
             if (e.ChangedButton == MouseButton.Left &&
                 e.OriginalSource is DependencyObject source &&
                 ItemsControl.ContainerFromElement(ResultsList, source) is ListBoxItem
@@ -312,6 +348,7 @@ namespace DesktopOrganizer
                 })
             {
                 // 单击已选中的第一行不会改变选择，仍须记住用户明确点选的项目。
+                if (e.ClickCount == 1) _firstClick = item.Target;
                 _explicitSelectionDisplayName = item.DisplayName;
             }
         }
@@ -320,6 +357,7 @@ namespace DesktopOrganizer
         {
             if (!_isRefreshingResults)
             {
+                CancelSearchAction();
                 ClearActionFeedback();
                 _explicitSelectionDisplayName = Selected?.DisplayName;
             }
@@ -331,7 +369,7 @@ namespace DesktopOrganizer
 
         private void UpdateResultActionAvailability()
         {
-            ResultActionPanel.IsEnabled = Selected is not null;
+            ResultActionPanel.IsEnabled = Selected is not null && !_refreshingDesktop && _verification == null;
             CopyPathButton.IsEnabled = CanCopyPath(Selected?.Result.Location);
         }
 
@@ -419,6 +457,7 @@ namespace DesktopOrganizer
             // 窗口可能跨午夜停留；复制前重新求值，让“今天”与本机日期一致。
             RefreshCalculation(QueryBox.Text.TrimStart()[1..]);
             if (_calculationValue is null) return;
+            _mainWindow.BeginTextCopy();
             try
             {
                 _writeClipboardText(_calculationValue);
@@ -433,73 +472,28 @@ namespace DesktopOrganizer
 
         private void ResultsList_MouseDoubleClick(object sender, MouseButtonEventArgs e)
         {
-            bool isResultItem =
-                e.OriginalSource is DependencyObject source &&
-                ItemsControl.ContainerFromElement(ResultsList, source) is ListBoxItem;
+            var row = e.OriginalSource is DependencyObject source
+                ? ItemsControl.ContainerFromElement(ResultsList, source) as ListBoxItem : null;
             if (!ShouldLocateFromResultDoubleClick(
                     e.ChangedButton,
-                    isResultItem))
+                    row != null))
             {
                 return;
             }
 
             e.Handled = true;
+            var firstClick = _firstClick;
+            _firstClick = null;
+            if (Selected is not { } selected || !ReferenceEquals(row?.Content, selected) ||
+                firstClick?.Matches(selected.Target) == false)
+            {
+                ShowActionProblem("结果行已变化，请重新选择后再定位。");
+                return;
+            }
             Locate_Click(sender, e);
         }
 
         private void Close_Click(object sender, RoutedEventArgs e) => Close();
-
-        private bool TryExecuteSelectedAction(DesktopSearchKeyboardAction action)
-        {
-            if (_isCalculatorMode) return false;
-            SearchListItem? selected = Selected;
-            if (selected == null || action == DesktopSearchKeyboardAction.None)
-            {
-                return false;
-            }
-
-            ClearActionFeedback();
-            switch (action)
-            {
-                case DesktopSearchKeyboardAction.Locate:
-                    if (!_mainWindow.LocateDesktopSearchResult(selected.Result.DisplayName, out string? failureMessage))
-                    {
-                        LocateFeedbackText.Text = failureMessage;
-                        LocateFeedbackCard.Visibility = Visibility.Visible;
-                        return true;
-                    }
-                    break;
-                case DesktopSearchKeyboardAction.Open:
-                    _mainWindow.OpenDesktopSearchResult(selected.Result.Location);
-                    break;
-                case DesktopSearchKeyboardAction.Reveal:
-                    _mainWindow.RevealDesktopSearchResult(selected.Result.Location);
-                    break;
-                case DesktopSearchKeyboardAction.CopyPath:
-                    if (!CanCopyPath(selected.Result.Location))
-                    {
-                        return false;
-                    }
-                    try
-                    {
-                        _writeClipboardText(selected.Result.Location);
-                        CopyFeedbackText.Text = "已复制完整路径，可粘贴到其他程序。";
-                    }
-                    catch (ExternalException)
-                    {
-                        CopyFeedbackText.Text = "暂时无法复制路径，剪贴板可能正被占用，请稍后重试。";
-                    }
-                    CopyFeedbackText.Visibility = Visibility.Visible;
-                    break;
-                default:
-                    return false;
-            }
-            if (ShouldCloseAfterAction(action))
-            {
-                Close();
-            }
-            return true;
-        }
 
         private void ClearActionFeedback()
         {
