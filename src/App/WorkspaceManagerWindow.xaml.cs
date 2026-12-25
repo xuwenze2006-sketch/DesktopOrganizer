@@ -15,6 +15,7 @@ namespace DesktopOrganizer
         private readonly MainWindow _mainWindow;
         private readonly Func<SimpleInputDialog, bool?> _showNameInput;
         private readonly Func<Window, string, string, MessageBoxButton, MessageBoxImage, MessageBoxResult, MessageBoxResult> _showConfirmation;
+        private bool _closed;
 
         private sealed record WorkspaceListItem(
             string Id,
@@ -41,6 +42,7 @@ namespace DesktopOrganizer
                 return input.ShowDialog();
             });
             InitializeComponent();
+            Closed += (_, _) => _closed = true;
             RefreshList();
         }
 
@@ -228,28 +230,7 @@ namespace DesktopOrganizer
                 return;
             }
 
-            WorkspaceSwitchImpact? impact = _mainWindow.GetWorkspaceSwitchImpact(item.Id);
-            if (impact == null)
-            {
-                ShowError("工作区已不存在。");
-                RefreshList();
-                return;
-            }
-
-            MessageBoxResult confirmation = MessageBox.Show(
-                $"将恢复工作区“{item.Name}”的视觉布局。\n\n" +
-                $"分组 {item.GroupCount} 个，自由图标坐标 {item.FreeIconCount} 个，" +
-                $"只读文件夹入口 {item.PortalCount} 个，保存时显示器 {item.MonitorCount} 个。\n\n" +
-                $"{FormatSwitchImpact(impact)}\n" +
-                "切换时仍会按当前显示器和现存桌面项目校正。\n\n" +
-                "此操作不会移动、重命名或删除任何真实文件。",
-                "切换工作区",
-                MessageBoxButton.OKCancel,
-                MessageBoxImage.Information);
-            if (confirmation != MessageBoxResult.OK)
-            {
-                return;
-            }
+            if (!ConfirmChange(item, WorkspaceListAction.Activate)) return;
 
             if (!_mainWindow.TryActivateWorkspace(item.Id, out string error))
             {
@@ -288,25 +269,7 @@ namespace DesktopOrganizer
                 return;
             }
 
-            WorkspaceSwitchImpact? impact = _mainWindow.GetWorkspaceSwitchImpact(item.Id);
-            if (impact == null)
-            {
-                ShowError("工作区已不存在。");
-                RefreshList();
-                return;
-            }
-
-            if (_showConfirmation(
-                    this,
-                    $"使用当前屏幕上的视觉布局覆盖“{item.Name}”的已有快照？\n\n" +
-                    $"{FormatSwitchImpact(impact)}\n\n不会修改真实文件。",
-                    "覆盖工作区快照",
-                    MessageBoxButton.OKCancel,
-                    MessageBoxImage.Warning,
-                    MessageBoxResult.Cancel) != MessageBoxResult.OK)
-            {
-                return;
-            }
+            if (!ConfirmChange(item, WorkspaceListAction.Overwrite)) return;
 
             if (!_mainWindow.TryOverwriteWorkspace(item.Id, out string error))
             {
@@ -314,6 +277,57 @@ namespace DesktopOrganizer
                 return;
             }
             RefreshList(item.Id);
+        }
+
+        private bool ConfirmChange(WorkspaceListItem item, WorkspaceListAction action)
+        {
+            if (_closed) return false;
+            if (!_mainWindow.CanChangeWorkspaceLayout(out string error))
+            {
+                SwitchImpactText.Text = error;
+                return false;
+            }
+
+            var review = _mainWindow.CaptureWorkspaceConfirmation(item.Id, includeCurrent: action != WorkspaceListAction.Delete);
+            if (review == null || review.Name != item.Name || item.IsActive != (review.ActiveId == item.Id))
+                return RefreshChangedSelection();
+
+            var target = review.Target;
+            (string title, string text) = action switch
+            {
+                WorkspaceListAction.Delete => ("删除工作区",
+                    $"删除工作区快照“{item.Name}”？\n\n当前屏幕布局和真实文件都不会改变。"),
+                WorkspaceListAction.Overwrite => ("覆盖工作区快照",
+                    $"使用当前屏幕上的视觉布局覆盖“{item.Name}”的已有快照？\n\n" +
+                    $"{FormatSwitchImpact(_mainWindow.GetWorkspaceSwitchImpact(item.Id))}\n\n不会修改真实文件。"),
+                WorkspaceListAction.Activate => ("切换工作区",
+                    $"将恢复工作区“{item.Name}”的视觉布局。\n\n" +
+                    $"分组 {target.Groups.Count} 个，自由图标坐标 {target.FreeIcons.Count} 个，" +
+                    $"只读文件夹入口 {target.FolderPortals.Count} 个，保存时显示器 {target.DesktopTopology.Count} 个。\n\n" +
+                    $"{FormatSwitchImpact(_mainWindow.GetWorkspaceSwitchImpact(item.Id))}\n" +
+                    "切换时仍会按当前显示器和现存桌面项目校正。\n\n此操作不会移动、重命名或删除任何真实文件。"),
+                _ => throw new ArgumentOutOfRangeException(nameof(action))
+            };
+            var icon = action == WorkspaceListAction.Activate ? MessageBoxImage.Information : MessageBoxImage.Warning;
+            if (_showConfirmation(this, text, title, MessageBoxButton.OKCancel, icon, MessageBoxResult.Cancel)
+                != MessageBoxResult.OK || _closed)
+                return false;
+
+            if (!_mainWindow.CanChangeWorkspaceLayout(out error))
+            {
+                SwitchImpactText.Text = error;
+                return false;
+            }
+            if (!ReferenceEquals(item, Selected) || !_mainWindow.IsCurrentWorkspaceConfirmation(review))
+                return RefreshChangedSelection();
+            return true;
+        }
+
+        private bool RefreshChangedSelection()
+        {
+            RefreshList(Selected?.Id);
+            SwitchImpactText.Text = "工作区或当前布局已变化，未执行本次操作。请核对后重试。\n" + SwitchImpactText.Text;
+            return false;
         }
 
         internal static string FormatSwitchImpact(WorkspaceSwitchImpact? impact)
@@ -378,16 +392,7 @@ namespace DesktopOrganizer
             {
                 return;
             }
-            if (_showConfirmation(
-                    this,
-                    $"删除工作区快照“{item.Name}”？\n\n当前屏幕布局和真实文件都不会改变。",
-                    "删除工作区",
-                    MessageBoxButton.OKCancel,
-                    MessageBoxImage.Warning,
-                    MessageBoxResult.Cancel) != MessageBoxResult.OK)
-            {
-                return;
-            }
+            if (!ConfirmChange(item, WorkspaceListAction.Delete)) return;
 
             string? nextSelectionId = ResolvePostDeleteSelectionId(
                 WorkspaceList.Items

@@ -18,12 +18,28 @@ namespace DesktopOrganizer
 
         internal string? GetActiveWorkspaceId() => _appLayout.ActiveWorkspaceId;
 
+        // 快照必须来自稳定的布局。确认框、名称输入框打开时仍会处理调度器消息，
+        // 所以每次真正写入都要再检查，不能只依赖按钮打开时的状态。
+        internal bool CanChangeWorkspaceLayout(out string error)
+        {
+            error = _isClosing ? "程序正在退出，无法更改工作区。"
+                : HasPendingFileOperations ? "真实文件任务正在进行，完成后才能更改工作区快照。"
+                : _autoClassifyInProgress ? "自动分类正在计算，完成后才能更改工作区快照。"
+                : IsUserInteractionActive() ? "请先结束当前拖动或缩放，再更改工作区快照。"
+                : string.Empty;
+            return error.Length == 0;
+        }
+
+        internal WorkspaceConfirmation? CaptureWorkspaceConfirmation(string id, bool includeCurrent) =>
+            WorkspaceLayoutManager.CaptureConfirmation(_appLayout, id, includeCurrent);
+
+        internal bool IsCurrentWorkspaceConfirmation(WorkspaceConfirmation confirmation) =>
+            WorkspaceLayoutManager.IsCurrentConfirmation(_appLayout, confirmation);
+
         internal bool TryCreateWorkspace(string name, out string error)
         {
-            error = string.Empty;
-            if (HasPendingFileOperations)
+            if (!CanChangeWorkspaceLayout(out error))
             {
-                error = "真实文件任务正在进行，完成后才能切换工作区。";
                 return false;
             }
             try
@@ -33,6 +49,7 @@ namespace DesktopOrganizer
                     _appLayout,
                     name,
                     DateTime.UtcNow);
+                SetSmartLayoutUndoSnapshot(null);
                 SaveLayout();
                 StatusText.Text = $"已创建工作区“{workspace.Name}”";
                 return true;
@@ -74,7 +91,7 @@ namespace DesktopOrganizer
             out string error)
         {
             duplicateWorkspaceId = string.Empty;
-            error = string.Empty;
+            if (!CanChangeWorkspaceLayout(out error)) return false;
             try
             {
                 PrepareLayoutForPersistence();
@@ -104,7 +121,7 @@ namespace DesktopOrganizer
 
         internal bool TryOverwriteWorkspace(string workspaceId, out string error)
         {
-            error = string.Empty;
+            if (!CanChangeWorkspaceLayout(out error)) return false;
             PrepareLayoutForPersistence();
             if (!WorkspaceLayoutManager.Overwrite(_appLayout, workspaceId, DateTime.UtcNow))
             {
@@ -119,13 +136,15 @@ namespace DesktopOrganizer
 
         internal bool TryDeleteWorkspace(string workspaceId, out string error)
         {
-            error = string.Empty;
+            if (!CanChangeWorkspaceLayout(out error)) return false;
+            bool deletesCurrent = string.Equals(_appLayout.ActiveWorkspaceId, workspaceId, StringComparison.OrdinalIgnoreCase);
             if (!WorkspaceLayoutManager.Delete(_appLayout, workspaceId))
             {
                 error = "工作区已不存在。";
                 return false;
             }
 
+            if (deletesCurrent) SetSmartLayoutUndoSnapshot(null);
             SaveLayout();
             StatusText.Text = "工作区已删除；当前桌面布局保持不变";
             return true;
@@ -133,22 +152,7 @@ namespace DesktopOrganizer
 
         internal bool TryActivateWorkspace(string workspaceId, out string error)
         {
-            error = string.Empty;
-            if (HasPendingFileOperations)
-            {
-                error = "真实文件任务正在进行，完成后才能切换工作区。";
-                return false;
-            }
-            if (_autoClassifyInProgress)
-            {
-                error = "自动分类正在计算，完成后才能切换工作区。";
-                return false;
-            }
-            if (_draggedElement != null)
-            {
-                error = "请先结束当前拖动，再切换工作区。";
-                return false;
-            }
+            if (!CanChangeWorkspaceLayout(out error)) return false;
 
             WorkspaceProfileInfo? target = _appLayout.Workspaces.FirstOrDefault(workspace =>
                 workspace.Id.Equals(workspaceId, StringComparison.OrdinalIgnoreCase));
@@ -167,6 +171,7 @@ namespace DesktopOrganizer
             CancelScheduledDesktopRefresh();
             CancelActiveDesktopRefresh();
             CancelAllPortalReads();
+            StopGroupPeek();
             _pendingAutoClassificationCandidates.Clear();
             ResetAllInteractionState(restoreDraggedVisual: true);
             PrepareLayoutForPersistence();
@@ -186,6 +191,9 @@ namespace DesktopOrganizer
             CaptureCurrentDesktopTopology();
             NormalizeLayout();
             _selectedItemNames.Clear();
+            _groupRangeSelectionAnchor = null;
+            _lastIconMenuAnchor = null;
+            _menuFileSelection = null;
             SetSmartLayoutUndoSnapshot(null);
             RebuildDesktopIcons();
             ApplyControlPanelPosition();

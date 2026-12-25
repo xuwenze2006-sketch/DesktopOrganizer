@@ -9,6 +9,9 @@ namespace DesktopOrganizer
         int MonitorCount,
         DateTime UpdatedUtc);
 
+    internal sealed record WorkspaceConfirmation(
+        string Id, string Name, string? ActiveId, WorkspaceLayoutState Target, WorkspaceLayoutState? Current);
+
     internal sealed record WorkspaceSwitchImpact(
         int ChangedGroupCount,
         int ChangedFreeIconCoordinateCount,
@@ -260,6 +263,35 @@ namespace DesktopOrganizer
                     monitor => monitor.DeviceName,
                     DesktopMonitorsEquivalent) > 0);
         }
+
+        // 模态确认期间仍可发生自动保存、文件回填和刷新。只检查用户正在确认的内容，
+        // 同数量的成员替换也要识别，单纯的更新时间变化则不应打断操作。
+        internal static WorkspaceConfirmation? CaptureConfirmation(AppLayoutData layout, string id, bool includeCurrent) =>
+            Find(layout, id) is { } target
+                ? new(target.Id, target.Name, layout.ActiveWorkspaceId, Clone(target.Layout), includeCurrent ? Capture(layout) : null)
+                : null;
+
+        internal static bool IsCurrentConfirmation(AppLayoutData layout, WorkspaceConfirmation confirmed) =>
+            confirmed.ActiveId == layout.ActiveWorkspaceId &&
+            Find(layout, confirmed.Id) is { } target && target.Name == confirmed.Name &&
+            Matches(confirmed.Target, target.Layout) &&
+            (confirmed.Current == null || Matches(confirmed.Current, Capture(layout)));
+
+        private static bool Matches(WorkspaceLayoutState before, WorkspaceLayoutState after) =>
+            NullableCoordinatesEquivalent(before.ControlPanelX, before.ControlPanelY, after.ControlPanelX, after.ControlPanelY) &&
+            RecycleBinWidgetsEquivalent(before.RecycleBinWidget, after.RecycleBinWidget) &&
+            SamePositions(before.FreeIcons, after.FreeIcons) &&
+            SamePositions(before.AutoClassificationOriginalPositions, after.AutoClassificationOriginalPositions) &&
+            before.Groups.Count == after.Groups.Count && before.Groups.Zip(after.Groups)
+                .All(pair => pair.First.Id == pair.Second.Id && GroupsEquivalent(pair.First, pair.Second)) &&
+            before.FolderPortals.Count == after.FolderPortals.Count && before.FolderPortals.Zip(after.FolderPortals)
+                .All(pair => pair.First.Id == pair.Second.Id && PortalsEquivalent(pair.First, pair.Second)) &&
+            before.DesktopTopology.Count == after.DesktopTopology.Count && before.DesktopTopology.Zip(after.DesktopTopology)
+                .All(pair => pair.First.DeviceName == pair.Second.DeviceName && DesktopMonitorsEquivalent(pair.First, pair.Second));
+
+        private static bool SamePositions(Dictionary<string, IconPosition> before, Dictionary<string, IconPosition> after) =>
+            before.Count == after.Count &&
+            after.All(pair => before.TryGetValue(pair.Key, out var position) && PositionsEquivalent(position, pair.Value));
 
         public static WorkspaceLayoutState Capture(AppLayoutData layout) => new()
         {
