@@ -35,11 +35,14 @@
 | `MainWindow.GroupVisuals.cs` | 分类框视觉、尺寸、排序与虚拟化面板装配 |
 | `MainWindow.GroupPeek.cs` | 收起分类框的延迟悬停预览、运行时状态和虚拟化释放 |
 | `VirtualizingGroupPanel.cs` | 固定网格分类子项的可视行实现、回收、滚动范围和拖动取出 |
-| `MainWindow.FreeIconDrag.cs` | 自由图标拖动、分类投放、真实文件夹移动的 UI 验证与排队入口 |
+| `MainWindow.FreeIconDrag.cs` | 图标拖动的来源复核、取消恢复、虚拟分类与自由位置提交 |
+| `MainWindow.IconDropTargets.cs` | 自由和组内图标共用的落点判断、遮挡检查与预览提示 |
+| `MainWindow.PhysicalFolderDrop.cs` | 真实文件夹投放前恢复布局、确认移动、复核当前项目和捕获撤销信息 |
 | `src/Files/PhysicalFolderMoveRequest.cs` | 真实移动的路径边界、重名授权、排队选名和执行前复核 |
 | `MainWindow.FileOperationQueue.cs` | 已显示项目身份、路径预留、按操作类型写前登记、异步派发、异常收尾和按钮联动 |
 | `MainWindow.DesktopRename.cs` | 显示身份核验、名称输入、按句柄改名与结果回填 |
-| `MainWindow.FileCopy.cs` | 复制选区快照、待处理请求、跟随复制的粘贴和旧剪贴板保护 |
+| `MainWindow.FileSelection.cs` | 复制和右键回收共用的菜单选区快照、归属与身份复核 |
+| `MainWindow.FileCopy.cs` | 待处理复制请求、跟随复制的粘贴和旧剪贴板保护 |
 | `src/Files/FileClipboardSources.cs` | 复制和粘贴共用的源身份核验，按路径去重，批量读取切到后台 |
 | `MainWindow.Clipboard.cs` | 剪贴板粘贴目标、批量预检调度和 Windows Shell 返回后的结果核对 |
 | `MainWindow.FileOperations.cs` | 移动、逐项回收和撤销的任务准备、结果回填及布局同步 |
@@ -50,6 +53,7 @@
 | `MainWindow.FocusWorkspace.cs` | 任务目标、今日摘要、偏好防抖保存、专注工作台与退出接线 |
 | `MainWindow.Rules.cs` | 用户规则、标签、预览、执行门禁和 JSON 导入导出 |
 | `MainWindow.FolderPortals.cs` | 构造卡片、调度读取、核对请求与视图归属、保存路径变化 |
+| `MainWindow.FolderPortalDrag.cs` | 只读入口拖动、卡片归属检查、最终位置复核与取消恢复 |
 | `src/App/FolderPortalRefreshCoordinator.cs` | 管理每个入口的读取状态、监听重绑、通知归属、补读与解绑 |
 | `src/App/FolderPortalRuntimeState.cs` | 管理单个入口的读取结果、回访历史、折叠选择和命令取消 |
 | `MainWindow.FolderPortalCommands.cs` | 打开、定位和复制路径的后台核验，界面操作前检查归属、取消状态与剪贴板变化 |
@@ -57,10 +61,11 @@
 | `src/App/FolderPortalMenu.cs` | 构造卡片及条目菜单，卡片命令先核对当前视图，条目命令交由宿主统一校验 |
 | `MainWindow.FolderPortalNavigation.cs` | 构造路径菜单和前进后退按钮，拒绝过期卡片和读取期间的菜单导航 |
 | `MainWindow.OperationJournal.cs` | 写前账本接线、启动恢复、跨会话撤销历史和操作中心入口 |
-| `MainWindow.PushReflow.cs` | 挤压排列预览、回滚与提交 |
+| `MainWindow.PushReflow.cs` | 挤压排列预览、按当前布局回滚、核对占位后只提交涉及的图标 |
 | `MainWindow.GroupItemActions.cs` | 分类内拖动、回收站与打开操作 |
 | `MainWindow.SmartLayout.cs` | 智能布局、临时区、布局撤销 |
-| `MainWindow.GroupInteraction.cs` | 分类框拖动、缩放、删除与重命名 |
+| `MainWindow.GroupInteraction.cs` | 分类框拖动、删除与重命名 |
+| `MainWindow.GroupResize.cs` | 分类框尺寸预览、滚动恢复、完成时校验与保存 |
 | `MainWindow.GridLayout.cs` | 网格对齐、边界限制、布局迁移 |
 | `MainWindow.Persistence.cs` | 防抖保存、序列化成功后发布快照和代次、过期写入及失败提示拦截、原子写入和退出恢复 |
 
