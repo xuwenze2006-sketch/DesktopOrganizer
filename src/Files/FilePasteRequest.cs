@@ -17,7 +17,8 @@ internal sealed class FilePasteRequest
         _sequence = sequence;
     }
 
-    public static FilePasteRequest Capture(IDesktopFileClipboard clipboard, string target, uint sequence, string? targetIdentity)
+    public static FilePasteRequest Capture(IDesktopFileClipboard clipboard, string target, uint sequence,
+        string? targetIdentity, IReadOnlyDictionary<string, string>? copiedSources)
     {
         if (targetIdentity == null && !FileOperationIdentityGuard.TryCapture(target, out targetIdentity))
             throw new IOException("无法核实目标文件夹，请刷新或在资源管理器中粘贴。");
@@ -34,8 +35,12 @@ internal sealed class FilePasteRequest
             if (!Path.IsPathFullyQualified(path) ||
                 !NativeMethods.TryGetFileIdentity(path, out string? id, openReparsePoint: true) || id == null)
                 throw new IOException("无法核实剪贴板中的源项目，请重新复制或在资源管理器中粘贴。");
+            if (copiedSources != null && (!copiedSources.TryGetValue(path, out string? expected) || expected != id))
+                throw new IOException("源项目已变化，请重新复制。");
             request._sources.Add(path, id);
         }
+        if (copiedSources != null && request._sources.Count != copiedSources.Count)
+            throw new IOException("剪贴板中的项目已变化，请重新复制。");
         return request;
     }
 

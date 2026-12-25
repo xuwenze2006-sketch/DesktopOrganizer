@@ -65,6 +65,66 @@ public sealed class DesktopFileCopyTests
         AssertCopy(f, false);
     }
 
+    [STATestMethod]
+    [DataRow("success")]
+    [DataRow("failed")]
+    [DataRow("new-copy")]
+    [DataRow("empty")]
+    [DataRow("external")]
+    public void CopyChain_ImmediatePasteOnlyUsesTheMatchingSuccessfulCopy(string change)
+    {
+        using var f = Prepare();
+        f.Clipboard.Sources = [f.Folder];
+        f.Clipboard.HasFiles = change != "empty";
+        f.RunFileCommand(async () =>
+        {
+            Assert.IsTrue(Press(f, NativeMethods.DesktopKeyboardCommand.CopyFiles));
+            Assert.IsTrue(Press(f, NativeMethods.DesktopKeyboardCommand.PasteFiles));
+            if (change == "failed") Change(f, "replacement");
+            if (change == "external") f.Clipboard.Sequence++;
+            if (change == "new-copy")
+            {
+                Change(f, "selection");
+                Assert.IsTrue(Press(f, NativeMethods.DesktopKeyboardCommand.CopyFiles));
+            }
+            await DrainInput(f);
+            while (f.Field<int>("_fileOperationCount") > 0) await Task.Delay(10);
+        });
+        bool pasted = change is "success" or "empty";
+        Assert.AreEqual(pasted ? f.Target : null, f.Clipboard.PastedTo);
+        if (pasted)
+        {
+            CollectionAssert.AreEqual(new[] { f.Source }, f.Clipboard.Sources);
+            Assert.AreEqual(78u, f.Clipboard.ExpectedSequence);
+        }
+        if (change == "new-copy") CollectionAssert.AreEqual(new[] { f.Folder }, f.Clipboard.Copied!);
+        if (change == "failed") StringAssert.Contains(f.Window.StatusText.Text, "复制失败");
+    }
+
+    [STATestMethod]
+    [DataRow("replace")]
+    [DataRow("outside")]
+    [DataRow("edited")]
+    [DataRow("different-list")]
+    [DataRow("failed-copy")]
+    public void CopyChain_SameClipboardChecksOriginalIdentityUntilNewClipboard(string change)
+    {
+        using var f = Prepare();
+        f.Selected.Add(Folder);
+        Assert.IsTrue(f.Window.CopySelectedDesktopFiles());
+        AssertCopy(f, true, multi: true);
+        if (change == "edited") File.WriteAllText(f.Source, "same file");
+        else Change(f, "replacement");
+        if (change == "outside") f.Clipboard.Sequence++;
+        if (change == "different-list") f.Clipboard.Sources = [f.Folder];
+        if (change == "failed-copy") f.Window.CopySelectedDesktopFiles();
+        f.Paste();
+        bool expected = change is "outside" or "edited";
+        Assert.AreEqual(expected ? f.Target : null, f.Clipboard.PastedTo);
+        if (!expected) StringAssert.Contains(f.Window.StatusText.Text, "重新复制");
+        Assert.IsEmpty(f.Field<HashSet<string>>("_pendingFileOperationPaths"));
+    }
+
     private static Fixture Prepare()
     {
         var f = new Fixture();

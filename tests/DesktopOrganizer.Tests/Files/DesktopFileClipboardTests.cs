@@ -249,7 +249,13 @@ public sealed class DesktopFileClipboardTests
             DuringRead?.Invoke();
             return Sources;
         }
-        public void CopyFiles(string[] paths) => Copied = paths;
+        public void CopyFiles(string[] paths)
+        {
+            Copied = paths;
+            Sources = paths;
+            HasFiles = true;
+            Sequence++;
+        }
         public void Paste(string targetFolder, IntPtr owner, uint expectedSequence)
         {
             PastedTo = targetFolder; ExpectedSequence = expectedSequence;

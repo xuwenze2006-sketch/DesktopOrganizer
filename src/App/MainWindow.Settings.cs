@@ -275,9 +275,11 @@ namespace DesktopOrganizer
             // 键盘命令异步派发；同路径项目也可能在此期间被替换。
             var undoTarget = command == NativeMethods.DesktopKeyboardCommand.UndoFileMove
                 ? CurrentUndoAvailability.History.Next?.Id : null;
-            // 钩子只读取版本号，不枚举文件，也不读取剪贴板内容。
+            // 钩子只读内存快照和序号，不访问磁盘或读取剪贴板内容。
             bool paste = command == NativeMethods.DesktopKeyboardCommand.PasteFiles;
             var copy = command == NativeMethods.DesktopKeyboardCommand.CopyFiles ? CaptureCopySelection() : null;
+            if (copy != null) _pendingKeyboardCopy = copy;
+            var pasteAfterCopy = paste ? _pendingKeyboardCopy : null;
             uint sequence = paste || copy != null ? _desktopFileClipboard.Sequence : 0;
             long? desktopRevision = _desktopPaths?.Revision;
             (string Path, string Identity)? renameTarget = null;
@@ -319,8 +321,17 @@ namespace DesktopOrganizer
                         }
                         if (copy != null)
                         {
+                            if (!ReferenceEquals(copy, _pendingKeyboardCopy)) return;
+                            _pendingKeyboardCopy = null;
                             if (CanRouteFileClipboardShortcut()) CopyDesktopFiles(copy, sequence);
                             return;
+                        }
+                        // 快速 Ctrl+C、Ctrl+V 只能使用对应复制成功后的版本，不能误粘贴旧剪切内容。
+                        if (pasteAfterCopy != null)
+                        {
+                            if (_pendingKeyboardCopy != null || _lastFileCopy is not { } completed ||
+                                !ReferenceEquals(completed.Selection, pasteAfterCopy)) return;
+                            sequence = completed.Sequence;
                         }
                         if (paste && sequence != _desktopFileClipboard.Sequence)
                         {
@@ -333,6 +344,7 @@ namespace DesktopOrganizer
             }
             catch (InvalidOperationException)
             {
+                if (copy != null && ReferenceEquals(copy, _pendingKeyboardCopy)) _pendingKeyboardCopy = null;
                 if (desktopSearchReservationHeld)
                 {
                     ReleaseDesktopSearchDialog(ref _desktopSearchDialogReservation);
@@ -353,7 +365,7 @@ namespace DesktopOrganizer
                 NativeMethods.DesktopKeyboardCommand.CopyFiles =>
                     CanRouteFileClipboardShortcut() && CanCopySelectedFiles(),
                 NativeMethods.DesktopKeyboardCommand.PasteFiles =>
-                    CanRouteFileClipboardShortcut() && _desktopFileClipboard.ContainsFiles,
+                    CanRouteFileClipboardShortcut() && (_pendingKeyboardCopy != null || _desktopFileClipboard.ContainsFiles),
                 NativeMethods.DesktopKeyboardCommand.RenameItem =>
                     CanRouteFileClipboardShortcut() && CanRenameSelectedDesktopItem(),
                 NativeMethods.DesktopKeyboardCommand.UndoFileMove =>

@@ -27,6 +27,11 @@ public partial class MainWindow
         string? targetFolder = null, uint? expectedSequence = null, string? targetIdentity = null)
     {
         if (_isClosing || HasPendingFileOperations) return;
+        if (_pendingKeyboardCopy != null)
+        {
+            StatusText.Text = "正在复制，请完成后再粘贴";
+            return;
+        }
         Task? operation;
         try
         {
@@ -43,7 +48,8 @@ public partial class MainWindow
                 (targetFolder != null && !IsDesktopChild(paths, targetFolder)))
                 throw new IOException(DesktopChangedMessage);
             uint sequence = expectedSequence ?? _desktopFileClipboard.Sequence;
-            var request = FilePasteRequest.Capture(_desktopFileClipboard, target, sequence, targetIdentity);
+            if (_lastFileCopy?.Sequence != sequence) _lastFileCopy = null;
+            var request = FilePasteRequest.Capture(_desktopFileClipboard, target, sequence, targetIdentity, _lastFileCopy?.Sources);
             IntPtr owner = new WindowInteropHelper(this).Handle;
             operation = TryStartFileTask(
                 request.Paths, "相关文件正在操作中，请稍后重试。", "粘贴",

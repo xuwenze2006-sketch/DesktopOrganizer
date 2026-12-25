@@ -4,6 +4,11 @@ public partial class MainWindow
 {
     private readonly record struct CopyItem(string Name, string Path, string? FileId);
     private sealed record CopySelection(long? Revision, CopyItem[] Items);
+    private sealed record CompletedCopy(CopySelection Selection, uint Sequence, IReadOnlyDictionary<string, string> Sources);
+
+    // 仅供本窗口核验自己的文件剪贴板，不向系统剪贴板添加私有数据。
+    private CopySelection? _pendingKeyboardCopy;
+    private CompletedCopy? _lastFileCopy;
 
     private bool CanCopySelectedFiles() => _selectedItemNames.Count > 0 &&
         _selectedItemNames.All(name => _desktopItems.TryGetValue(name, out string? path) &&
@@ -33,12 +38,14 @@ public partial class MainWindow
     private bool CopyDesktopFiles(CopySelection selection, uint sequence)
     {
         if (_isClosing) return false;
+        _pendingKeyboardCopy = null;
         try
         {
             if (_desktopPaths is not { } desktop || selection.Revision != desktop.Revision || !IsCurrentDesktop(desktop))
                 throw new IOException(DesktopChangedMessage);
             if (_selectedItemNames.Count != selection.Items.Length || !CanCopySelectedFiles())
                 throw new IOException("选区已变化或项目正在使用，请重新选择。");
+            var sources = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
             foreach (var item in selection.Items)
             {
                 if (!_selectedItemNames.Contains(item.Name) || _desktopItems[item.Name] != item.Path)
@@ -49,11 +56,13 @@ public partial class MainWindow
                     !NativeMethods.TryGetFileIdentity(item.Path, out var current, openReparsePoint: true) ||
                     current != item.FileId)
                     throw new IOException($"无法确认“{item.Name}”仍是原项目，请刷新后重新选择。");
+                sources[item.Path] = item.FileId;
             }
-            string[] paths = selection.Items.Select(item => item.Path).Distinct(StringComparer.OrdinalIgnoreCase).ToArray();
+            string[] paths = sources.Keys.ToArray();
             if (_desktopFileClipboard.Sequence != sequence)
                 throw new IOException("剪贴板已变化，请重新复制。");
             _desktopFileClipboard.CopyFiles(paths);
+            _lastFileCopy = new CompletedCopy(selection, _desktopFileClipboard.Sequence, sources);
             StatusText.Text = $"已复制 {paths.Length} 个项目，可粘贴到桌面或资源管理器";
         }
         catch (Exception exception)
