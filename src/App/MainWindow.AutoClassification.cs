@@ -56,164 +56,6 @@ namespace DesktopOrganizer
 
         // ==================== 自动识别分类 ====================
 
-        private async void AutoClassifyButton_Click(object sender, RoutedEventArgs e)
-        {
-            e.Handled = true;
-            await AutoClassifyDesktopAsync();
-        }
-
-        private async Task AutoClassifyDesktopAsync(Func<string, MessageBoxResult>? confirm = null)
-        {
-            RecoverStaleInteractionState();
-            if (HasPendingFileOperations)
-            {
-                StatusText.Text = "请在后台文件任务完成后再预览分类";
-                return;
-            }
-            if (_autoClassifyInProgress)
-            {
-                StatusText.Text = "正在识别分类，请稍候";
-                return;
-            }
-
-            if (_draggedElement != null)
-            {
-                StatusText.Text = "请先结束当前拖动，再执行自动分类";
-                return;
-            }
-
-            _autoClassifyInProgress = true;
-            AutoClassifyButton.IsEnabled = false;
-            StatusText.Text = "正在后台识别桌面项目…";
-            try
-            {
-                DesktopScanSnapshot snapshot = await Task.Run(
-                    () => DesktopScanSnapshot.Read(_desktopPathResolver, _lifetimeCts.Token),
-                    _lifetimeCts.Token);
-
-                if (!ValidateDesktopSnapshot(snapshot, DesktopSnapshotUse.ClassificationPreview))
-                {
-                    return;
-                }
-
-                Dictionary<DesktopCategoryDefinition, List<string>> plan = BuildAutoClassificationPreviewPlan(snapshot);
-                int candidateCount = plan.Values.Sum(names => names.Count);
-                if (candidateCount == 0)
-                {
-                    StatusText.Text = "没有可自动分类的项目；手工分组中的项目不会被改动";
-                    return;
-                }
-
-                var preview = new StringBuilder();
-                preview.AppendLine($"识别到 {candidateCount} 个可分类项目：");
-                preview.AppendLine();
-                foreach ((DesktopCategoryDefinition category, List<string> names) in plan
-                             .OrderBy(pair => pair.Key.Order))
-                {
-                    preview.AppendLine($"• {category.DisplayName}：{names.Count} 项");
-                }
-
-                preview.AppendLine();
-                preview.AppendLine("只会创建虚拟分组和改变图标布局，不会移动、重命名或删除真实文件。");
-                preview.AppendLine("现有手工分组保持不变。是否应用？");
-
-                MessageBoxResult result = confirm?.Invoke(preview.ToString()) ?? MessageBox.Show(
-                    preview.ToString(),
-                    "自动识别分类预览",
-                    MessageBoxButton.YesNo,
-                    MessageBoxImage.Question);
-
-                if (result != MessageBoxResult.Yes)
-                {
-                    StatusText.Text = "已取消自动分类";
-                    return;
-                }
-
-                // 确认框会泵送消息，期间正常刷新和后台文件任务都可能更新已接受的桌面。
-                Dictionary<string, string> acceptedItems = _desktopItems;
-                KeyValuePair<string, string>[] acceptedEntries = acceptedItems.ToArray();
-                DesktopScanSnapshot verifiedSnapshot = await Task.Run(
-                    () => DesktopScanSnapshot.Read(_desktopPathResolver, _lifetimeCts.Token),
-                    _lifetimeCts.Token);
-                if (!ValidateDesktopSnapshot(verifiedSnapshot, DesktopSnapshotUse.ClassificationConfirmation))
-                {
-                    return;
-                }
-
-                Dictionary<DesktopCategoryDefinition, List<string>> verifiedPlan =
-                    BuildAutoClassificationPreviewPlan(verifiedSnapshot);
-                if (snapshot.Paths.Revision != verifiedSnapshot.Paths.Revision ||
-                    !ReferenceEquals(acceptedItems, _desktopItems) || !acceptedEntries.SequenceEqual(_desktopItems) ||
-                    !verifiedSnapshot.MatchesContent(snapshot.Items, snapshot.Categories,
-                        snapshot.ReliableCategoryNames, snapshot.Identities) ||
-                    plan.Count != verifiedPlan.Count || plan.Any(pair =>
-                        !verifiedPlan.TryGetValue(pair.Key, out List<string>? names) ||
-                        !pair.Value.SequenceEqual(names, StringComparer.Ordinal)))
-                {
-                    const string changedMessage = "桌面内容或分类计划已变化，请重新预览分类";
-                    StatusText.Text = changedMessage;
-                    RequestDesktopRefresh(clearIconCache: false, statusMessage: changedMessage);
-                    return;
-                }
-
-                if (HasPendingFileOperations)
-                {
-                    StatusText.Text = "请在后台文件任务完成后重新预览分类";
-                    return;
-                }
-                if (IsUserInteractionActive())
-                {
-                    StatusText.Text = "请先结束当前拖动，再重新预览分类";
-                    return;
-                }
-
-                snapshot = verifiedSnapshot;
-                _desktopScanUnavailable = false;
-                _desktopItemTypes.ReplaceSnapshot(snapshot.KnownFileSystemTypes);
-                _desktopItems = snapshot.Items;
-                _desktopCategories = snapshot.Categories;
-                _reliableDesktopCategoryNames = snapshot.ReliableCategoryNames;
-                _desktopSnapshotInitialized = true;
-                ApplyAutoClassification(verifiedPlan, snapshot.Items);
-            }
-            catch (OperationCanceledException) when (_isClosing || _lifetimeCts.IsCancellationRequested)
-            {
-                // 正常退出。
-            }
-            catch (Exception exception)
-            {
-                Debug.WriteLine($"Auto classification failed: {exception}");
-                StatusText.Text = "自动分类失败，可稍后重试";
-            }
-            finally
-            {
-                _autoClassifyInProgress = false;
-                if (!_isClosing)
-                {
-                    AutoClassifyButton.IsEnabled = true;
-                }
-            }
-        }
-
-        private Dictionary<DesktopCategoryDefinition, List<string>> BuildAutoClassificationPreviewPlan(
-            DesktopScanSnapshot snapshot)
-        {
-            var manualGroupedNames = new HashSet<string>(
-                _appLayout.Groups.SelectMany(group => group.IsAutoCategory
-                    ? group.ManuallyAssignedItemNames
-                    : group.ItemNames),
-                StringComparer.OrdinalIgnoreCase);
-            IEnumerable<string> candidateNames = snapshot.Items.Keys
-                .Where(name => !manualGroupedNames.Contains(name))
-                .OrderBy(name => name, StringComparer.CurrentCultureIgnoreCase);
-            Dictionary<string, DesktopCategoryDefinition> effectiveCategories =
-                AutoClassificationCategoryPolicy.BuildEffectiveLookup(
-                    snapshot.Categories,
-                    snapshot.ReliableCategoryNames,
-                    _appLayout.Groups);
-            return BuildAutoClassificationPlan(snapshot.Items, candidateNames, effectiveCategories);
-        }
-
         private void AutoClassifyNewItemsToggle_Click(object sender, RoutedEventArgs e)
         {
             if (_isSafeModeActive)
@@ -224,56 +66,20 @@ namespace DesktopOrganizer
             }
 
             _appLayout.AutoClassifyNewItems = AutoClassifyNewItemsToggle.IsChecked == true;
+            if (!_appLayout.AutoClassifyNewItems) _deferredNewItems.Clear();
             SaveLayout();
             StatusText.Text = _appLayout.AutoClassifyNewItems
                 ? "新项目自动归类已开启：仅处理之后出现在桌面上的新项目"
                 : "新项目自动归类已关闭";
         }
 
-        private void ClearAutoClassificationButton_Click(object sender, RoutedEventArgs e)
-        {
-            if (HasPendingFileOperations)
-            {
-                StatusText.Text = "后台真实文件任务完成后再取消分类";
-                return;
-            }
-
-            List<GroupInfo> autoGroups = _appLayout.Groups
-                .Where(group => group.IsAutoCategory)
-                .ToList();
-
-            if (autoGroups.Count == 0)
-            {
-                StatusText.Text = "当前没有自动分类分组";
-                return;
-            }
-
-            int itemCount = autoGroups
-                .SelectMany(group => group.ItemNames)
-                .Distinct(StringComparer.OrdinalIgnoreCase)
-                .Count();
-
-            MessageBoxResult result = MessageBox.Show(
-                $"取消 {autoGroups.Count} 个自动分类，并把其中 {itemCount} 个项目恢复为自由图标？\n\n" +
-                "手工分组不会被改动，真实文件也不会移动。",
-                "取消自动分类",
-                MessageBoxButton.YesNo,
-                MessageBoxImage.Question);
-
-            if (result != MessageBoxResult.Yes)
-            {
-                return;
-            }
-
-            ClearAutoClassificationAfterConfirmation(autoGroups);
-        }
-
         private void ClearAutoClassificationAfterConfirmation(
             IReadOnlyCollection<GroupInfo> autoGroups)
         {
-            if (!_desktopSnapshotInitialized)
+            if (!CanClearAutoClassification()) return;
+            if (!autoGroups.SequenceEqual(_appLayout.Groups.Where(group => group.IsAutoCategory)))
             {
-                StatusText.Text = "桌面尚未完整读取，已保留分类与原位置，请稍后重试";
+                StatusText.Text = "分类已变化，保留当前布局，请重新确认";
                 return;
             }
             var existing = new Dictionary<string, string>(_desktopItems, StringComparer.OrdinalIgnoreCase);
@@ -581,67 +387,6 @@ namespace DesktopOrganizer
             StatusText.Text = $"已自动分类 {candidateNames.Count} 个项目，共 {plan.Count} 类；真实文件未移动";
         }
 
-        private bool AutoClassifyNewDesktopItems(
-            Dictionary<string, string> existing,
-            IReadOnlyDictionary<string, DesktopCategoryDefinition> categories,
-            IReadOnlySet<string> newItemCandidates)
-        {
-            if (!IsAutoClassificationActive)
-            {
-                return false;
-            }
-
-            var groupedNames = new HashSet<string>(
-                _appLayout.Groups.SelectMany(group => group.ItemNames),
-                StringComparer.OrdinalIgnoreCase);
-
-            List<string> newNames = newItemCandidates
-                .Where(name => existing.ContainsKey(name))
-                .Where(name => !groupedNames.Contains(name) && !_appLayout.FreeIcons.ContainsKey(name))
-                .OrderBy(name => name, StringComparer.CurrentCultureIgnoreCase)
-                .ToList();
-
-            if (newNames.Count == 0)
-            {
-                return false;
-            }
-
-            Dictionary<DesktopCategoryDefinition, List<string>> plan = BuildAutoClassificationPlan(existing, newNames, categories);
-            foreach ((DesktopCategoryDefinition category, List<string> names) in plan
-                         .OrderBy(pair => pair.Key.Order))
-            {
-                GroupInfo? group = _appLayout.Groups.LastOrDefault(candidate =>
-                    candidate.IsAutoCategory &&
-                    string.Equals(candidate.AutoCategoryKey, category.Key, StringComparison.OrdinalIgnoreCase));
-
-                if (group == null)
-                {
-                    group = CreateAutoCategoryGroup(category, Array.Empty<string>());
-                    _appLayout.Groups.Add(group);
-                }
-
-                foreach (string name in names)
-                {
-                    if (!group.ItemNames.Contains(name, StringComparer.OrdinalIgnoreCase))
-                    {
-                        group.ItemNames.Add(name);
-                    }
-                }
-
-                IEnumerable<string> normalizedNames = group.ItemNames
-                    .Where(existing.ContainsKey)
-                    .Distinct(StringComparer.OrdinalIgnoreCase);
-                group.ItemNames = group.SortMode == GroupSortMode.Custom
-                    ? normalizedNames.ToList()
-                    : normalizedNames
-                        .OrderBy(name => name, StringComparer.CurrentCultureIgnoreCase)
-                        .ToList();
-                UpdateAutoCategoryGroupSize(group);
-            }
-
-            return true;
-        }
-
         private bool ReconcileAutoCategoryMembership(
             Dictionary<string, string> existing,
             IReadOnlyDictionary<string, DesktopCategoryDefinition> categories,
@@ -802,8 +547,9 @@ namespace DesktopOrganizer
                 ? "安全模式下已暂停；退出后恢复原设置"
                 : "之后出现的新桌面项目自动进入对应分类";
             bool hasAutoGroups = _appLayout.Groups.Any(group => group.IsAutoCategory);
+            AutoClassifyButton.IsEnabled = !_autoClassifyInProgress && !_isClosing;
             ClearAutoClassificationButton.IsEnabled =
-                _desktopSnapshotInitialized && hasAutoGroups && !HasPendingFileOperations;
+                _desktopSnapshotInitialized && hasAutoGroups && !HasPendingFileOperations && !_autoClassifyInProgress;
             ClearAutoClassificationButton.ToolTip = !_desktopSnapshotInitialized
                 ? "桌面尚未完整读取，暂时保留分类与原位置"
                 : !hasAutoGroups

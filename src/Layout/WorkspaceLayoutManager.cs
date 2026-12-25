@@ -277,7 +277,7 @@ namespace DesktopOrganizer
             Matches(confirmed.Target, target.Layout) &&
             (confirmed.Current == null || Matches(confirmed.Current, Capture(layout)));
 
-        private static bool Matches(WorkspaceLayoutState before, WorkspaceLayoutState after) =>
+        internal static bool Matches(WorkspaceLayoutState before, WorkspaceLayoutState after) =>
             NullableCoordinatesEquivalent(before.ControlPanelX, before.ControlPanelY, after.ControlPanelX, after.ControlPanelY) &&
             RecycleBinWidgetsEquivalent(before.RecycleBinWidget, after.RecycleBinWidget) &&
             SamePositions(before.FreeIcons, after.FreeIcons) &&
