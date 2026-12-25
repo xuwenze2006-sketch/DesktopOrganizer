@@ -1,0 +1,39 @@
+<Project>
+  <!-- Only the WebView2 page, its dependencies and their notices ship with the app. -->
+  <ItemGroup>
+    <_RealtimePetFile Include="scripts\pet-animation\realtime\desktop.html;
+                               scripts\pet-animation\realtime\desktop.js;
+                               scripts\pet-animation\realtime\avatar-loader.js;
+                               scripts\pet-animation\realtime\notebook.js;
+                               scripts\pet-animation\realtime\character.js"
+                      Link="Assets\Pets\Realtime\%(Filename)%(Extension)" />
+    <_RealtimePetFile Include="scripts\pet-animation\realtime\assets\partner.js;
+                               scripts\pet-animation\realtime\assets\README.md"
+                      Link="Assets\Pets\Realtime\assets\%(Filename)%(Extension)" />
+    <_RealtimePetFile Include="scripts\pet-animation\realtime\vendor\three.min.js;
+                               scripts\pet-animation\realtime\vendor\vrm-runtime.min.js;
+                               scripts\pet-animation\realtime\vendor\LICENSE;
+                               scripts\pet-animation\realtime\vendor\vrm-LICENSE.txt"
+                      Link="Assets\Pets\Realtime\vendor\%(Filename)%(Extension)" />
+    <Content Include="@(_RealtimePetFile)" CopyToOutputDirectory="PreserveNewest"
+             CopyToPublishDirectory="PreserveNewest" ExcludeFromSingleFile="true" />
+  </ItemGroup>
+
+  <!-- Both local and CI publishers stage in a fresh directory. Fail before activation. -->
+  <Target Name="ValidateRealtimePetPackage" AfterTargets="Publish" Condition="'$(IsPublishable)' != 'false'">
+    <Error Condition="'$(PublishDir)' == ''" Text="Missing PublishDir for realtime pet package validation." />
+    <PropertyGroup>
+      <_PetPublishRoot>$([MSBuild]::NormalizeDirectory('$(MSBuildProjectDirectory)', '$(PublishDir)'))</_PetPublishRoot>
+    </PropertyGroup>
+    <ItemGroup>
+      <_UnexpectedPetFile Include="$(_PetPublishRoot)Assets\Pets\Realtime\**\*"
+                          Exclude="@(_RealtimePetFile->'$(_PetPublishRoot)%(Link)')" />
+    </ItemGroup>
+    <Error Condition="'@(_UnexpectedPetFile)' != ''" Text="Unexpected realtime pet files: @(_UnexpectedPetFile)" />
+    <GetFileHash Files="@(_RealtimePetFile)" Algorithm="SHA256" MetadataName="SourceHash">
+      <Output TaskParameter="Items" ItemName="_HashedPetFile" />
+    </GetFileHash>
+    <VerifyFileHash File="$(_PetPublishRoot)%(_HashedPetFile.Link)" Algorithm="SHA256"
+                    Hash="%(_HashedPetFile.SourceHash)" />
+  </Target>
+</Project>

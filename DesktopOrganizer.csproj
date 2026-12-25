@@ -39,16 +39,6 @@
     <Content Include="ThirdParty\PixelPaws-LICENSE.txt" CopyToOutputDirectory="PreserveNewest" CopyToPublishDirectory="PreserveNewest" />
   </ItemGroup>
 
-  <ItemGroup>
-    <Content Include="scripts\pet-animation\realtime\desktop.html;scripts\pet-animation\realtime\desktop.js;scripts\pet-animation\realtime\avatar-loader.js;scripts\pet-animation\realtime\notebook.js;scripts\pet-animation\realtime\character.js"
-             Link="Assets\Pets\Realtime\%(Filename)%(Extension)"
-             CopyToOutputDirectory="PreserveNewest" CopyToPublishDirectory="PreserveNewest" ExcludeFromSingleFile="true" />
-    <Content Include="scripts\pet-animation\realtime\assets\partner.js;scripts\pet-animation\realtime\assets\README.md"
-             Link="Assets\Pets\Realtime\assets\%(Filename)%(Extension)"
-             CopyToOutputDirectory="PreserveNewest" CopyToPublishDirectory="PreserveNewest" ExcludeFromSingleFile="true" />
-    <Content Include="scripts\pet-animation\realtime\vendor\*"
-             Link="Assets\Pets\Realtime\vendor\%(Filename)%(Extension)"
-             CopyToOutputDirectory="PreserveNewest" CopyToPublishDirectory="PreserveNewest" ExcludeFromSingleFile="true" />
-  </ItemGroup>
+  <Import Project="scripts\pet-animation\RealtimePet.targets" />
 
 </Project>
