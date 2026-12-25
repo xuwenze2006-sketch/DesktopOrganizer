@@ -3,36 +3,7 @@
 "use strict";
 
 const assert = require("node:assert/strict");
-const {gunzipSync} = require("node:zlib");
-const T = require("../../vendor/three.min.js");
-global.window = {};
-require("../avatar.js");
-require("../motion.js");
-
-const raw = gunzipSync(Buffer.from(window.StudyPet3D.avatarGzip, "base64"));
-const model = JSON.parse(raw.toString("utf8", 20, 20 + raw.readUInt32LE(12)));
-const {humanBones} = model.extensions.VRMC_vrm.humanoid;
-const point = (bone, y = 0) => bone.localToWorld(new T.Vector3(0,y,0));
-
-function rig() {
-  const scene = new T.Group();
-  const bones = {};
-  for (const [name, {node}] of Object.entries(humanBones)) {
-    const joint = model.nodes[node];
-    const parent = model.nodes.find(p => p.children?.includes(node));
-    const bone = bones[name] = new T.Bone();
-    bone.position.fromArray(joint.translation);
-    (parent ? bones[parent.name] : scene).add(bone);
-  }
-  const values = {};
-  const motion = window.StudyPet3D.createSilverMotion(T, {
-    scene, humanoid: {getRawBoneNode: name => bones[name]},
-    expressionManager: {setValue(name, k) { values[name] = k; }, update() {}}
-  });
-  motion.select(false, "neutral", true);
-  motion.advance(0);
-  return {bones, values, motion};
-}
+const {T,rig,point} = require("./test-rig.cjs");
 
 function trace(rate, interrupt) {
   const {motion, bones, values} = rig();
@@ -58,7 +29,8 @@ function trace(rate, interrupt) {
     previous = tip;
     checkWeights(values);
     if (i === rate) assert(values.openHand > .97 && tip.y > 1.24 && tip.x < -.1);
-    if (i % (rate/6) === 0) path.push(tip, point(bones.head), point(bones.leftHand), point(bones.hips));
+    if (i % (rate/6) === 0) path.push(tip, point(bones.head), point(bones.leftHand), point(bones.hips),
+      point(bones.Hair_Back3_Tip,-.16),point(bones.Hair_Tuft,.05),point(bones.Hem,-.2));
   }
   assert.equal(motion.action, "");
   assert.equal(values.openHand, 0);
@@ -224,6 +196,30 @@ function checkWave() {
   }
 }
 
+// Compare to an idle control to remove the ongoing breathing and sway.
+function checkSettling() {
+  const a = rig(), b = rig();
+  a.motion.follow(1,1,1);
+  const delta = key => T.MathUtils.radToDeg(a.bones[key].quaternion.angleTo(b.bones[key].quaternion));
+  for (let i=1; i<=138; i++) {
+    if (i === 39) a.motion.follow(0,0,0);
+    a.motion.advance(1/60);
+    b.motion.advance(1/60);
+    if (i === 27) assert(delta("Hair_Back3") > 1 && delta("Hair_TempleL") > .5);
+    if (i === 88) {
+      assert(delta("head") < .001 && delta("Hair_Fringe") < .01);
+      assert(delta("Hair_Back3_Tip") > .15, "Long hair stopped with the head");
+      const tip = point(a.bones.Hair_Back3_Tip,-.16);
+      a.motion.advance(0);
+      assert(tip.equals(point(a.bones.Hair_Back3_Tip,-.16)), "Paused solver drifted");
+    }
+  }
+  for (const key of Object.keys(a.bones)) {
+    if (key.startsWith("Hair_")) assert(delta(key) < .01, key+" continued ringing");
+  }
+}
+
+checkSettling();
 checkTracking();
 checkWave();
 checkInterrupts();
@@ -238,4 +234,4 @@ motion.advance(1.33);
 const stopped = point(bones.head);
 motion.advance(0);
 assert(point(bones.head).equals(stopped));
-console.log("PASS: 30–144 Hz joint paths, planted shoes, wrist rhythm, palm orientation, gaze response, interrupted and repeated gestures, 75 s idle, expression blend and pause.");
+console.log("PASS: 30–144 Hz joint paths, hair settling, planted shoes, wrist rhythm, palm orientation, gaze response, interrupted and repeated gestures, 75 s idle, expression blend and pause.");

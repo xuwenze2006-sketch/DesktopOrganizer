@@ -8,6 +8,7 @@ import json
 import struct
 
 import numpy as np
+import hair
 
 
 def _hierarchy(bones):
@@ -65,7 +66,7 @@ def _fade(height, base, top):
 class Avatar:
     def __init__(self, bones):
         self.data = bytearray()
-        self.bones = bones
+        self.bones = bones = dict(bones)
         self.joints = {}
         self.expressions = {}
         self.materials = {}
@@ -76,7 +77,12 @@ class Avatar:
             "extensionsUsed": ["VRMC_vrm"],
         }
         nodes = self.doc["nodes"]
-        for name, parent in _hierarchy(bones):
+        links = list(_hierarchy(bones))
+        humanoid = set(bones)
+        for name,parent,pivot in hair.rig():
+            bones[name] = pivot
+            links.append((name,parent))
+        for name, parent in links:
             i = self.joints[name] = len(nodes)
             offset = np.asarray(bones[name], dtype=float)
             if parent:
@@ -94,7 +100,7 @@ class Avatar:
             "specVersion": "1.0",
             "meta": {"name": "Silver study companion", "version": "1.0",
                      "authors": ["DesktopOrganizer"], "licenseUrl": "https://vrm.dev/licenses/1.0/"},
-            "humanoid": {"humanBones": {k: {"node": i} for k, i in self.joints.items()}},
+            "humanoid": {"humanBones": {k: {"node": i} for k, i in self.joints.items() if k in humanoid}},
             "expressions": self.expressions,
         }}
 
@@ -192,12 +198,28 @@ class Avatar:
             weights[:,1] = 255-_fade(v[:,1]-elbow[1],-.052,.052)
             weights[:,2] = _fade(v[:,1]-shoulder[1]+.65*inset,-.054,.027)
             weights[:,0] = 255-weights[:,1]-weights[:,2]
-        elif name.startswith("Back fall") or name == "Sidelock":
-            # Keep the roots on the skull. Let the locks settle on the
-            # shoulder before their tips approach the front of the collar.
-            joints[:,1] = self.joints["chest"]
-            weights[:,0] = _fade(v[:,1],1.084,1.285)
+        elif name == "Skirt folds":
+            joints[:,1] = self.joints["Hem"]
+            weights[:,0] = _fade(v[:,1],.59,.814)
             weights[:,1] = 255-weights[:,0]
+        elif bone == "head" and uv is not None and (lock := hair.bundle(name, v)):
+            if lock.startswith(("Hair_Back","Hair_Front")):
+                joints[:,1] = self.joints["chest"]
+                joints[:,2] = self.joints[lock]
+                y = v[:,1]
+                # Keep the original head/chest split at the neck. Below it,
+                # hand the free part to the upper joint, then the tip.
+                weights[:,0] = _fade(y,1.084,1.285)
+                free = np.minimum(255-weights[:,0], 255-_fade(y,1.084,1.21))
+                weights[:,1] = 255-weights[:,0]-free
+                if lock.startswith("Hair_Back"):
+                    joints[:,3] = self.joints[lock+"_Tip"]
+                    weights[:,3] = 255-_fade(y,.935,1.04)
+                weights[:,2] = free-weights[:,3]
+            else:
+                joints[:,1] = self.joints[lock]
+                weights[:,1] = _fade(uv[:,1],.12,1.)
+                weights[:,0] = 255-weights[:,1]
         attrs = {
             "POSITION": self._store(v, "VEC3", bounds=True),
             "NORMAL": self._store(_normals(v, f, normals), "VEC3"),

@@ -83,40 +83,79 @@
     };
   }
 
-  // Bind-space flex. Use the UV length on short wisps and the tuft,
-  // leaving roots and the skirt waistband anchored to the original rig.
-  function secondaryMotion(scene) {
-    const locks = new Map();
-    scene.traverse(node => {
-      if (!node.isSkinnedMesh) return;
-      const part = node.name.match(/^(Sidelock|Back_fall|Silk_wisp|Flyaway|Crown_tuft|Skirt_folds)/)?.[1];
-      if (!part) return;
-      const {position: attr, uv} = node.geometry.attributes;
-      if (locks.has(attr) || attr.isInterleavedBufferAttribute) return;
-      const rest = attr.array.slice(), weight = new Float32Array(attr.count);
-      const skirt = part === "Skirt_folds", tuft = part === "Crown_tuft";
-      const front = part === "Sidelock";
-      for (let i = 0; i < attr.count; i++) {
-        const y = rest[3*i+1];
-        if (skirt) weight[i] = 1-ease(y,.54,.82);
-        else if (tuft || part === "Flyaway" || part === "Silk_wisp")
-          weight[i] = ease(uv.getY(i),.08,1);
-        else weight[i] = 1-ease(y,front ? .997 : .84,1.237);
+  // A fixed clock keeps the bend and overshoot independent of display Hz.
+  // A change in the attachment's motion gives the lock a short impulse.
+  // Gravity (rest), stiffness and damping then bring it back to the body.
+  const physicsHz = 120;
+  function spring(omega, damping, gain, limit) {
+    let position = 0, previous = 0, velocity = 0, lastDrive = 0;
+    return {
+      step(rest, drive) {
+        const acceleration = omega*omega*(rest-position)-2*damping*omega*velocity;
+        velocity += acceleration/physicsHz + gain*(drive-lastDrive);
+        lastDrive = drive;
+        previous = position;
+        position += velocity/physicsHz;
+        return position;
+      },
+      read(fraction) {
+        return limit*Math.tanh((previous+(position-previous)*fraction)/limit);
       }
-      locks.set(attr, {rest, weight, part, tuft, skirt, front});
+    };
+  }
+
+  function secondaryMotion(scene) {
+    const joints = [];
+    function pair(name, omega, damping, gain, limit) {
+      const bone = scene.getObjectByName(name);
+      const x = spring(omega, damping, gain, limit), z = spring(omega, damping, gain, limit);
+      joints.push({bone, x, z});
+      return {x,z};
+    }
+    const falls = Array.from({length:7}, (_, i) => {
+      const lane = (i-3)/3, speed = 1.6*lane*lane + .35*lane;
+      return {lane, upper: pair("Hair_Back"+i, 13+speed,.64,7,.095),
+        tip: pair("Hair_Back"+i+"_Tip", 9+speed,.54,5,.105)};
     });
-    return (side, depth, trail, flick, hem) => {
-      for (const [attr, {rest, weight, part, tuft, skirt, front}] of locks) {
-        const fine = part === "Silk_wisp" || part === "Flyaway";
-        const dx = skirt ? hem : tuft ? -.22*trail : front ? .53*side : fine ? .3*trail : side+trail;
-        const dz = skirt ? 0 : tuft ? .28*flick : front ? -.32*depth : fine ? .16*flick : depth;
-        const dy = tuft ? -.35*trail-.13*flick : 0;
-        for (let i = 0; i < weight.length; i++) {
-          attr.array[3*i] = rest[3*i] + dx*weight[i];
-          if (tuft) attr.array[3*i+1] = rest[3*i+1] + dy*weight[i];
-          attr.array[3*i+2] = rest[3*i+2] + dz*weight[i];
+    const sides = ["L","R"].map((side,i) => ({
+      sign: i ? -1 : 1,
+      lock: pair("Hair_Front"+side, 18+i,.69,6,.05),
+      temple: pair("Hair_Temple"+side, 22+i,.66,11,.062)
+    }));
+    const tuft = pair("Hair_Tuft",19,.48,26,.18);
+    const bang = pair("Hair_Fringe",27,.74,10,.045);
+    const hem = pair("Hem",14,.76,9,.034);
+    return {
+      step(spine, chest, neck, head, shift) {
+        const roll = spine.z+chest.z, lean = spine.x+chest.x;
+        const yaw = head.y+neck.y+.055, nod = head.x+neck.x+.015;
+        const tilt = head.z+neck.z-.056;
+        // The back follows the shoulders. A turn carries the two edges
+        // in opposite depth directions. The ends lag behind the midpoints.
+        for (const {lane, upper, tip} of falls) {
+          // The outer locks rest on the sleeves. Only the centre hangs
+          // freely forward when leaning towards the viewer.
+          const support = Math.min(1,1.8*Math.abs(lane));
+          const depth = (-.66*lean+.12*nod)*(1-support)+.15*Math.abs(lane)*lean;
+          const x = upper.x.step(depth, nod+lean-.48*lane*yaw);
+          const z = upper.z.step(-.74*roll-.11*tilt, .69*yaw-.61*tilt-2.8*shift);
+          tip.x.step(-.55*(x+lean), -x);
+          tip.z.step(-.54*(z+roll), -z);
         }
-        attr.needsUpdate = true;
+        for (const {sign,lock,temple} of sides) {
+          lock.x.step(-.32*lean, -.59*nod-.35*sign*yaw);
+          lock.z.step(-.38*roll-.064*tilt, -.54*yaw-.55*tilt-1.7*shift);
+          temple.x.step(-.08*nod, -nod-.35*sign*yaw);
+          temple.z.step(-.09*tilt, -.65*yaw-tilt);
+        }
+        bang.x.step(-.04*nod, -.75*nod);
+        bang.z.step(-.06*tilt, -.7*yaw-tilt);
+        tuft.x.step(0, -nod-lean);
+        tuft.z.step(0, .55*yaw-tilt-roll);
+        hem.z.step(0, -4.6*shift);
+      },
+      draw(fraction) {
+        for (const {bone,x,z} of joints) bone.rotation.set(x.read(fraction),0,z.read(fraction));
       }
     };
   }
@@ -127,17 +166,17 @@
     const upper = bone("rightUpperArm"), lower = bone("rightLowerArm"), wrist = bone("rightHand");
     const other = bone("leftUpperArm"), elbow = bone("leftLowerArm"), hand = bone("leftHand");
     const stance = plantedStance(bone);
-    const flexMesh = secondaryMotion(vrm.scene);
+    const secondary = secondaryMotion(vrm.scene);
     const axis = wrist.position.clone().normalize();
     const twist = new T.Quaternion();
     // Bind-space right palm direction from the wrist in source/hands.py.
     const palmAxis = new T.Vector3(1,0,0).applyEuler(new T.Euler(-.055,.51,0));
-    const chinDelay = .106, hairDelay = .135;
+    const chinDelay = .106;
     const tilt = channel(.43);
     const poses = Object.fromEntries(faces.map(key => [key,channel(.29)]));
     const eyes = channel(.18), vertical = channel(.19), turn = channel(.51), pitch = channel(.55);
     const focus = channel(.32), track = channel(.76);
-    let time = 0, action = "", end = 0, waveStart = 0;
+    let time = 0, tick = 0, action = "", end = 0, waveStart = 0;
 
     function select(tilted, face, snap) {
       function change(control, value) {
@@ -175,8 +214,8 @@
     function play(name, delay = 0) {
       if (!Object.hasOwn(timings, name)) return;
       const start = time+delay;
-      // The last sample of this phrase is the hair following the chin.
-      if (name === "wave" && !cues.swing.read(time) && !cues.swing.read(time-chinDelay-hairDelay))
+      // The chin finishes the phrase after the arm.
+      if (name === "wave" && !cues.swing.read(time) && !cues.swing.read(time-chinDelay))
         waveStart = start;
       end = start+durations[name];
       action = name;
@@ -213,7 +252,7 @@
         - .015*cues.greet.read(t) + .007*cues.lean.read(t);
     }
 
-    function sample() {
+    function sample(time, step) {
       const idle = ease(time,0,.75);
       const breath = sin(1.61*time + .24*sin(.73*time))*idle;
       const balance = (.69*sin(.87*time) + .31*sin(1.43*time))*idle;
@@ -234,9 +273,7 @@
         const amount = cues.swing.read(time-delay);
         return amount && amount*sweep(time-waveStart-timings.wave.swing[1]-delay, column);
       };
-      const nodAt = delay => .141*cues.nod.read(time-delay)+.065*cues.echo.read(time-delay)
-        + beatAt(delay+chinDelay,"chin");
-      const nod = nodAt(0);
+      const nod = .141*cues.nod.read(time)+.065*cues.echo.read(time)+beatAt(chinDelay,"chin");
       const study = tilt.read(time)*(1-.94*greet)*(1-.56*lean);
       const transfer = weight(time);
       // A relaxed arm follows each change of support. The fingers open
@@ -244,7 +281,6 @@
       const rest = (1-greet)*(1-lean), beat = time%32.7;
       const right = rest*arc(beat,5.08,6.27,7.09,8.78);
       const left = rest*arc(beat,14.65,16.66,17.48,19.14);
-      stance(transfer);
       spine.rotation.set(.011*breath+.051*lean+.005*shoulderY, .113*study-.017*greet+.015*shoulderX,
         .023*balance+.006*greet-.68*transfer, "YXZ");
       chest.rotation.set(-.019*breath+.028*lean+.009*shoulderY, .173*study+.023*balance-.044*greet+.021*shoulderX,
@@ -255,6 +291,12 @@
         -.039-.234*study+(look+lookAside)*(1-present)*(1-track.read(time))+.129*lean-.034*tip+.126*followX,
         .037+.071*study+.114*tip+.092*lean+.021*balance-.048*followX+.58*weight(time-.19)+.046*right-.057*left, "YXZ");
 
+      if (step) {
+        secondary.step(spine.rotation, chest.rotation, neck.rotation, head.rotation, transfer);
+        return;
+      }
+      stance(transfer);
+      secondary.draw(time*physicsHz-tick);
       const lift = cues.lift.read(time), bend = cues.bend.read(time);
       const open = cues.palm.read(time), roll = cues.roll.read(time);
       const lead = beatAt(0,"arm"), follow = beatAt(.073,"wrist");
@@ -275,14 +317,6 @@
         .016*idle+.021*breath+.053*greet+.032*lean+.044*left, "YXZ");
       elbow.rotation.x = -.057*greet-.073*lean-.026*breath-.16*left;
       hand.rotation.z = -.031*balance-.086*greet+.067*left;
-
-      // Delayed flex follows actual changes of posture, even if interrupted.
-      const sideAt = at => .033*cues.tip.read(at)+.032*cues.lean.read(at)+.039*tilt.read(at)
-        -.022*turn.read(at)*(1-attention.read(at))+.39*weight(at);
-      const trail = sideAt(time-.16)-sideAt(time);
-      const flick = .054*(nodAt(hairDelay)-nod)+.025*(pitch.read(time-.16)*(1-attention.read(time-.16))-followY);
-      flexMesh(.005*balance-.012*lean-.009*tip+.014*followX, .004*breath-.04*nod-.011*lean+flick,
-        trail, flick, .53*(transfer-weight(time-.25)));
 
       // The blink and smile shapes already include the eyelids. Spend
       // only the open fraction on gaze, and honour manual expressions.
@@ -315,7 +349,12 @@
     function advance(dt) {
       time += dt;
       if (time >= end) action = "";
-      sample();
+      // A long seek only needs the last few damping periods. No catch-up
+      // loop on the live preview after a suspended tab.
+      const target = Math.floor(time*physicsHz+1e-8);
+      tick = Math.max(tick, target-2*physicsHz);
+      while (tick < target) sample(++tick/physicsHz, true);
+      sample(time, false);
     }
 
     return {select, play, follow, advance, get action() { return action; }};

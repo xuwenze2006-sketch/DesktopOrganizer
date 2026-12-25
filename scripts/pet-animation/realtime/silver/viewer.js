@@ -155,10 +155,25 @@
     key.shadow.normalBias = .002;
     key.shadow.bias = -.00018;
     key.shadow.radius = 3.6;
+    // The VRM loader draws each outlined mesh twice. Only the opaque base
+    // needs a depth pass. Share the skin and morph weights with the ink.
+    const outlines = [];
     vrm.scene.traverse(node => {
       if (!node.isMesh || node.material.isMeshBasicMaterial) return;
       node.castShadow = node.receiveShadow = true;
+      if (!Array.isArray(node.material) || node.material.length !== 2) return;
+      const [base,ink] = node.material, {groups,index} = node.geometry;
+      if (!ink.isOutline || base.side !== T.DoubleSide || groups.length !== 2 ||
+          !groups.every((g,i) => g.start === 0 && g.count === index?.count && g.materialIndex === i)) return;
+      const line = node.clone(false);
+      line.name = "Outline_"+node.name;
+      line.material = ink;
+      line.morphTargetInfluences = node.morphTargetInfluences;
+      line.castShadow = false;
+      node.material = base;
+      outlines.push([node.parent,line]);
     });
+    for (const [parent,line] of outlines) parent.add(line);
     scene.add(vrm.scene, sky, key, key.target, rim);
     let renderer;
     try {

@@ -8,6 +8,44 @@ FRINGE = {'Parting','Forelock wisp','Left fringe','Right fringe','Parting flick'
           'Split tip','Temple wisp'}
 
 
+def rig():
+    """Extra joints in model metres. Keep the human skeleton independent."""
+    yield "Hair_Tuft", "head", (.012,1.458,.061)
+    yield "Hair_Fringe", "head", (0,1.407,.090)
+    for side,sign in (("L",1),("R",-1)):
+        yield "Hair_Temple"+side, "head", (sign*.090,1.365,.065)
+        yield "Hair_Front"+side, "chest", (sign*.094,1.214,.072)
+    # The shoulder is the transition from roots on the skull to hanging
+    # hair. Two pivots per bundle let the ends settle independently.
+    for i in range(-3,4):
+        base = "Hair_Back"+str(i+3)
+        x = .124*np.sin(.46*i)
+        z = -.082-.064*np.cos(.46*i)
+        yield base, "chest", (x,1.202,z)
+        yield base+"_Tip", base, (1.21*x,.998,z-.013)
+    yield "Hem", "hips", (0,.817,0)
+
+
+def bundle(name, vertices):
+    """Group each fine wisp with its parent so the layers stay together."""
+    if name.startswith("Back fall"):
+        lane = int(name.split()[-1])
+        return "Hair_Back"+str((lane+7)//3+1)
+    side = "L" if vertices[:,0].mean() > 0 else "R"
+    if name == "Sidelock":
+        end = vertices[:,1].min()
+        if end < .94:
+            return "Hair_Back"+("6" if side == "L" else "0")
+        if end < 1.15:
+            return "Hair_Front"+side
+    if name in FRINGE:
+        return "Hair_Fringe"
+    if name == "Crown tuft":
+        return "Hair_Tuft"
+    if name in {"Cheek curl","Temple","Framing lock","Flyaway","Silk wisp","Sidelock"}:
+        return "Hair_Temple"+side
+
+
 # A lock control point holds x, y, z, half breadth and depth (millimetres).
 # The optional sixth value is its outward azimuth in degrees, measured from +Z.
 def lock(model, name, points, shade=1., fine=False):
@@ -134,7 +172,7 @@ def waterfall(model):
         lane = 8*np.cos(i*2.65)
         # Keep the underlayer behind the higher shoulder as the head
         # turns. The sleeve leans farther back on the supporting side.
-        clearance = (28+12*s)*s**4
+        clearance = (34+10*s)*s**4
         lock(model,'Back fall '+str(i),[
             (s*7,331,-13-c*10,9,8,180-a),
             (s*71,311,-11-c*76,29,14,180-a),
@@ -143,7 +181,7 @@ def waterfall(model):
             (s*135+sweep*.38,74,-16-c*159,36,24,180-a),
             (s*154,-45,-74-c*105-.81*clearance,38,23,180-a),
             (s*195,-204,-91-c*103-clearance,48,29,180-a),
-            (s*238+sweep*.7,-342,-102-c*106+lane-.34*clearance,49,27,179-a),
+            (s*238+sweep*.7,-342,-102-c*106+lane-.45*clearance,49,27,179-a),
             (s*264+sweep,end+turn,-107-c*106+lane,41,21,184-a),
             (s*265+sweep+curl*.3,end+.61*turn,-99-c*106+lane,29,14,188-a),
             (s*248+sweep+curl*.81,end+.29*turn,-83-c*109,15,8,191-a),
@@ -170,9 +208,9 @@ def waterfall(model):
         strand([(8,328,40,4,4,66),(66,307-2*side,32,24,11,71),
                 (121,261,21,31,17,74),(145,182,12,34,19,78),
                 (142,94,8,32,17,79),(138,10,-16,27,15,80),
-                (161,-73,-83-12*side,21,16,85),(185,-125,-111-12*side,22,15,88),
-                (217,-242,-117,21,14,91),
-                (248,-408,-98,19,14,91),(231,-510,-72,.1,.1,92)],shade=.94)
+                (161,-73,-98-3*side,21,16,85),(185,-125,-121-6*side,22,15,88),
+                (217,-242,-124,21,14,91),
+                (248,-408,-110,19,14,91),(231,-510,-72,.1,.1,92)],shade=.94)
         # A flat cheek ribbon on each side follows the clavicle and
         # lifts off the knit. The two ends overlap at different heights.
         end = -246+side*16
@@ -194,17 +232,17 @@ def waterfall(model):
         # Their extrema are offset vertically, so they separate in profile.
         drift = 14*side
         strand([(132,227,38,10,8,57),(144,131,31,18,18,60),
-                (151,12,11,22,17,57),(166,-49,-45-10*side,20,16,65),
-                (188,-99,-91-14*side,23,16,64),
-                (212,-171,-110-10*side,27,18,67),(260+drift,-340,-104,31,16,55),
+                (151,12,4,22,17,57),(166,-49,-78-2*side,20,16,65),
+                (188,-99,-109-3*side,23,16,64),
+                (212,-171,-120-7*side,27,18,67),(260+drift,-340,-114,31,16,55),
                 (289+drift,-441,-94,26,12,43),(294+drift,-500,-74,21,9,35),
                 (281+drift,-549,-58,13,6,27),(252+drift,-577,-49,5,3,19),
                 (226+drift,-587,-45,.1,.1,15)])
-        strand([(141,129,19,4,3,46),(153,14,9,7,6,53),(187,-92,-79-10*side,8,5,57),
-                (230,-185,-92,8,5,61),(281+drift,-332,-107,8,4,57),
+        strand([(141,129,19,4,3,46),(153,14,9,7,6,53),(187,-92,-97-3*side,8,5,57),
+                (230,-185,-109,8,5,61),(281+drift,-332,-107,8,4,57),
                 (321+drift,-444,-72,7,3,50),(324+drift,-516,-45,5,2.5,45),
                 (305+drift,-556,-32,3,1.5,34),(283+drift,-570,-22,.1,.1,25)],fine=True)
-        strand([(159,-28,-47,3,2,55),(198,-157,-116,5,3,61),
+        strand([(159,-28,-72,3,2,55),(198,-157,-116,5,3,61),
                 (271+drift,-296,-130,4,2,65),(321+drift,-395,-106,3,1.5,56),
                 (346+drift,-479+12*side,-83,2,1,49),
                 (330+drift,-548+18*side,-66,.1,.1,41)],fine=True)

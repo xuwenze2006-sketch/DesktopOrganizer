@@ -19,6 +19,18 @@ def check_pose(doc, data):
     chest = joints.index(bones["chest"]["node"])
     neck = joints.index(bones["neck"]["node"])
 
+    names = [doc["nodes"][node]["name"] for node in joints]
+    extras = set(names)-set(bones)
+    assert len(extras) == 21 and "Hem" in extras
+    used = set()
+    binds = doc["accessors"][doc["skins"][0]["inverseBindMatrices"]]
+    offset = doc["bufferViews"][binds["bufferView"]]["byteOffset"]
+    inverse = np.frombuffer(data, "<f4", 16*len(joints), offset).reshape(-1,16)
+    for i,node in enumerate(joints):
+        p = next((j for j in joints if node in doc["nodes"][j].get("children",[])), None)
+        base = -inverse[joints.index(p),12:15] if p is not None else 0
+        assert np.allclose(-inverse[i,12:15], base+np.array(doc["nodes"][node]["translation"]), atol=1e-6)
+
     def vector(index):
         acc = doc["accessors"][index]
         view = doc["bufferViews"][acc["bufferView"]]
@@ -30,6 +42,7 @@ def check_pose(doc, data):
         weights = vector(attrs["WEIGHTS_0"])
         bone = vector(attrs["JOINTS_0"])
         assert np.all(weights.sum(axis=1) == 255)
+        used.update(names[i] for i in np.unique(bone[weights > 0]))
         if mesh["name"] == "Sailor collar and neck":
             # The collar remains rigid. The middle rings bend with the
             # neck and the uppermost rings must stay inside the moving jaw.
@@ -63,11 +76,27 @@ def check_pose(doc, data):
             offset = doc["bufferViews"][acc["bufferView"]]["byteOffset"]
             y = np.frombuffer(data, "<f4", 3*acc["count"], offset).reshape(-1,3)[:,1]
             assert np.all(weights[y < y.min()+.058,1] == 255)
-        elif mesh["name"].startswith(("Back fall", "Sidelock")):
-            assert np.all(bone[:, 0] == head) and np.all(bone[:, 1] == chest)
-            assert np.any((weights[:, 0] > 0) & (weights[:, 0] < 255))
-        elif mesh["name"] in FRINGE or mesh["name"] in {"Porcelain", "Honey iris", "Crown tuft", "Amber L"}:
-            assert np.all(bone[:, 0] == head) and np.all(weights[:, 0] == 255)
+        elif mesh["name"] == "Skirt folds":
+            assert np.all(bone[:,:2] == [names.index("hips"),names.index("Hem")])
+            assert weights[:,1].max() == 255 and weights[:,1].min() == 0
+        elif mesh["name"].startswith(("Back fall","Sidelock")) or mesh["name"] in FRINGE | {
+                "Crown tuft","Cheek curl","Temple","Framing lock","Flyaway","Silk wisp"}:
+            assert np.all(bone[:,0] == head)
+            assert weights[0,2:].sum() == 0
+            if bone[0,1] == chest:
+                assert np.all(bone[:,1] == chest)
+                base = names[bone[0,2]]
+                assert base.startswith(("Hair_Back","Hair_Front"))
+                if base.startswith("Hair_Back"):
+                    assert names[bone[0,3]] == base+"_Tip" and weights[-1,3] == 255
+                else:
+                    assert weights[-1,2] >= 250
+            else:
+                assert names[bone[0,1]].startswith("Hair_")
+                assert weights[0,0] == 255 and weights[-1,1] == 255
+        elif mesh["name"] in {"Porcelain","Honey iris","Amber L"}:
+            assert np.all(bone[:,0] == head) and np.all(weights[:,0] == 255)
+    assert extras <= used
 
 
 def check_outfit(parts, read):
