@@ -259,10 +259,28 @@ namespace DesktopOrganizer
             return new PhysicalMoveCompletion(true, false, move.SourcePath, destinationPath, null);
         }
 
-        private void QueueRecycleOperation(IReadOnlyList<RecycleRequest> requests)
+        private void ConfirmSingleRecycle(RecycleRequest request, bool isDirectory,
+            Func<string, string, MessageBoxButton, MessageBoxImage, MessageBoxResult, MessageBoxResult> confirm)
         {
-            if (requests.Count == 0)
+            string itemType = isDirectory ? "文件夹" : "文件";
+            ConfirmRecycleOperation([request],
+                $"确定把这个{itemType}移到 Windows 回收站吗？\n\n{request.DisplayName}\n{request.FullPath}\n\n这会删除真实桌面项目，但通常可以从回收站恢复。",
+                "删除到回收站", confirm);
+        }
+
+        private void ConfirmRecycleOperation(IReadOnlyList<RecycleRequest> requests, string message, string title,
+            Func<string, string, MessageBoxButton, MessageBoxImage, MessageBoxResult, MessageBoxResult> confirm)
+        {
+            var paths = _desktopPaths;
+            if (requests.Count == 0 ||
+                confirm(message, title, MessageBoxButton.YesNo, MessageBoxImage.Warning, MessageBoxResult.No) != MessageBoxResult.Yes)
             {
+                return;
+            }
+
+            if (requests.Any(r => !IsCurrentFileConfirmation(paths, r.DisplayName, r.FullPath, r.ExpectedIdentity)))
+            {
+                StatusText.Text = "桌面位置或项目已变化，未排队删除，请刷新后重试";
                 return;
             }
 

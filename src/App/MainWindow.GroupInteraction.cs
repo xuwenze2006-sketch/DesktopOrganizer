@@ -1,4 +1,4 @@
-// 分组拖动、缩放、删除与重命名
+// 分组拖动、删除与重命名
 namespace DesktopOrganizer
 {
     public partial class MainWindow
@@ -9,7 +9,7 @@ namespace DesktopOrganizer
             if (sender is not FrameworkElement header ||
                 header.Tag is not GroupInfo group ||
                 e.ChangedButton != MouseButton.Left ||
-                _draggedElement != null)
+                _draggedElement != null || _groupResizeThumb != null)
             {
                 return;
             }
@@ -132,7 +132,7 @@ namespace DesktopOrganizer
             if (_draggedElement == null ||
                 !_draggedIsGroup ||
                 _draggedGroup == null ||
-                _groupDragCaptureElement == null ||
+                !ReferenceEquals(sender, _groupDragCaptureElement) ||
                 e.LeftButton != MouseButtonState.Pressed)
             {
                 return;
@@ -155,19 +155,25 @@ namespace DesktopOrganizer
                 RefreshLightDesktopSection();
             }
 
-            double left = canvasPosition.X - _dragStartOffset.X;
-            double top = canvasPosition.Y - _dragStartOffset.Y;
-            ClampGroupCoordinates(_draggedGroup, ref left, ref top);
-            Canvas.SetLeft(_draggedElement, left);
-            Canvas.SetTop(_draggedElement, top);
+            PositionDraggedGroup(_draggedGroup, _draggedElement, canvasPosition);
             if (_draggedGroup.DesktopRole == DesktopZoneRole.None && IsPointInOtherCategories(canvasPosition))
                 StatusText.Text = "松开可移入其他分类";
             e.Handled = true;
         }
 
+        private void PositionDraggedGroup(GroupInfo group, UIElement card, Point pointer)
+        {
+            double left = pointer.X - _dragStartOffset.X;
+            double top = pointer.Y - _dragStartOffset.Y;
+            ClampGroupCoordinates(group, ref left, ref top);
+            Canvas.SetLeft(card, left);
+            Canvas.SetTop(card, top);
+        }
+
         private void GroupHeader_MouseLeftButtonUp(object sender, MouseButtonEventArgs e)
         {
-            if (_draggedElement == null || !_draggedIsGroup)
+            if (_draggedElement == null || !_draggedIsGroup ||
+                !ReferenceEquals(sender, _groupDragCaptureElement) || e.ChangedButton != MouseButton.Left)
             {
                 return;
             }
@@ -195,7 +201,6 @@ namespace DesktopOrganizer
         {
             if (_draggedElement == null || !_draggedIsGroup)
             {
-                ResetGroupDragState();
                 return;
             }
 
@@ -203,6 +208,7 @@ namespace DesktopOrganizer
             GroupInfo? draggedGroup = _draggedGroup;
             bool moved = _groupDragMoved;
             bool positionChanged = false;
+            bool sizeChanged = false;
 
             _isCompletingGroupDrag = true;
             try
@@ -218,52 +224,61 @@ namespace DesktopOrganizer
                 _isCompletingGroupDrag = false;
             }
 
-            if (draggedGroup != null && CompleteOtherCategoryDrag(draggedGroup, draggedElement, commit && moved))
+            // 释放捕获可能同步触发其他处理器。过期卡片不能改写新布局或结束下一次拖动。
+            if (!ReferenceEquals(draggedElement, _draggedElement)) return;
+            if (draggedGroup == null || !_appLayout.Groups.Contains(draggedGroup) ||
+                (!IsLightDesktopEntry(draggedGroup) &&
+                    (!_groupVisuals.TryGetValue(draggedGroup.Id, out var current) ||
+                     !ReferenceEquals(current, draggedElement))))
+            {
+                ResetGroupDragState();
+                return;
+            }
+            commit &= !_isClosing && _appLayout.IsEditMode &&
+                draggedGroup.X == _groupDragStartPosition.X && draggedGroup.Y == _groupDragStartPosition.Y;
+
+            // 最后一个 Move 不保证与松手位置一致，落点与障碍物检测使用同一份坐标。
+            if (commit && moved && _groupDragLastCanvasPoint is { } pointer)
+                PositionDraggedGroup(draggedGroup, draggedElement, pointer);
+
+            if (CompleteOtherCategoryDrag(draggedGroup, draggedElement, commit && moved))
                 return;
 
-            if (draggedGroup != null)
+            if (commit && moved)
             {
-                if (commit && moved)
-                {
-                    draggedGroup.X = SafeCanvasCoordinate(Canvas.GetLeft(draggedElement));
-                    draggedGroup.Y = SafeCanvasCoordinate(Canvas.GetTop(draggedElement));
-                    ClampGroupToCanvas(draggedGroup);
-                    if (IntersectsFolderPortal(GetGroupBounds(draggedGroup)))
-                    {
-                        draggedGroup.X = _groupDragStartPosition.X;
-                        draggedGroup.Y = _groupDragStartPosition.Y;
-                        commit = false;
-                        StatusText.Text = "分组不能覆盖只读文件夹入口，已恢复原位置";
-                    }
-                    else
-                    {
-                        positionChanged =
-                            Math.Abs(draggedGroup.X - _groupDragStartPosition.X) > 0.01 ||
-                            Math.Abs(draggedGroup.Y - _groupDragStartPosition.Y) > 0.01;
-                    }
-                }
-                else
+                double startWidth = draggedGroup.Width;
+                double startHeight = draggedGroup.Height;
+                draggedGroup.X = SafeCanvasCoordinate(Canvas.GetLeft(draggedElement));
+                draggedGroup.Y = SafeCanvasCoordinate(Canvas.GetTop(draggedElement));
+                ClampGroupToCanvas(draggedGroup);
+                if (IntersectsFolderPortal(GetGroupBounds(draggedGroup)))
                 {
                     draggedGroup.X = _groupDragStartPosition.X;
                     draggedGroup.Y = _groupDragStartPosition.Y;
+                    draggedGroup.Width = startWidth;
+                    draggedGroup.Height = startHeight;
+                    StatusText.Text = "分组不能覆盖只读文件夹入口，已恢复原位置";
                 }
-
-                Canvas.SetLeft(draggedElement, draggedGroup.X);
-                Canvas.SetTop(draggedElement, draggedGroup.Y);
+                else
+                {
+                    positionChanged = draggedGroup.X != _groupDragStartPosition.X ||
+                        draggedGroup.Y != _groupDragStartPosition.Y;
+                    sizeChanged = draggedGroup.Width != startWidth || draggedGroup.Height != startHeight;
+                }
             }
 
-            Panel.SetZIndex(draggedElement, 100);
+            Canvas.SetLeft(draggedElement, draggedGroup.X);
+            Canvas.SetTop(draggedElement, draggedGroup.Y);
+            Panel.SetZIndex(draggedElement, GroupNormalZIndex);
             ResetGroupDragState();
-            if (draggedGroup != null && IsLightDesktopEntry(draggedGroup)) RefreshLightDesktopEntries();
-            else RefreshLightDesktopSection();
+            RefreshLightDesktopSection();
 
-            if (commit && moved && positionChanged)
+            if (positionChanged || sizeChanged)
             {
                 SetSmartLayoutUndoSnapshot(null);
-                SaveLayout();
-                StatusText.Text = draggedGroup == null
-                    ? "分组位置已保存"
-                    : $"已移动“{draggedGroup.Name}”";
+                if (sizeChanged) RebuildDesktopIconsAndSaveLayout();
+                else SaveLayout();
+                StatusText.Text = $"已移动“{draggedGroup.Name}”";
             }
         }
 
@@ -292,68 +307,6 @@ namespace DesktopOrganizer
             }
 
             return null;
-        }
-
-        private void ResizeThumb_DragDelta(object sender, DragDeltaEventArgs e)
-        {
-            if (!_appLayout.IsEditMode)
-            {
-                return;
-            }
-
-            if (sender is not FrameworkElement thumb || thumb.Tag is not GroupInfo group)
-            {
-                return;
-            }
-
-            DesktopMonitorRegion monitor = GetMonitorForItemRect(GetGroupBounds(group));
-            double maxWidth = Math.Max(GroupMinWidth, monitor.WorkArea.Right - group.X);
-            double maxHeight = Math.Max(GroupMinHeight, monitor.WorkArea.Bottom - group.Y);
-            double proposedWidth = Math.Clamp(
-                group.Width + e.HorizontalChange,
-                GroupMinWidth,
-                maxWidth);
-            double proposedHeight = Math.Clamp(
-                group.Height + e.VerticalChange,
-                GroupMinHeight,
-                maxHeight);
-            if (IntersectsFolderPortal(new Rect(
-                    group.X,
-                    group.Y,
-                    proposedWidth,
-                    group.IsCollapsed ? GroupHeaderHeight : proposedHeight)))
-            {
-                StatusText.Text = "分组不能覆盖只读文件夹入口";
-                return;
-            }
-
-            bool layoutChanged = !group.IsSizeLocked ||
-                                 group.Width != proposedWidth ||
-                                 group.Height != proposedHeight;
-            group.IsSizeLocked = true;
-            group.Width = proposedWidth;
-            group.Height = proposedHeight;
-
-            if (layoutChanged)
-            {
-                SetSmartLayoutUndoSnapshot(null);
-            }
-
-            if (VisualTreeHelper.GetParent(thumb) is Grid grid)
-            {
-                grid.Width = group.Width;
-                grid.Height = group.Height;
-            }
-
-            if (_groupItemPanels.TryGetValue(group.Id, out VirtualizingGroupPanel? panel))
-            {
-                double tileMargin = _appLayout.CompactGroupLayout ? 1.5 : 2;
-                panel.Width = GetGroupedIconPanelWidth(group);
-                panel.UpdateLayoutMetrics(
-                    GetDesiredGroupColumnCount(group),
-                    GetGroupedIconTileWidth(group) + tileMargin * 2);
-            }
-            RefreshLightDesktopSection();
         }
 
         private void DeleteGroup_Click(object sender, RoutedEventArgs e)

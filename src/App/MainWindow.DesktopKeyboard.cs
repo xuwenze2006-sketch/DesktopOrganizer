@@ -2,11 +2,18 @@ namespace DesktopOrganizer
 {
     public partial class MainWindow
     {
-        private void MainWindow_PreviewKeyDown(object sender, KeyEventArgs e)
+        private long _layoutGestureVersion;
+        private UIElement? LayoutGestureOwner =>
+            _draggedElement ?? _pendingIconDragElement ?? _folderPortalDragCaptureElement ?? _groupResizeThumb;
+
+        private void MainWindow_PreviewKeyDown(object sender, KeyEventArgs e) =>
+            HandleDesktopPreviewKey(e, Keyboard.Modifiers);
+
+        internal void HandleDesktopPreviewKey(KeyEventArgs e, ModifierKeys modifiers)
         {
             NativeMethods.DesktopKeyboardCommand? command = ResolveDesktopKeyboardCommand(
                 e.Key,
-                Keyboard.Modifiers,
+                modifiers,
                 e.IsRepeat);
 
             if (command == NativeMethods.DesktopKeyboardCommand.OpenIconMenu &&
@@ -47,6 +54,9 @@ namespace DesktopOrganizer
             }
 
             // 键盘命令异步派发；同路径项目也可能在此期间被替换。
+            bool escape = command == NativeMethods.DesktopKeyboardCommand.ClearSelection;
+            var gesture = escape ? LayoutGestureOwner : null;
+            long gestureVersion = _layoutGestureVersion;
             var undoTarget = command == NativeMethods.DesktopKeyboardCommand.UndoFileMove
                 ? CurrentUndoAvailability.History.Next?.Id : null;
             // 钩子只读内存快照和序号，不访问磁盘或读取剪贴板内容。
@@ -54,7 +64,7 @@ namespace DesktopOrganizer
             // 复制尚未派发或仍在核验时，粘贴跟随这一次请求。新复制不能继承旧的粘贴意图。
             if (paste && LinkPasteToPendingCopy()) return true;
             var copy = command == NativeMethods.DesktopKeyboardCommand.CopyFiles
-                ? BeginFileCopy(CaptureCopySelection()) : null;
+                ? BeginFileCopy(CaptureFileSelection()) : null;
             uint sequence = paste ? _desktopFileClipboard.Sequence : 0;
             bool needsWarning = paste && sequence == _failedCopySequence;
             long? desktopRevision = _desktopPaths?.Revision;
@@ -71,7 +81,7 @@ namespace DesktopOrganizer
                 // 低级键盘钩子必须立即返回；真实文件撤销与视觉更新只能在
                 // Dispatcher 上执行，避免钩子超时后被 Windows 静默移除。
                 _ = Dispatcher.BeginInvoke(
-                    DispatcherPriority.Input,
+                    gesture != null ? DispatcherPriority.Send : DispatcherPriority.Input,
                     new Action(() =>
                     {
                         if (_isClosing)
@@ -82,6 +92,9 @@ namespace DesktopOrganizer
                             }
                             return;
                         }
+
+                        if (escape && (gestureVersion != _layoutGestureVersion ||
+                            !ReferenceEquals(gesture, LayoutGestureOwner) || _openGroupContextMenu != null)) return;
 
                         if (command == NativeMethods.DesktopKeyboardCommand.UndoFileMove &&
                             undoTarget != CurrentUndoAvailability.History.Next?.Id)
@@ -142,7 +155,7 @@ namespace DesktopOrganizer
                 NativeMethods.DesktopKeyboardCommand.UndoFileMove =>
                     CurrentUndoAvailability.CanUndo,
                 NativeMethods.DesktopKeyboardCommand.ClearSelection =>
-                    _selectedItemNames.Count > 0 || _lightDesktopDrawerId != null,
+                    LayoutGestureOwner != null || _selectedItemNames.Count > 0 || _lightDesktopDrawerId != null,
                 NativeMethods.DesktopKeyboardCommand.SelectAllItems =>
                     _desktopItems.Count > 0,
                 NativeMethods.DesktopKeyboardCommand.OpenDesktopSearch =>
@@ -167,6 +180,8 @@ namespace DesktopOrganizer
                 NativeMethods.DesktopKeyboardCommand.RenameItem => RenameDesktopItemFromKeyboard(renameTarget),
                 NativeMethods.DesktopKeyboardCommand.UndoFileMove =>
                     TryUndoLastFileMove(),
+                NativeMethods.DesktopKeyboardCommand.ClearSelection
+                    when LayoutGestureOwner != null => CancelLayoutGesture(),
                 NativeMethods.DesktopKeyboardCommand.ClearSelection
                     when _selectedItemNames.Count > 0 || _lightDesktopDrawerId != null => ClearSelectionFromKeyboard(),
                 NativeMethods.DesktopKeyboardCommand.SelectAllItems
@@ -253,6 +268,14 @@ namespace DesktopOrganizer
 
             RefreshItemSelectionVisuals();
             StatusText.Text = $"已选择全部 {selectedCount} 个桌面项目；右键可批量操作，Esc 清除选择";
+            return true;
+        }
+
+        private bool CancelLayoutGesture()
+        {
+            if (_draggedIsGroup) CompleteGroupDrag(commit: false);
+            else ResetAllInteractionState(restoreDraggedVisual: true);
+            StatusText.Text = "已取消拖动，保留原布局和选择";
             return true;
         }
 

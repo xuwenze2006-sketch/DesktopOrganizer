@@ -93,12 +93,17 @@ public sealed class FocusSoundSelectionTests
             using var source = new FocusCountdownUiTests.OffscreenSource(window);
             Invoke(window, "FocusSoundSelector_DropDownOpened", rest ? window.BreakSoundSelector : window.FocusSoundSelector, EventArgs.Empty);
             var key = new KeyEventArgs(Keyboard.PrimaryDevice, source, 0, Key.Escape) { RoutedEvent = Keyboard.PreviewKeyDownEvent };
-            Invoke(window, "MainWindow_PreviewKeyDown", window, key);
+            // 离屏生成的 Esc 事件不包含修饰键，不应读取运行测试时的真实键盘。
+            window.HandleDesktopPreviewKey(key, ModifierKeys.None);
             Assert.IsFalse(key.Handled, "The dropdown must receive Escape itself.");
             Assert.IsTrue(selected.Contains("selected.txt"));
             Invoke(window, "FocusSoundSelector_DropDownClosed", rest ? window.BreakSoundSelector : window.FocusSoundSelector, EventArgs.Empty);
             key = new KeyEventArgs(Keyboard.PrimaryDevice, source, 0, Key.Escape) { RoutedEvent = Keyboard.PreviewKeyDownEvent };
-            Invoke(window, "MainWindow_PreviewKeyDown", window, key);
+            window.HandleDesktopPreviewKey(key, ModifierKeys.Control);
+            Assert.IsFalse(key.Handled);
+            Assert.IsTrue(selected.Contains("selected.txt"));
+            key = new KeyEventArgs(Keyboard.PrimaryDevice, source, 0, Key.Escape) { RoutedEvent = Keyboard.PreviewKeyDownEvent };
+            window.HandleDesktopPreviewKey(key, ModifierKeys.None);
             Assert.IsTrue(key.Handled, "Normal desktop Escape routing resumes after the dropdown closes.");
             Assert.AreEqual(0, selected.Count);
         }

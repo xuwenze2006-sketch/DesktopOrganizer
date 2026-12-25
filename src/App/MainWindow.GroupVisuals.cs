@@ -5,6 +5,7 @@ namespace DesktopOrganizer
     {
         private void RememberGroupScrollOffset(string groupId, double offset)
         {
+            if (_groupResize?.Card.Group.Id == groupId) return;
             if (!double.IsFinite(offset) || offset < 0) return;
             if (_groupScrollOffsets.TryGetValue(groupId, out double previous) && Math.Abs(previous - offset) < 0.1) return;
             _groupScrollOffsets[groupId] = offset;
@@ -626,8 +627,9 @@ namespace DesktopOrganizer
                 Tag = group,
                 Style = TryFindResource("GroupResizeThumbStyle") as Style
             };
+            resizeThumb.DragStarted += ResizeThumb_DragStarted;
             resizeThumb.DragDelta += ResizeThumb_DragDelta;
-            resizeThumb.DragCompleted += (_, _) => RebuildDesktopIconsAndSaveLayout();
+            resizeThumb.DragCompleted += ResizeThumb_DragCompleted;
 
             var outer = new Grid
             {

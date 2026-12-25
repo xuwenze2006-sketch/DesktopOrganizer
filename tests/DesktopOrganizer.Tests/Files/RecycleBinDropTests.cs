@@ -197,8 +197,12 @@ public sealed class RecycleBinDropTests
             Window.RootGrid.Arrange(new Rect(0, 0, 900, 700));
         }
         public bool Preview(Point point) => (bool)Invoke("UpdateRecycleBinDropPreview", point, Dragged)!;
-        public bool Drop(Point point, Action<string, string> request) =>
-            (bool)Invoke("TryCompleteRecycleBinIconDrop", point, Dragged, request)!;
+        public bool Drop(Point point, Action<string, string> request)
+        {
+            if (!Preview(point)) return false;
+            Invoke("CompleteRecycleBinIconDrop", Dragged, request);
+            return true;
+        }
         public T Field<T>(string name) => (T)typeof(MainWindow)
             .GetField(name, BindingFlags.Instance | BindingFlags.NonPublic)!.GetValue(Window)!;
         public void Set(string name, object? value) => typeof(MainWindow)

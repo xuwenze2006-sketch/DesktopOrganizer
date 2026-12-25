@@ -18,7 +18,8 @@ public sealed class SmartLayoutUndoTests
     public void ResizeThumb_UpdatesIconColumnsBeforeDragCompletes(
         bool compact, double width, double change, int expectedColumns)
     {
-        var window = new MainWindow(startQuietly: false);
+        using var fixture = new DesktopPathRefreshTests.Fixture(iconLoadService: new ShellIconLoadService((_, _) => null));
+        var window = fixture.Window;
         DispatcherTimer timer = GetField<DispatcherTimer>(window, "_layoutSaveTimer");
         try
         {
@@ -27,26 +28,30 @@ public sealed class SmartLayoutUndoTests
             layout.CompactGroupLayout = compact;
             layout.IsEditMode = true;
             group.Width = width;
-            var panel = new VirtualizingGroupPanel(
-                Enumerable.Range(0, 12).Select(i => new GroupVirtualItem($"item-{i}", "unused")).ToList(),
-                _ => new Border { Margin = new Thickness(compact ? 1.5 : 2) },
-                _ => { }, compact && width >= 330 ? 4 : 3, 83, 78, 0);
-            GetField<Dictionary<string, VirtualizingGroupPanel>>(window, "_groupItemPanels")[group.Id] = panel;
+            group.ItemNames.AddRange(Enumerable.Range(0, 12).Select(i => $"item-{i}.txt"));
+            var thumb = CreateResizeThumb(window, group);
+            var panel = GetField<Dictionary<string, VirtualizingGroupPanel>>(window, "_groupItemPanels")[group.Id];
             panel.Measure(new Size(width - 20, 156));
             panel.Arrange(new Rect(0, 0, width - 20, 156));
+            var first = (FrameworkElement)panel.Children[0];
             var fourth = (FrameworkElement)panel.Children[3];
 
-            InvokeResizeThumbDragDelta(window, new Thumb { Tag = group }, change, 0);
-            panel.Measure(new Size(group.Width - 20, 156));
-            panel.Arrange(new Rect(0, 0, group.Width - 20, 156));
+            thumb.RaiseEvent(new DragStartedEventArgs(0, 0));
+            thumb.RaiseEvent(new DragDeltaEventArgs(change, 0));
+            panel.Measure(new Size(width + change - 20, 156));
+            panel.Arrange(new Rect(0, 0, width + change - 20, 156));
 
-            Assert.AreEqual(expectedColumns == 4 ? 0 : 78,
-                fourth.TranslatePoint(new Point(), panel).Y - fourth.Margin.Top, 0.01);
-            Assert.AreEqual(group.Width - 20, panel.Width, 0.01);
-            Assert.IsTrue(group.IsSizeLocked);
+            Assert.AreEqual(expectedColumns == 4 ? 0d : compact ? 88d : 90d,
+                fourth.TranslatePoint(new Point(), first).Y, 0.01);
+            Assert.AreEqual(width + change - 20, panel.Width, 0.01);
+            Assert.AreEqual(width, group.Width);
+            Assert.IsFalse(group.IsSizeLocked);
             Assert.AreSame(panel,
                 GetField<Dictionary<string, VirtualizingGroupPanel>>(window, "_groupItemPanels")[group.Id]);
             Assert.IsFalse(timer.IsEnabled); // 拖动预览不触发布局保存。
+            thumb.RaiseEvent(new DragCompletedEventArgs(change, 0, false));
+            Assert.IsTrue(group.IsSizeLocked);
+            Assert.AreEqual(width + change, group.Width, 0.01);
         }
         finally
         {
@@ -153,9 +158,7 @@ public sealed class SmartLayoutUndoTests
             GetField<AppLayoutData>(window, "_appLayout").IsEditMode = true;
             object snapshot = CaptureSmartLayoutSnapshot(window);
             window.UndoSmartLayoutButton.IsEnabled = true;
-            var thumb = new Thumb { Tag = group };
-
-            InvokeResizeThumbDragDelta(window, thumb, horizontalChange: 24, verticalChange: 18);
+            ResizeGroup(window, group, horizontalChange: 24, verticalChange: 18);
 
             Assert.AreEqual(304, group.Width, 0.01);
             Assert.AreEqual(218, group.Height, 0.01);
@@ -171,11 +174,9 @@ public sealed class SmartLayoutUndoTests
     }
 
     [STATestMethod]
-    [DataRow(true, false)]
-    [DataRow(false, true)]
-    public void ResizeThumb_ZeroDimensionChangeOnlyInvalidatesWhenLockStateChanges(
-        bool initiallyLocked,
-        bool shouldInvalidateUndo)
+    [DataRow(true)]
+    [DataRow(false)]
+    public void ResizeThumb_ZeroDimensionChangePreservesLockAndUndo(bool initiallyLocked)
     {
         var window = new MainWindow(startQuietly: false);
         DispatcherTimer layoutSaveTimer = GetField<DispatcherTimer>(window, "_layoutSaveTimer");
@@ -186,23 +187,14 @@ public sealed class SmartLayoutUndoTests
             GetField<AppLayoutData>(window, "_appLayout").IsEditMode = true;
             object snapshot = CaptureSmartLayoutSnapshot(window);
             window.UndoSmartLayoutButton.IsEnabled = true;
-            var thumb = new Thumb { Tag = group };
-
-            InvokeResizeThumbDragDelta(window, thumb, horizontalChange: 0, verticalChange: 0);
+            ResizeGroup(window, group, horizontalChange: 0, verticalChange: 0);
 
             Assert.AreEqual(280, group.Width, 0.01);
             Assert.AreEqual(200, group.Height, 0.01);
-            Assert.IsTrue(group.IsSizeLocked);
-            if (shouldInvalidateUndo)
-            {
-                Assert.IsNull(GetRawField(window, "_lastSmartLayoutSnapshot"));
-                Assert.IsFalse(window.UndoSmartLayoutButton.IsEnabled);
-            }
-            else
-            {
-                Assert.AreSame(snapshot, GetRawField(window, "_lastSmartLayoutSnapshot"));
-                Assert.IsTrue(window.UndoSmartLayoutButton.IsEnabled);
-            }
+            Assert.AreEqual(initiallyLocked, group.IsSizeLocked);
+            Assert.AreSame(snapshot, GetRawField(window, "_lastSmartLayoutSnapshot"));
+            Assert.IsTrue(window.UndoSmartLayoutButton.IsEnabled);
+            Assert.IsFalse(layoutSaveTimer.IsEnabled);
         }
         finally
         {
@@ -222,9 +214,7 @@ public sealed class SmartLayoutUndoTests
             GetField<AppLayoutData>(window, "_appLayout").IsEditMode = true;
             CaptureSmartLayoutSnapshot(window);
             window.UndoSmartLayoutButton.IsEnabled = true;
-            var thumb = new Thumb { Tag = group };
-
-            InvokeResizeThumbDragDelta(window, thumb, horizontalChange: 0.005, verticalChange: 0);
+            ResizeGroup(window, group, horizontalChange: 0.005, verticalChange: 0);
 
             Assert.AreEqual(280.005, group.Width, 0.0001);
             Assert.AreEqual(200, group.Height, 0.0001);
@@ -2399,6 +2389,8 @@ public sealed class SmartLayoutUndoTests
         UIElement draggedElement,
         bool moved)
     {
+        GetField<AppLayoutData>(window, "_appLayout").IsEditMode = true;
+        GetField<Dictionary<string, FrameworkElement>>(window, "_groupVisuals")[group.Id] = (FrameworkElement)draggedElement;
         SetField(window, "_draggedElement", draggedElement);
         SetField(window, "_draggedGroup", group);
         SetField(window, "_draggedIsGroup", true);
@@ -2415,19 +2407,23 @@ public sealed class SmartLayoutUndoTests
         completeMethod.Invoke(window, [commit]);
     }
 
-    private static void InvokeResizeThumbDragDelta(
+    private static Thumb CreateResizeThumb(MainWindow window, GroupInfo group)
+    {
+        var existing = group.ItemNames.ToDictionary(name => name, name => Path.Combine(Path.GetTempPath(), name));
+        var card = (Border)InvokePrivateMethod(window, "CreateGroupVisual", group, existing)!;
+        return ((Grid)card.Child).Children.OfType<Thumb>().Single();
+    }
+
+    private static void ResizeGroup(
         MainWindow window,
-        Thumb thumb,
+        GroupInfo group,
         double horizontalChange,
         double verticalChange)
     {
-        MethodInfo resizeMethod = typeof(MainWindow).GetMethod(
-            "ResizeThumb_DragDelta",
-            BindingFlags.Instance | BindingFlags.NonPublic)
-            ?? throw new AssertFailedException("未找到分组缩放入口。");
-        resizeMethod.Invoke(
-            window,
-            [thumb, new DragDeltaEventArgs(horizontalChange, verticalChange)]);
+        var thumb = CreateResizeThumb(window, group);
+        thumb.RaiseEvent(new DragStartedEventArgs(0, 0));
+        thumb.RaiseEvent(new DragDeltaEventArgs(horizontalChange, verticalChange));
+        thumb.RaiseEvent(new DragCompletedEventArgs(horizontalChange, verticalChange, false));
     }
 
     private static object? InvokePrivateMethod(

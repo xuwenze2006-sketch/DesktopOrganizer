@@ -131,15 +131,14 @@ namespace DesktopOrganizer
                 hitTarget.PreviewMouseLeftButtonDown += Icon_MouseLeftButtonDown;
                 hitTarget.MouseLeftButtonUp += Icon_MouseLeftButtonUp;
                 hitTarget.MouseMove += Icon_MouseMove;
-                hitTarget.LostMouseCapture += Icon_LostMouseCapture;
             }
             else
             {
                 hitTarget.PreviewMouseLeftButtonDown += GroupedIcon_MouseLeftButtonDown;
                 hitTarget.PreviewMouseMove += GroupedIcon_MouseMove;
                 hitTarget.PreviewMouseLeftButtonUp += GroupedIcon_MouseLeftButtonUp;
-                hitTarget.LostMouseCapture += GroupedIcon_LostMouseCapture;
             }
+            hitTarget.LostMouseCapture += Icon_LostMouseCapture;
 
             return hitTarget;
         }
@@ -185,7 +184,8 @@ namespace DesktopOrganizer
         }
 
         internal ContextMenu CreateIconContextMenu(string fullPath, string displayName, GroupInfo? parentGroup,
-            Func<bool>? isCurrent = null)
+            Func<bool>? isCurrent = null,
+            Func<string, string, MessageBoxButton, MessageBoxImage, MessageBoxResult, MessageBoxResult>? confirmRecycle = null)
         {
             bool isShellNamespace = ShellItemLocation.TryDecode(fullPath, out string shellParsingName, out _);
             var menu = DesktopContextMenuAppearance.CreateMenu();
@@ -209,7 +209,7 @@ namespace DesktopOrganizer
             }
 
             MenuItem? copyFiles = null;
-            var copyOwner = new object();
+            var fileMenuOwner = new object();
             MenuItem? rename = null;
             string? renameIdentity = null;
             if (!isShellNamespace)
@@ -223,9 +223,8 @@ namespace DesktopOrganizer
                 copyFiles.Tag = "copy-files";
                 copyFiles.Click += (_, _) =>
                 {
-                    if (_menuCopy is not { } active || !ReferenceEquals(active.Owner, copyOwner)) return;
-                    _menuCopy = null;
-                    _ = CopyDesktopFilesAsync(BeginFileCopy(active.Selection));
+                    if (copyFiles.IsEnabled && TakeMenuSelection(fileMenuOwner) is { } selection)
+                        _ = CopyDesktopFilesAsync(BeginFileCopy(selection));
                 };
                 menu.Items.Add(copyFiles);
             }
@@ -282,13 +281,13 @@ namespace DesktopOrganizer
             {
                 delete = DesktopContextMenuAppearance.CreateItem("移到回收站…", "\uE74D");
                 delete.ToolTip = "将真实文件或文件夹移到 Windows 回收站";
-                delete.Click += (_, _) => MoveItemToRecycleBin(fullPath, displayName);
+                delete.Click += (_, _) => RecycleFromMenu(fileMenuOwner, displayName, fullPath, confirmRecycle ?? MessageBox.Show);
                 menu.Items.Add(delete);
             }
 
             var batchDelete = DesktopContextMenuAppearance.CreateItem("将所选项目移到回收站…", "\uE74D");
             batchDelete.Visibility = Visibility.Collapsed;
-            batchDelete.Click += (_, _) => MoveSelectedItemsToRecycleBin();
+            batchDelete.Click += (_, _) => RecycleFromMenu(fileMenuOwner, null, null, confirmRecycle ?? MessageBox.Show);
             menu.Items.Add(batchDelete);
 
             menu.Opened += (_, _) =>
@@ -309,11 +308,10 @@ namespace DesktopOrganizer
                     renameIdentity = _appLayout.ItemIdentities.GetValueOrDefault(displayName)?.FileId;
                     rename.IsEnabled = CanRenameSelectedDesktopItem() && PathsEqual(_desktopItems[displayName], fullPath);
                 }
-                _menuCopy = null;
+                _menuFileSelection = (fileMenuOwner, CaptureFileSelection());
                 if (copyFiles != null)
                 {
                     copyFiles.IsEnabled = CanCopySelectedFiles() && _desktopItems[displayName] == fullPath;
-                    if (copyFiles.IsEnabled) _menuCopy = (copyOwner, CaptureCopySelection());
                 }
                 select.Header = _selectedItemNames.Contains(displayName) ? "取消选择" : "选择此项目";
                 int selectedCount = _selectedItemNames.Count;
@@ -783,55 +781,6 @@ namespace DesktopOrganizer
             SetSmartLayoutUndoSnapshot(null);
             RebuildDesktopIconsAndSaveLayout();
             StatusText.Text = $"已将 {removalRequests.Count} 个项目移出分类框";
-        }
-
-        private void MoveSelectedItemsToRecycleBin()
-        {
-            List<RecycleRequest> selected = _selectedItemNames
-                .Where(name => _desktopItems.TryGetValue(name, out string? location) &&
-                               !ShellItemLocation.TryDecode(location, out _, out _))
-                .Select(name =>
-                {
-                    string path = _desktopItems[name];
-                    return TryCaptureDisplayedItem(name, path, out string identity)
-                        ? new RecycleRequest(name, path, identity)
-                        : null;
-                })
-                .Where(request => request != null)
-                .Select(request => request!)
-                .ToList();
-            int selectedPhysicalCount = _selectedItemNames.Count(name =>
-                _desktopItems.TryGetValue(name, out string? location) &&
-                !ShellItemLocation.TryDecode(location, out _, out _));
-            if (selected.Count != selectedPhysicalCount)
-            {
-                StatusText.Text = "无法确认部分所选项目的身份，请刷新后重试";
-                return;
-            }
-
-            if (selected.Count == 0)
-            {
-                return;
-            }
-
-            if (selected.Any(item => IsFileOperationPending(item.FullPath)))
-            {
-                StatusText.Text = "所选项目中已有文件操作正在进行";
-                return;
-            }
-
-            MessageBoxResult result = MessageBox.Show(
-                $"确定把所选 {selected.Count} 个真实桌面项目移到 Windows 回收站吗？\n\nShell 系统项目不会被删除；此操作通常可以从回收站恢复。",
-                "批量删除到回收站",
-                MessageBoxButton.YesNo,
-                MessageBoxImage.Warning,
-                MessageBoxResult.No);
-            if (result != MessageBoxResult.Yes)
-            {
-                return;
-            }
-
-            QueueRecycleOperation(selected);
         }
 
         private static Color GetGroupAccentColor(GroupInfo group)

@@ -2,10 +2,8 @@ namespace DesktopOrganizer;
 
 public partial class MainWindow
 {
-    private readonly record struct CopyItem(string Name, string Path, string? FileId);
-    private sealed record CopySelection(long? Revision, CopyItem[] Items);
     private sealed record CompletedCopy(uint Sequence, IReadOnlyDictionary<string, string> Sources);
-    private sealed record PendingCopy(CopySelection Selection, uint Sequence)
+    private sealed record PendingCopy(FileSelection Selection, uint Sequence)
     {
         public bool PasteRequested { get; set; }
         public CancellationTokenSource? Verification { get; set; }
@@ -15,37 +13,20 @@ public partial class MainWindow
     private PendingCopy? _pendingFileCopy;
     private CompletedCopy? _lastFileCopy;
     private uint? _failedCopySequence;
-    // 缓存的菜单只保留一个轻量标识。即使 Click 晚于 Closed，也只使用最近打开的菜单快照。
-    private (object Owner, CopySelection Selection)? _menuCopy;
 
     private bool CanCopySelectedFiles() => _selectedItemNames.Count > 0 &&
         _selectedItemNames.All(name => _desktopItems.TryGetValue(name, out string? path) &&
             !ShellItemLocation.TryDecode(path, out _, out _) && !IsFileOperationPending(path));
-
-    // 钩子和菜单只取已接纳的内存快照。复制时按名称核对整个集合，选中顺序不影响结果。
-    private CopySelection CaptureCopySelection()
-    {
-        var items = new CopyItem[_selectedItemNames.Count];
-        int index = 0;
-        foreach (string name in _selectedItemNames)
-        {
-            string path = _desktopItems[name];
-            var scanned = _appLayout.ItemIdentities.GetValueOrDefault(name);
-            items[index++] = new CopyItem(name, path,
-                scanned?.LastKnownPath == path ? scanned.FileId : null);
-        }
-        return new CopySelection(_desktopPaths?.Revision, items);
-    }
 
     internal bool CopySelectedDesktopFiles() => StartSelectedFileCopy() != null;
 
     internal Task? StartSelectedFileCopy(Func<string, string?>? readIdentity = null)
     {
         if (_isClosing || !CanCopySelectedFiles()) return null;
-        return CopyDesktopFilesAsync(BeginFileCopy(CaptureCopySelection()), readIdentity);
+        return CopyDesktopFilesAsync(BeginFileCopy(CaptureFileSelection()), readIdentity);
     }
 
-    private PendingCopy BeginFileCopy(CopySelection selection)
+    private PendingCopy BeginFileCopy(FileSelection selection)
     {
         CancelPendingFileCopy();
         ++_clipboardCopyVersion;

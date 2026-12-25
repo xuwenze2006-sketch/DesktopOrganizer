@@ -98,10 +98,21 @@ namespace DesktopOrganizer
                 !FileOperationIdentityGuard.TryCapture(path, out identity))
                 return false;
 
-            return _appLayout.ItemIdentities.TryGetValue(name, out var scanned) &&
+            return MatchesScannedItem(name, path, identity);
+        }
+
+        private bool MatchesScannedItem(string name, string path, string identity) =>
+            _appLayout.ItemIdentities.TryGetValue(name, out var scanned) &&
                 PathsEqual(scanned.LastKnownPath, path) &&
                 string.Equals(scanned.FileId, identity, StringComparison.Ordinal);
-        }
+
+        // 确认框会继续处理刷新消息。即使磁盘上的原文件还在，界面也可能已切换到同名项。
+        private bool IsCurrentFileConfirmation(
+            DesktopPathSnapshot? paths, string name, string path, string identity) =>
+            !_isClosing && paths != null && IsCurrentDesktop(paths) && paths.Revision == _desktopPaths?.Revision &&
+            IsDesktopChild(paths, path) &&
+            _desktopItems.TryGetValue(name, out var displayed) && PathsEqual(path, displayed) &&
+            MatchesScannedItem(name, path, identity);
 
         private void RebuildIconsKeepingFileOperationStatus()
         {

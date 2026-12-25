@@ -114,6 +114,7 @@ namespace DesktopOrganizer
 
         private void RootGrid_PreviewMouseDown(object sender, MouseButtonEventArgs e)
         {
+            if (e.ChangedButton == MouseButton.Left) _layoutGestureVersion++;
             // 每次新的输入开始前清理上一次意外中断的捕获/拖动状态。
             // 绑定在根容器而不是控制面板，分组按钮和动态生成的图标也能受保护。
             RecoverStaleInteractionState();
@@ -199,7 +200,8 @@ namespace DesktopOrganizer
 
         private bool IsUserInteractionActive()
         {
-            return _isControlPanelDragging ||
+            return _groupResizeThumb != null ||
+                   _isControlPanelDragging ||
                    _isDesktopPetDragging ||
                    _isRecycleBinWidgetDragging ||
                    _draggedFolderPortal != null ||
@@ -226,6 +228,7 @@ namespace DesktopOrganizer
             }
 
             bool hasExpectedCapture = captured != null && (
+                ReferenceEquals(captured, _groupResizeThumb) ||
                 ReferenceEquals(captured, DesktopPet) ||
                 ReferenceEquals(captured, ControlPanelDragHandle) ||
                 ReferenceEquals(captured, RecycleBinWidgetDragHandle) ||
@@ -288,8 +291,19 @@ namespace DesktopOrganizer
             return false;
         }
 
+        private void ResetIconDragState()
+        {
+            EndPushPreviewSession();
+            _draggedElement = null;
+            _groupedIconDragSourceGroup = null;
+            _dragOriginalPosition = null;
+            _dragAllowsLayoutMove = false;
+            ClearPendingIconDrag();
+        }
+
         private void ResetAllInteractionState(bool restoreDraggedVisual)
         {
+            CancelGroupResize();
             CompleteDesktopPetDrag(commit: !restoreDraggedVisual);
             UIElement? draggedElement = _draggedElement;
             GroupInfo? draggedGroup = _draggedGroup;
@@ -349,30 +363,14 @@ namespace DesktopOrganizer
             {
                 if (draggedWasGroup && draggedGroup != null)
                 {
-                    draggedGroup.X = _groupDragStartPosition.X;
-                    draggedGroup.Y = _groupDragStartPosition.Y;
+                    // 只恢复视觉。拖动预览没有改动模型，期间可能已有其他操作移动分组。
                     Canvas.SetLeft(draggedElement, draggedGroup.X);
                     Canvas.SetTop(draggedElement, draggedGroup.Y);
                     Panel.SetZIndex(draggedElement, 100);
                 }
-                else if (draggedElement is FrameworkElement iconElement &&
-                         iconElement.Tag is IconTag iconTag)
+                else if (!groupedIconWasDetached && draggedElement is FrameworkElement { Tag: IconTag })
                 {
-                    if (_pushPreviewOriginalPositions != null &&
-                        _pushPreviewOriginalPositions.TryGetValue(
-                            iconTag.DisplayName,
-                            out IconPosition? originalPosition))
-                    {
-                        Canvas.SetLeft(iconElement, originalPosition.X);
-                        Canvas.SetTop(iconElement, originalPosition.Y);
-                        Panel.SetZIndex(iconElement, 200);
-                    }
-                    else if (_dragOriginalPosition != null && !groupedIconWasDetached)
-                    {
-                        Canvas.SetLeft(iconElement, _dragOriginalPosition.X);
-                        Canvas.SetTop(iconElement, _dragOriginalPosition.Y);
-                        Panel.SetZIndex(iconElement, 200);
-                    }
+                    RestoreFreeIconToDragOrigin(draggedElement);
                 }
             }
 
@@ -380,17 +378,8 @@ namespace DesktopOrganizer
             ClearGroupDropPreview();
             ClearRecycleBinDropPreview();
             CancelPushPreview(restoreVisuals: restoreDraggedVisual);
-            EndPushPreviewSession();
-            _draggedElement = null;
-            _draggedGroup = null;
-            _draggedIsGroup = false;
-            _groupDragCaptureElement = null;
-            _groupDragMoved = false;
-            _groupDragLastCanvasPoint = null;
-            _groupedIconDragSourceGroup = null;
-            _dragOriginalPosition = null;
-            _dragAllowsLayoutMove = false;
-            ClearPendingIconDrag();
+            ResetGroupDragState();
+            ResetIconDragState();
             _isControlPanelDragging = false;
             _controlPanelDragMoved = false;
             _isRecycleBinWidgetDragging = false;

@@ -250,8 +250,9 @@ public sealed partial class LightDesktopLayoutTests
         f.Layout.IsEditMode = true;
         var thumb = ((Grid)((Border)f.Visual(project)).Child).Children
             .OfType<System.Windows.Controls.Primitives.Thumb>().Single();
-        f.Invoke("ResizeThumb_DragDelta", thumb,
-            new System.Windows.Controls.Primitives.DragDeltaEventArgs(30, 0));
+        thumb.RaiseEvent(new System.Windows.Controls.Primitives.DragStartedEventArgs(0, 0));
+        thumb.RaiseEvent(new System.Windows.Controls.Primitives.DragDeltaEventArgs(30, 0));
+        thumb.RaiseEvent(new System.Windows.Controls.Primitives.DragCompletedEventArgs(30, 0, false));
         f.Measure();
         Assert.IsTrue(((Border)f.Visual(project)).CornerRadius.BottomLeft > 0);
 
@@ -278,6 +279,7 @@ public sealed partial class LightDesktopLayoutTests
         string movedName, double changeX, double changeY, bool detached)
     {
         using var f = new Fixture();
+        f.Layout.IsEditMode = true;
         GroupInfo moved = f.Group(movedName);
         GroupInfo[] remaining = f.Layout.Groups
             .Where(group => group.DesktopRole == DesktopZoneRole.Other && group != moved)
@@ -467,7 +469,7 @@ public sealed partial class LightDesktopLayoutTests
         Assert.IsTrue(hint.IsVisible);
         Assert.IsFalse(hint.IsHitTestVisible, "空状态不能截获拖放。");
         Point target = hint.TranslatePoint(new Point(hint.ActualWidth / 2, hint.ActualHeight / 2), f.Window.IconCanvas);
-        f.Invoke("UpdateGroupDropPreview", target, new Border());
+        f.Invoke("UpdateCanvasDropTargets", target, new Border());
         Assert.AreSame(group, f.Field<GroupInfo>("_activeGroupDropTarget"));
         f.AddItem(group, "新增项目.txt"); f.Invoke("RebuildDesktopIcons"); f.Measure();
         Assert.IsTrue(f.Visual(group).IsVisible);
@@ -497,10 +499,9 @@ public sealed partial class LightDesktopLayoutTests
         Assert.AreEqual(450, Panel.GetZIndex(drawer));
         Assert.AreSame(drawer, f.Field<Dictionary<string, FrameworkElement>>("_groupDropTargets")[documents.Id]);
         Assert.IsTrue(drawer.IsVisible);
-        f.Invoke("UpdateGroupDropPreview", point, dragged);
+        f.Invoke("UpdateCanvasDropTargets", point, dragged);
         Assert.AreSame(documents, f.Field<GroupInfo>("_activeGroupDropTarget"),
             $"point={point}, drawer={Canvas.GetLeft(drawer)},{Canvas.GetTop(drawer)} {drawer.ActualWidth}x{drawer.ActualHeight}, selected={f.Field<GroupInfo>("_activeGroupDropTarget").Name}");
-        f.Invoke("UpdatePhysicalFolderDropPreview", point, dragged);
         Assert.IsNull(f.Field<string?>("_activePhysicalFolderDropPath"));
         Assert.AreSame(documents, f.Field<GroupInfo>("_activeGroupDropTarget"));
     }
@@ -682,9 +683,9 @@ public sealed partial class LightDesktopLayoutTests
         Assert.IsTrue((bool)f.Invoke("IsPointInsideClippedAncestors", last, center)!);
         Border hidden = f.Field<Dictionary<string, Border>>("_lightDesktopEntries")[first.Id];
         Point hiddenCenter = hidden.TranslatePoint(new Point(40, 16), f.Window.IconCanvas);
-        f.Invoke("UpdateGroupDropPreview", hiddenCenter, new Border());
+        f.Invoke("UpdateCanvasDropTargets", hiddenCenter, new Border());
         Assert.AreNotSame(first, f.Field<GroupInfo?>("_activeGroupDropTarget"));
-        f.Invoke("UpdateGroupDropPreview", center, new Border());
+        f.Invoke("UpdateCanvasDropTargets", center, new Border());
         Assert.AreSame(f.Group("自定义19"), f.Field<GroupInfo?>("_activeGroupDropTarget"));
         double offset = scroll.VerticalOffset;
         f.Invoke("RebuildDesktopIcons"); f.Measure();
@@ -772,6 +773,7 @@ public sealed partial class LightDesktopLayoutTests
     public void OrdinaryGroup_DragIntoOtherCategories_ChangesMembershipOnlyOnCommit(bool commit)
     {
         using var f = new Fixture();
+        f.Layout.IsEditMode = true;
         f.Invoke("AddManualGroup", "待归入"); f.Measure();
         GroupInfo moved = f.Group("待归入");
         Point start = new(moved.X, moved.Y);

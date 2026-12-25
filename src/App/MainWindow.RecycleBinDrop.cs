@@ -72,17 +72,6 @@ namespace DesktopOrganizer
             _isRecycleBinDropTarget = false;
         }
 
-        private bool TryCompleteRecycleBinIconDrop(
-            Point canvasPoint, FrameworkElement dragged, Action<string, string>? recycle = null)
-        {
-            if (!UpdateRecycleBinDropPreview(canvasPoint, dragged))
-            {
-                return false;
-            }
-            CompleteRecycleBinIconDrop(dragged, recycle);
-            return true;
-        }
-
         private void CompleteRecycleBinIconDrop(
             FrameworkElement dragged, Action<string, string>? recycle = null)
         {

@@ -101,28 +101,7 @@ namespace DesktopOrganizer
                 return;
             }
 
-            Point canvasPosition = e.GetPosition(IconCanvas);
-            double left = canvasPosition.X - _dragStartOffset.X;
-            double top = canvasPosition.Y - _dragStartOffset.Y;
-            ClampIconCoordinates(ref left, ref top);
-            Canvas.SetLeft(element, left);
-            Canvas.SetTop(element, top);
-            if (UpdateRecycleBinDropPreview(canvasPosition, element))
-            {
-                e.Handled = true;
-                return;
-            }
-            if (IsPointOverFolderPortal(canvasPosition) ||
-                IntersectsFolderPortal(new Rect(left, top, IconCellWidth, IconCellHeight)))
-            {
-                ClearPhysicalFolderDropPreview();
-                ClearGroupDropPreview();
-                StatusText.Text = "真实文件夹入口为只读，不接收拖放";
-                e.Handled = true;
-                return;
-            }
-            UpdateGroupDropPreview(canvasPosition, element);
-            UpdatePhysicalFolderDropPreview(canvasPosition, element);
+            UpdateIconDropPreview(element, e.GetPosition(IconCanvas));
             e.Handled = true;
         }
 
@@ -178,13 +157,7 @@ namespace DesktopOrganizer
             _dragOriginalPosition = null;
             if (!Mouse.Capture(element, CaptureMode.Element))
             {
-                ClearPhysicalFolderDropPreview();
-                ClearGroupDropPreview();
-                _draggedElement = null;
-                _groupedIconDragSourceGroup = null;
-                _dragOriginalPosition = null;
-                _dragAllowsLayoutMove = false;
-                RebuildDesktopIcons();
+                ResetAllInteractionState(restoreDraggedVisual: true);
                 return false;
             }
 
@@ -219,28 +192,6 @@ namespace DesktopOrganizer
             {
                 Icon_MouseLeftButtonUp(sender, e);
             }
-        }
-
-        private void GroupedIcon_LostMouseCapture(object sender, MouseEventArgs e)
-        {
-            if (_isCompletingIconDrop ||
-                _draggedElement == null ||
-                !ReferenceEquals(sender, _draggedElement) ||
-                _groupedIconDragSourceGroup == null)
-            {
-                return;
-            }
-
-            ClearPhysicalFolderDropPreview();
-            ClearGroupDropPreview();
-            ClearRecycleBinDropPreview();
-            _draggedElement = null;
-            _groupedIconDragSourceGroup = null;
-            _dragOriginalPosition = null;
-            _dragAllowsLayoutMove = false;
-            ClearPendingIconDrag();
-            RebuildDesktopIcons();
-            StatusText.Text = "拖动已取消，图标已回到原分类";
         }
 
         private void RemoveFromGroup(GroupInfo group, string name)
@@ -344,19 +295,7 @@ namespace DesktopOrganizer
                 return;
             }
 
-            string itemType = isDirectory ? "文件夹" : "文件";
-            MessageBoxResult result = MessageBox.Show(
-                $"确定把这个{itemType}移到 Windows 回收站吗？\n\n{displayName}\n{fullPath}\n\n这会删除真实桌面项目，但通常可以从回收站恢复。",
-                "删除到回收站",
-                MessageBoxButton.YesNo,
-                MessageBoxImage.Warning,
-                MessageBoxResult.No);
-            if (result != MessageBoxResult.Yes)
-            {
-                return;
-            }
-
-            QueueRecycleOperation([new RecycleRequest(displayName, fullPath, expectedIdentity)]);
+            ConfirmSingleRecycle(new RecycleRequest(displayName, fullPath, expectedIdentity), isDirectory, MessageBox.Show);
         }
 
         private void OpenItem(object sender)

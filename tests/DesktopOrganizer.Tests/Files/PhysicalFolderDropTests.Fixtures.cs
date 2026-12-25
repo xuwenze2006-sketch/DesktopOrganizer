@@ -49,6 +49,7 @@ public sealed partial class PhysicalFolderDropTests
             _previousSynchronizationContext = SynchronizationContext.Current;
             SynchronizationContext.SetSynchronizationContext(new DispatcherSynchronizationContext(Window.Dispatcher));
             Set("_desktopSnapshotInitialized", true);
+            Set("_desktopPaths", Field<DesktopPathResolver>("_desktopPathResolver").Refresh());
             Set("_isSafeModeActive", true);
             Set("_desktopGeometry", new DesktopGeometry([new DesktopMonitorRegion { DeviceName = "test", Bounds = new Rect(0, 0, 1200, 800), WorkArea = new Rect(0, 0, 1200, 800), IsPrimary = true }]));
             Set("_layoutFilePath", LayoutPath);
@@ -379,11 +380,8 @@ public sealed partial class PhysicalFolderDropTests
 
         public void Preview(Point point)
         {
-            foreach (string method in new[] { "UpdateGroupDropPreview", "UpdatePhysicalFolderDropPreview" })
-            {
-                typeof(MainWindow).GetMethod(method, BindingFlags.Instance | BindingFlags.NonPublic)!
-                    .Invoke(_window, [point, Source]);
-            }
+            typeof(MainWindow).GetMethod("UpdateCanvasDropTargets", BindingFlags.Instance | BindingFlags.NonPublic)!
+                .Invoke(_window, [point, Source]);
         }
 
         public void AssertFolderSelected()

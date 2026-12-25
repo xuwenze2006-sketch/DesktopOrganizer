@@ -355,13 +355,6 @@ namespace DesktopOrganizer
             StopGroupPeek();
         }
 
-        private bool IsCoveredByLightDesktopDrawer(FrameworkElement visual, Point canvasPoint) =>
-            _lightDesktopDrawerId is string id &&
-            _groupPeekVisuals.TryGetValue(id, out GroupPeekVisualRegistration? registration) &&
-            registration.Container.IsVisible &&
-            TryGetElementBoundsOnCanvas(registration.Container, out Rect bounds) && bounds.Contains(canvasPoint) &&
-            !IsDescendantOf(visual, registration.Container);
-
         private void DismissLightDesktopDrawerFromNativePointer(IntPtr clickedWindow)
         {
             if (_lightDesktopDrawerId is not string id || clickedWindow == _hwndSource?.Handle ||

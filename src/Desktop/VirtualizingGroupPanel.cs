@@ -67,6 +67,16 @@ namespace DesktopOrganizer
         /// <summary>完整项目快照的数量，包含拖动期间暂时取出的项目。</summary>
         public int ItemCount => _items.Count;
 
+        // 预览时可见行数可能增大，原滚动位置暂时超出范围。等恢复尺寸后的 Measure 再钳制。
+        internal void RestoreScrollAfterResize(double offset)
+        {
+            if (_retired || _verticalOffset == offset) return;
+            StopWheelScroll();
+            _verticalOffset = offset;
+            InvalidateMeasure();
+            ScrollOwner?.InvalidateScrollInfo();
+        }
+
         /// <summary>缩放期间就地更新网格，保留已实现控件与滚动位置。</summary>
         public void UpdateLayoutMetrics(int columnCount, double slotWidth)
         {
