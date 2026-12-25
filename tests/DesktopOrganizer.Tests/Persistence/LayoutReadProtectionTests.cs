@@ -1,6 +1,7 @@
 using Microsoft.VisualStudio.TestTools.UnitTesting;
 using System.IO;
 using System.Reflection;
+using System.Windows.Controls;
 using System.Windows.Threading;
 
 namespace DesktopOrganizer.Tests;
@@ -8,6 +9,70 @@ namespace DesktopOrganizer.Tests;
 [TestClass]
 public sealed class LayoutReadProtectionTests
 {
+    private const string FutureLayout = """{"Version":20,"SaveGeneration":7,"FreeIcons":{},"Extra":"保留"}""";
+    private const string FutureWorkspace = """{"Version":19,"SaveGeneration":7,"FreeIcons":{},"Workspaces":[{"Layout":{"Version":4,"Extra":"保留"}}]}""";
+    private const string CurrentLayout = """{"Version":19,"SaveGeneration":8,"FreeIcons":{},"SnapToGrid":false}""";
+
+    [STATestMethod]
+    [DataRow(FutureLayout, null)]
+    [DataRow(FutureWorkspace, null)]
+    [DataRow(FutureLayout, CurrentLayout)]
+    [DataRow(FutureWorkspace, CurrentLayout)]
+    [DataRow(CurrentLayout, FutureLayout)]
+    [DataRow(CurrentLayout, FutureWorkspace)]
+    [DataRow(null, FutureLayout)]
+    [DataRow(null, FutureWorkspace)]
+    [DataRow(CurrentLayout, """{"version":20,"SaveGeneration":9,"FreeIcons":[]}""")]
+    [DataRow("""{"Version":20,"UnknownSchema":true}""", CurrentLayout)]
+    [DataRow("""{"Version":19,"FreeIcons":{},"workspaces":[{"layout":{"version":4,"Groups":{}}}]}""", CurrentLayout)]
+    [DataRow("""{"Version":20,"version":19,"FreeIcons":{}}""", null)]
+    public void NewerLayoutFormat_PreservesBothFilesThroughLoadSaveAndExit(string? main, string? pending)
+    {
+        using var f = new Fixture();
+        if (main != null) File.WriteAllText(f.LayoutPath, main);
+        if (pending != null) File.WriteAllText(f.PendingPath, pending);
+
+        f.Invoke("LoadLayout");
+        Assert.IsTrue(f.Field<bool>("_layoutWriteProtected"));
+        StringAssert.Contains(f.Window.StatusText.Text, "新版");
+        if (main == CurrentLayout)
+            Assert.IsFalse(f.Field<AppLayoutData>("_appLayout").SnapToGrid, "主布局兼容时应只读加载原来的设置。");
+        f.Invoke("SaveLayout");
+        f.Invoke("QueueLayoutWrite");
+        f.Set("_isClosing", true);
+        f.Invoke("SaveLayoutNow");
+
+        Assert.AreEqual(0, f.BackgroundWrites);
+        Assert.AreEqual(main, File.Exists(f.LayoutPath) ? File.ReadAllText(f.LayoutPath) : null);
+        Assert.AreEqual(pending, File.Exists(f.PendingPath) ? File.ReadAllText(f.PendingPath) : null);
+        Assert.IsEmpty(Directory.GetFiles(f.Root, "layout.corrupt-*"));
+        Assert.IsEmpty(Directory.GetFiles(f.Root, "*.invalid*"));
+    }
+
+    [STATestMethod]
+    public void LockedPendingLayout_DoesNotAdvanceMainGenerationOrLoseProtectionHintAfterRefresh()
+    {
+        using var f = new Fixture();
+        const string pending = """{"Version":19,"SaveGeneration":9,"FreeIcons":{}}""";
+        File.WriteAllText(f.LayoutPath, CurrentLayout);
+        File.WriteAllText(f.PendingPath, pending);
+        using (File.Open(f.PendingPath, FileMode.Open, FileAccess.ReadWrite, FileShare.None))
+            f.Invoke("LoadLayout");
+
+        f.Invoke("SaveLayout");
+        f.Set("_isClosing", true);
+        f.Invoke("SaveLayoutNow");
+        Assert.AreEqual(CurrentLayout, File.ReadAllText(f.LayoutPath));
+        Assert.AreEqual(pending, File.ReadAllText(f.PendingPath));
+        f.Invoke("SetStatusDetails", "概况内容", "桌面概况");
+        var details = (StackPanel)((ToolTip)f.Window.StatusText.ToolTip).Content;
+        string text = string.Join("\n", details.Children.OfType<TextBlock>().Select(item => item.Text));
+        StringAssert.Contains(text, "不会保存");
+        StringAssert.Contains(text, "概况内容");
+        Assert.AreEqual(PendingExitLayoutRecoveryState.Promoted,
+            PendingExitLayoutRecovery.ReadAndPromote(f.PendingPath, f.LayoutPath).State);
+    }
+
     [STATestMethod]
     public void LegacyLayout_WithFreeIconsNamedItem_LoadsWithoutCorruptBackup()
     {
@@ -223,7 +288,7 @@ public sealed class LayoutReadProtectionTests
         }
         public T Field<T>(string name) => (T)typeof(MainWindow).GetField(name, Flags)!.GetValue(Window)!;
         public void Set(string name, object value) => typeof(MainWindow).GetField(name, Flags)!.SetValue(Window, value);
-        public void Invoke(string name) => typeof(MainWindow).GetMethod(name, Flags)!.Invoke(Window, null);
+        public void Invoke(string name, params object[] args) => typeof(MainWindow).GetMethod(name, Flags)!.Invoke(Window, args);
         public void Dispose()
         {
             Field<DispatcherTimer>("_layoutSaveTimer").Stop();

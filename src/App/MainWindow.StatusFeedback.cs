@@ -4,6 +4,9 @@ namespace DesktopOrganizer
     {
         private void SetStatusDetails(string text, string title = "桌面位置")
         {
+            // 刷新、切换安全模式会更新短提示，保留导致本次布局无法保存的原因。
+            if (_layoutProtectionMessage != null)
+                text = $"{_layoutProtectionMessage}\n\n{text}";
             var content = new StackPanel();
             content.Children.Add(new TextBlock
             {

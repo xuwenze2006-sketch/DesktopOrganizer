@@ -463,7 +463,7 @@ namespace DesktopOrganizer
         private void NormalizeLayout()
         {
             int loadedVersion = _appLayout.Version;
-            _appLayout.Version = 19;
+            _appLayout.Version = AppLayoutData.CurrentVersion;
             _appLayout.ProcessedUndoLayoutEntryIds = (_appLayout.ProcessedUndoLayoutEntryIds ?? new())
                 .Where(id => !string.IsNullOrWhiteSpace(id))
                 .Distinct(StringComparer.OrdinalIgnoreCase)

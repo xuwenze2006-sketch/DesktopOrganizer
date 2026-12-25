@@ -162,7 +162,7 @@ namespace DesktopOrganizer
                     changed |= RemapDesktopPet(savedGeometry, _desktopGeometry);
             }
 
-            _appLayout.Version = 19;
+            _appLayout.Version = AppLayoutData.CurrentVersion;
             CaptureCurrentDesktopTopology();
             if (serializedVersion < 16 && _appLayout.Workspaces.Count == 0)
             {
@@ -172,7 +172,7 @@ namespace DesktopOrganizer
                     DateTime.UtcNow);
                 changed = true;
             }
-            return changed || serializedVersion < 19;
+            return changed || serializedVersion < AppLayoutData.CurrentVersion;
         }
 
         private bool MigrateLegacyPrimaryWorkAreaCoordinates()

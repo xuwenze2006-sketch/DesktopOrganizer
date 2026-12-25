@@ -3,15 +3,18 @@ namespace DesktopOrganizer
 {
     public partial class MainWindow
     {
-        private static readonly JsonSerializerOptions LayoutWriteOptions = new() { WriteIndented = true };
         private volatile bool _layoutWriteProtected;
+        private string? _layoutProtectionMessage;
 
-        private void ProtectLayoutWrites(string reason)
+        private void ProtectLayoutWrites(string reason, bool newerVersion = false)
         {
             _layoutWriteProtected = true;
             _layoutDirty = true;
             _diagnostics.Log($"LAYOUT write protected: {reason}");
-            StatusText.Text = "原布局无法安全读取，本次布局变更不会保存；请关闭程序后重试";
+            _layoutProtectionMessage = newerVersion
+                ? "检测到新版布局，本次布局变更不会保存。请使用新版程序打开。"
+                : "原布局无法安全读取，本次布局变更不会保存。请关闭程序后重试。";
+            StatusText.Text = _layoutProtectionMessage;
         }
 
         private void LoadLayout()
@@ -40,8 +43,14 @@ namespace DesktopOrganizer
                 _preservePendingExitRecovery = true;
                 _diagnostics.Log("LAYOUT preserved ambiguous pending exit snapshot");
             }
-            else if ((recovery.State == PendingExitLayoutRecoveryState.Invalid ||
-                      recovery.State == PendingExitLayoutRecoveryState.Unavailable) &&
+            else if (recovery.State is PendingExitLayoutRecoveryState.NewerVersion or PendingExitLayoutRecoveryState.Unavailable)
+            {
+                // 无法安全比较版本和代次时，不能用较旧的主布局写出一个更高代次。
+                _preservePendingExitRecovery = true;
+                ProtectLayoutWrites($"layout recovery: {recovery.State}",
+                    newerVersion: recovery.State == PendingExitLayoutRecoveryState.NewerVersion);
+            }
+            else if (recovery.State == PendingExitLayoutRecoveryState.Invalid &&
                      File.Exists(_layoutExitRecoveryPath))
             {
                 _preservePendingExitRecovery = true;
@@ -116,6 +125,11 @@ namespace DesktopOrganizer
             {
                 ApplyLayoutJson(json);
             }
+            catch (NewerLayoutVersionException exception)
+            {
+                ProtectLayoutWrites(exception.Message, newerVersion: true);
+                _appLayout = new AppLayoutData();
+            }
             catch
             {
                 if (!BackupCorruptLayout())
@@ -187,18 +201,7 @@ namespace DesktopOrganizer
         private string CaptureLayoutSnapshot(bool queueWrite)
         {
             PrepareLayoutForPersistence();
-            long generation = checked(_layoutSaveGeneration + 1);
-            _appLayout.SaveGeneration = generation;
-            string json;
-            try
-            {
-                json = JsonSerializer.Serialize(_appLayout, LayoutWriteOptions);
-            }
-            catch
-            {
-                _appLayout.SaveGeneration = _layoutSaveGeneration;
-                throw;
-            }
+            (long generation, string json) = LayoutJsonSerializer.Capture(_appLayout, _layoutSaveGeneration);
 
             lock (_layoutWriteLock)
             {

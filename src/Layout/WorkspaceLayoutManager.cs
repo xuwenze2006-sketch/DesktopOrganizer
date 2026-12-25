@@ -295,7 +295,7 @@ namespace DesktopOrganizer
 
         public static WorkspaceLayoutState Capture(AppLayoutData layout) => new()
         {
-            Version = 3,
+            Version = WorkspaceLayoutState.CurrentVersion,
             ControlPanelX = layout.ControlPanelX,
             ControlPanelY = layout.ControlPanelY,
             RecycleBinWidget = Clone(layout.RecycleBinWidget),
@@ -387,7 +387,7 @@ namespace DesktopOrganizer
 
         private static void Normalize(WorkspaceLayoutState snapshot)
         {
-            snapshot.Version = 3;
+            snapshot.Version = WorkspaceLayoutState.CurrentVersion;
             snapshot.RecycleBinWidget ??= new RecycleBinWidgetLayoutInfo();
             snapshot.FreeIcons ??= new Dictionary<string, IconPosition>();
             snapshot.Groups ??= new List<GroupInfo>();

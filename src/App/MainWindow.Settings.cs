@@ -582,19 +582,22 @@ namespace DesktopOrganizer
                 : "智能布局可使用整个桌面工作区";
         }
 
-        private void ScheduleControlPanelAutoCollapse()
-        {
-            _controlPanelAutoCollapseTimer.Stop();
-            if (_appLayout.AutoCollapseControlPanel &&
+        private bool CanAutoCollapseControlPanel() =>
+                _appLayout.AutoCollapseControlPanel &&
                 !_isEditingFocusDuration &&
                 !_focusTimerDisposed &&
                 !_isChoosingFocusSound &&
-                FocusSettingsExpander.IsExpanded != true &&
+                !FocusSettingsExpander.IsExpanded &&
                 !FocusTimerCard.IsKeyboardFocusWithin &&
                 _commandsExpanded &&
                 ControlPanel.Visibility == Visibility.Visible &&
                 !ControlPanel.IsMouseOver &&
-                !_isControlPanelDragging)
+                !_isControlPanelDragging;
+
+        private void ScheduleControlPanelAutoCollapse()
+        {
+            _controlPanelAutoCollapseTimer.Stop();
+            if (CanAutoCollapseControlPanel())
             {
                 _controlPanelAutoCollapseTimer.Start();
             }
@@ -603,16 +606,7 @@ namespace DesktopOrganizer
         private void ControlPanelAutoCollapseTimer_Tick(object? sender, EventArgs e)
         {
             _controlPanelAutoCollapseTimer.Stop();
-            if (_appLayout.AutoCollapseControlPanel &&
-                !_isEditingFocusDuration &&
-                !_focusTimerDisposed &&
-                !_isChoosingFocusSound &&
-                FocusSettingsExpander.IsExpanded != true &&
-                !FocusTimerCard.IsKeyboardFocusWithin &&
-                _commandsExpanded &&
-                ControlPanel.Visibility == Visibility.Visible &&
-                !ControlPanel.IsMouseOver &&
-                !_isControlPanelDragging)
+            if (CanAutoCollapseControlPanel())
             {
                 SetCommandsExpanded(false);
                 StatusText.Text = "命令面板已自动收起";

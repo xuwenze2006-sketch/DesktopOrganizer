@@ -7,6 +7,18 @@ namespace DesktopOrganizer.Tests;
 public sealed class LegacyLayoutMigrationTests
 {
     [TestMethod]
+    [DataRow("""{"version":19,"freeIcons":{},"snapToGrid":false}""", 19)]
+    [DataRow("""{"version":19,"FreeIcons":{},"SnapToGrid":false}""", 19)]
+    [DataRow("""{"FreeIcons":{},"SnapToGrid":false}""", 0)]
+    public void LayoutHeader_MatchesCaseInsensitiveSettingsAndPreservesMissingVersion(string json, int version)
+    {
+        var loaded = LayoutJsonSerializer.Deserialize(json);
+        Assert.AreEqual(version, loaded.SerializedVersion);
+        Assert.AreEqual(version, loaded.Layout.Version);
+        Assert.IsFalse(loaded.Layout.SnapToGrid);
+    }
+
+    [TestMethod]
     [DataRow("null")]
     [DataRow("[]")]
     [DataRow("1")]

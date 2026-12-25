@@ -119,7 +119,8 @@ namespace DesktopOrganizer
     /// </summary>
     internal sealed class WorkspaceLayoutState
     {
-        public int Version { get; set; } = 3;
+        public const int CurrentVersion = 3;
+        public int Version { get; set; } = CurrentVersion;
         public double? ControlPanelX { get; set; }
         public double? ControlPanelY { get; set; }
         public RecycleBinWidgetLayoutInfo RecycleBinWidget { get; set; } = new();
@@ -157,7 +158,8 @@ namespace DesktopOrganizer
     /// <summary>布局持久化根对象。</summary>
     internal sealed class AppLayoutData
     {
-        public int Version { get; set; } = 19;
+        public const int CurrentVersion = 19;
+        public int Version { get; set; } = CurrentVersion;
         public long SaveGeneration { get; set; }
 
         /// <summary>已回填或因身份替换而跳过的撤销条目；与布局同一快照保存，防止崩溃后重复回填。</summary>

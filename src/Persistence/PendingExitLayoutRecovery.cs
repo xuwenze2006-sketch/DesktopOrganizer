@@ -8,6 +8,7 @@ namespace DesktopOrganizer
         Invalid,
         Superseded,
         Conflict,
+        NewerVersion,
         Unavailable
     }
 
@@ -76,6 +77,10 @@ namespace DesktopOrganizer
             {
                 pendingLayout = LayoutJsonSerializer.Deserialize(recoveryJson);
             }
+            catch (NewerLayoutVersionException)
+            {
+                return new(PendingExitLayoutRecoveryState.NewerVersion, null, capturedIdentity);
+            }
             catch (JsonException exception)
             {
                 Debug.WriteLine($"Pending exit layout is invalid: {exception}");
@@ -107,6 +112,10 @@ namespace DesktopOrganizer
                 try
                 {
                     mainLayout = LayoutJsonSerializer.Deserialize(mainJson);
+                }
+                catch (NewerLayoutVersionException)
+                {
+                    return new(PendingExitLayoutRecoveryState.NewerVersion, null, capturedIdentity);
                 }
                 catch (JsonException exception)
                 {
