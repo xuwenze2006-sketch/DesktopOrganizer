@@ -191,7 +191,7 @@ function checkWave() {
   const {rightHand: hand, rightLowerArm: forearm, rightUpperArm: shoulder} = bones;
   const start = point(bones.hips);
   let previous = point(hand,-.115), velocity = new T.Vector3();
-  const turns = [];
+  const turns = [], extremes = [];
   for (let i=1; i<=480; i++) {
     motion.advance(1/120);
     const tip = point(hand,-.115), v = tip.clone().sub(previous).multiplyScalar(120);
@@ -204,13 +204,20 @@ function checkWave() {
       // Inverse of the back-of-hand direction in hands.py, right wrist.
       const normal = new T.Vector3(1,0,0).applyEuler(new T.Euler(-.055,.51,0));
       normal.applyQuaternion(hand.getWorldQuaternion(new T.Quaternion()));
-      assert(normal.z > .90 && tip.y > 1.27, "Palm turned away or hand dropped");
-      if (v.x*velocity.x < 0) turns.push(i);
+      assert(normal.z > .98 && tip.y > 1.27, "Palm turned away or hand dropped");
+      if (v.x*velocity.x < 0) {
+        turns.push(i);
+        extremes.push(previous.clone());
+      }
     }
     previous = tip;
     velocity = v;
   }
-  assert(turns.length >= 4);
+  assert.equal(turns.length,4);
+  const wide = extremes[0].x-extremes[1].x, small = extremes[2].x-extremes[3].x;
+  assert(wide > .075 && small > .045 && small < wide*.85);
+  assert(extremes[0].y-extremes[1].y > .025, "Hand should trace a shallow arc");
+  assert(Math.abs(extremes[0].z-extremes[1].z) < .025, "Fingers should sweep across, not into the screen");
   for (let i=2; i<turns.length; i++) {
     const frequency = 120/(turns[i]-turns[i-2]);
     assert(frequency > 1 && frequency < 2, "Uneven waving rhythm");

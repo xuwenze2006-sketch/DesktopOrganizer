@@ -37,6 +37,31 @@
     return {read, set, reset(value) { keys.length = 0; base = value; }};
   }
 
+  // Targets for one two-beat phrase. Times are in seconds from the
+  // start of the forearm sweep. The wrist turns around the palm normal
+  // rather than tipping the fingers towards and away from the viewer.
+  const greeting = [
+    // Angles in radians. Fingers is the fraction of curl restored.
+    {time:0,    arm: .115, wrist: .26, shoulder:-.046, fingers:.03, chin:-.028},
+    {time:.34,  arm:-.131, wrist:-.28, shoulder: .038, fingers:.00, chin: .048},
+    {time:.74,  arm: .088, wrist: .21, shoulder:-.021, fingers:.12, chin: .031},
+    {time:1.12, arm:-.082, wrist:-.18, shoulder: .016, fingers:.05, chin: .004},
+  ];
+  function sweep(at, column) {
+    // Overlap neighbouring transitions to carry momentum through each
+    // turn. Sample the previous beat across the seam on a repeated wave.
+    const cycle = 1.54, blend = .51;
+    const t = (at%cycle+cycle)%cycle;
+    let value = greeting.at(-2)[column], last = value;
+    for (let i=-1; i<greeting.length; i++) {
+      const target = greeting.at(i);
+      const start = target.time - (i < 0 ? cycle : 0);
+      value += (target[column]-last)*ease(t,start,start+blend);
+      last = target[column];
+    }
+    return value;
+  }
+
   // Both ankles are fixed. Turning the legs around an axis parallel to
   // the difference of their ankle-to-hip vectors moves both hips by the
   // same displacement without stretching either knee. Undo it at the shoes.
@@ -105,11 +130,14 @@
     const flexMesh = secondaryMotion(vrm.scene);
     const axis = wrist.position.clone().normalize();
     const twist = new T.Quaternion();
+    // Bind-space right palm direction from the wrist in source/hands.py.
+    const palmAxis = new T.Vector3(1,0,0).applyEuler(new T.Euler(-.055,.51,0));
+    const chinDelay = .106, hairDelay = .135;
     const tilt = channel(.43);
     const poses = Object.fromEntries(faces.map(key => [key,channel(.29)]));
     const eyes = channel(.18), vertical = channel(.19), turn = channel(.51), pitch = channel(.55);
     const focus = channel(.32), track = channel(.76);
-    let time = 0, action = "", end = 0, waveStart = -Infinity;
+    let time = 0, action = "", end = 0, waveStart = 0;
 
     function select(tilted, face, snap) {
       function change(control, value) {
@@ -147,7 +175,8 @@
     function play(name, delay = 0) {
       if (!Object.hasOwn(timings, name)) return;
       const start = time+delay;
-      if (name === "wave" && !cues.swing.read(time) && !cues.swing.read(time-.073))
+      // The last sample of this phrase is the hair following the chin.
+      if (name === "wave" && !cues.swing.read(time) && !cues.swing.read(time-chinDelay-hairDelay))
         waveStart = start;
       end = start+durations[name];
       action = name;
@@ -201,8 +230,13 @@
       const shoulderX = turn.read(time-.11)*shoulderLead;
       const shoulderY = pitch.read(time-.11)*shoulderLead;
       const neckX = turn.read(time-.05)*(1-attention.read(time-.05));
-      const nodAt = at => .141*cues.nod.read(at) + .065*cues.echo.read(at);
-      const nod = nodAt(time);
+      const beatAt = (delay, column) => {
+        const amount = cues.swing.read(time-delay);
+        return amount && amount*sweep(time-waveStart-timings.wave.swing[1]-delay, column);
+      };
+      const nodAt = delay => .141*cues.nod.read(time-delay)+.065*cues.echo.read(time-delay)
+        + beatAt(delay+chinDelay,"chin");
+      const nod = nodAt(0);
       const study = tilt.read(time)*(1-.94*greet)*(1-.56*lean);
       const transfer = weight(time);
       // A relaxed arm follows each change of support. The fingers open
@@ -223,22 +257,19 @@
 
       const lift = cues.lift.read(time), bend = cues.bend.read(time);
       const open = cues.palm.read(time), roll = cues.roll.read(time);
-      function wave(at) {
-        const amount = cues.swing.read(at);
-        if (!amount) return 0;
-        const age = at-waveStart;
-        const phase = 8.14*(age-1.02)+.46*sin(2.12*(age-1.02));
-        return amount*sin(phase)*(1-.22*ease(age,1.36,2.46));
-      }
-      const lead = wave(time), follow = wave(time-.073);
+      const lead = beatAt(0,"arm"), follow = beatAt(.073,"wrist");
+      // Let the falling hand travel out past the elbow. Keep the
+      // returning wrist loose as the shoulder settles into its rest pose.
       const settleArm = cues.lift.read(time-.17)-lift;
+      const release = settleArm*settleArm*ease(settleArm,0,.10)*.52;
       const sway = .024*balance-.012*breath+.58*weight(time-.18);
-      upper.rotation.set(-lift+.084*settleArm+.031*lean+sway+.053*right, .26*lift,
-        -.26*lift-.023*lead-.025*lean-.017*breath-.046*right, "YXZ");
-      lower.rotation.set(-1.28*bend-.039*lean-.042*settleArm-.163*right, -.025*bend, -.182*bend+.089*lead, "YXZ");
+      upper.rotation.set(-lift+beatAt(0,"shoulder")+.084*settleArm+.031*lean+sway+.053*right, .26*lift,
+        -.26*lift-.17*lead-.83*release-.025*lean-.017*breath-.046*right, "YXZ");
+      lower.rotation.set(-1.28*bend-.039*lean-.042*settleArm-.34*release-.163*right, -.025*bend, -.182*bend+lead, "YXZ");
       lower.quaternion.multiply(twist.setFromAxisAngle(axis,-.38*roll));
-      wrist.rotation.set(-.34*roll+.04*follow+.031*breath+.074*right, .46*roll+.07*follow,
-        -.65*roll+.285*follow+.027*balance+.063*right, "YXZ");
+      wrist.rotation.set(-.34*roll+.52*release+.031*breath+.074*right, .46*roll,
+        -.65*roll+.027*balance+.063*right, "YXZ");
+      wrist.quaternion.multiply(twist.setFromAxisAngle(palmAxis,-follow));
       // Keep the resting fingertips just outside the pleats as the elbow relaxes.
       other.rotation.set(-sway+.067*greet+.035*lean+.048*left, 0,
         .016*idle+.021*breath+.053*greet+.032*lean+.044*left, "YXZ");
@@ -249,7 +280,7 @@
       const sideAt = at => .033*cues.tip.read(at)+.032*cues.lean.read(at)+.039*tilt.read(at)
         -.022*turn.read(at)*(1-attention.read(at))+.39*weight(at);
       const trail = sideAt(time-.16)-sideAt(time);
-      const flick = .054*(nodAt(time-.135)-nod)+.025*(pitch.read(time-.16)*(1-attention.read(time-.16))-followY);
+      const flick = .054*(nodAt(hairDelay)-nod)+.025*(pitch.read(time-.16)*(1-attention.read(time-.16))-followY);
       flexMesh(.005*balance-.012*lean-.009*tip+.014*followX, .004*breath-.04*nod-.011*lean+flick,
         trail, flick, .53*(transfer-weight(time-.25)));
 
@@ -277,7 +308,7 @@
       face.setValue("glanceRight", eyesOpen*Math.max(0,-gaze));
       face.setValue("glanceDown", eyesOpen*Math.max(0,down));
       face.setValue("glanceUp", eyesOpen*Math.max(0,-down));
-      face.setValue("openHand", open+.21*rest*arc(beat,5.43,6.54,7.41,8.82)*(1-open));
+      face.setValue("openHand", open*(1-beatAt(.093,"fingers"))+.21*rest*arc(beat,5.43,6.54,7.41,8.82)*(1-open));
       face.update();
     }
 
