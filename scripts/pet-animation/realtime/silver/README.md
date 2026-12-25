@@ -16,7 +16,9 @@
 
 「布料模拟」默认开启。点「上身」和「挥手」观察肘部与袖口，前倾时看针织衫下摆的堆叠。点「裙摆」和「吹阵风」可单独观察裙褶回落。吹风会开启模拟并继续播放，不会中断手上的动作。随时暂停并切换「布料模拟」，可在同一姿势下对照原有形变和模拟效果。网址加 `?frame=skirt&gust=1&t=.82` 可定格检查，`?cloth=0` 以关闭状态打开。
 
-`cloth.js` 在原有形变之上用 400 个质点模拟两袖、针织衫下部和裙摆。每秒计算 120 步，重力、骨骼运动和短时风力驱动质点，沿布面和斜向的距离约束限制伸缩。袖口、肩部和裙腰固定，内衬随外层一起弯折。用活动的腿部轮廓与布料可动范围近似防穿模，尚未计算布料自碰撞或逐面碰撞。运行时根据形变更新光照方向，近看可见针织纹和斜纹。模拟和织纹由展示台提供，不随 VRM 导出。
+`cloth.js` 在原有形变之上用 400 个质点模拟两袖、针织衫下部和裙摆。每秒计算 120 步，重力、骨骼运动和短时风力驱动质点，沿布面和斜向的距离约束限制伸缩。袖口、肩部和裙腰固定，腿部轮廓随动作更新。运行时根据形变更新光照方向，近看可见针织纹和斜纹。模拟和织纹由展示台提供，不随 VRM 导出。
+
+布料自碰撞随模拟一起开启。抬臂时肘窝两侧互相挤压，袖子贴近身体时会让开针织衫。针织衫的翻边能沿裙腰滑动，压到裙腰时向外撑开。16 道裙褶分别随下摆的运动开合，在折回处用褶面到对侧折边的有向距离限制挤压，回落时保留褶深。碰撞只在这些容易接触的部位采样，不覆盖任意三角面之间的碰撞。
 
 ## 模型源文件
 
@@ -36,6 +38,8 @@ python -B scripts/pet-animation/realtime/silver/source/verify.py
 node scripts/pet-animation/realtime/silver/source/verify-motion.cjs
 node scripts/pet-animation/realtime/silver/source/verify-fluidity.cjs
 node scripts/pet-animation/realtime/silver/source/verify-cloth.cjs
+# 在挥手中途切到倾听并连续吹风，检查袖料、衣摆、裙褶的间隙和网格拉伸。
+node scripts/pet-animation/realtime/silver/source/verify-contact.cjs
 New-Item -ItemType Directory -Force artifacts/silver-review
 python -B scripts/pet-animation/realtime/silver/source/build.py artifacts/silver-review/silver.vrm
 ```

@@ -8,13 +8,198 @@
     sleeve: {cols:72, rows:89, around:8, rings:[7,16,23,29,35,40,46,52,59,65],
       mobility:[0,.6,1,.88,.52,.20,.50,.76,.47,0], stiffness:27, drag:14, reach:.008},
     knit: {cols:144, rows:73, around:16, rings:[0,11,17,24,30,34,38,42],
-      mobility:[.65,.77,.95,1,.85,.54,.19,0], stiffness:21, drag:11, reach:.008},
+      mobility:[1,.77,.95,1,.85,.54,.19,0], stiffness:21, drag:11, reach:.008},
     skirt: {cols:224, rows:23, around:16, rings:[4,11,12,13,14,15,16],
       mobility:[1,.91,.75,.54,.30,.11,0], stiffness:12, drag:7, reach:.023}
   };
   const clamp = (x, lo, hi) => Math.max(lo,Math.min(hi,x));
   const tau = 2*Math.PI;
   const thread = [-.5,-.29,-.12,-.032,-.014,.014,.032,.12,.29];
+
+  // Non-neighbouring patches that can meet in the supported poses. Work in
+  // the same skinned frame for both arms and the torso. These are effective
+  // radii of the curved patches between samples, not the yarn thickness.
+  function contacts(T, pieces) {
+    const knit = pieces.find(p => p.cut === patterns.knit);
+    const skirt = pieces.find(p => p.cut === patterns.skirt);
+    const pairs = [], ribs = [], axis = new T.Vector3();
+    function pair(a,b,gap,mobility=1) {
+      const share = a.m/(a.m+b.m*mobility);
+      pairs.push({a,b,gap,share});
+    }
+    for (const {cut,at,particles} of pieces) {
+      if (cut !== patterns.sleeve) continue;
+      for (let j=0; j<cut.around; j++) {
+        // Opposite banks of the elbow crease, including oblique folds.
+        for (let k=j-1; k<=j+1; k++) {
+          pair(at(4,j),at(6,k),.0235);
+          pair(at(3,j),at(7,k),.042);
+        }
+      }
+      // The loose sleeve gives more than the supported torso.
+      if (knit) for (const a of particles) for (const b of knit.particles) {
+        if (a.m && a.origin.distanceToSquared(b.origin)<.075**2) pair(a,b,.011,.25);
+      }
+    }
+    if (knit) for (let j=0; j<knit.cut.around; j++) {
+      // The tucked ridge turns back tightly above the ribbed band.
+      const a=knit.at(2,j), b=knit.at(3,j);
+      ribs.push({a,b});
+      pair(a,b,.97*a.origin.distanceTo(b.origin));
+    }
+    const guard = knit && skirt && waistband(T,knit,skirt.base);
+    return () => {
+      for (let i=0; i<pairs.length; i++) {
+        const {a,b,gap,share} = pairs[i];
+        axis.subVectors(b.position,a.position);
+        const d2 = axis.lengthSq();
+        if (d2 >= gap*gap) continue;
+        const d = Math.sqrt(d2);
+        if (d < 1e-8) axis.subVectors(b.goal,a.goal);
+        axis.normalize();
+        a.position.addScaledVector(axis,(d-gap)*share);
+        b.position.addScaledVector(axis,(gap-d)*(1-share));
+      }
+      // Share contact pressure across the thin turned ridge. Limit slip
+      // relative to the tailored pose, leaving the whole band free to move.
+      for (const {a,b} of ribs) {
+        axis.subVectors(a.position,a.goal).sub(b.position).add(b.goal);
+        const d = axis.length();
+        if (d <= .0011) continue;
+        const w = .5*(1-.0011/d);
+        a.position.addScaledVector(axis,-w);
+        b.position.addScaledVector(axis,w);
+      }
+      if (guard) guard();
+    };
+  }
+
+  // The bottom of the pullover and the tucked-in skirt waist are both
+  // rigidly bound to the hips. Cache the skirt's sloping support planes
+  // there, then distribute each contact to the two enclosing hem nodes.
+  function waistband(T, knit, skirt) {
+    const {cols} = patterns.skirt;
+    const stops = [], v = new T.Vector3(), u = new T.Vector3();
+    for (let j=0; j<knit.cut.cols; j++) {
+      const p = new T.Vector3().fromBufferAttribute(knit.base,j);
+      v.fromBufferAttribute(knit.base,(j+7)%knit.cut.cols);
+      v.sub(u.fromBufferAttribute(knit.base,(j+knit.cut.cols-7)%knit.cut.cols));
+      const n = new T.Vector3(-v.z,0,v.x).normalize();
+      let gap = -Infinity, slope = 0;
+      for (let i=0; i<cols; i++) {
+        u.fromBufferAttribute(skirt,19*cols+i);
+        v.fromBufferAttribute(skirt,21*cols+i).sub(u);
+        const gradient = n.dot(v)/v.y;
+        const depth = n.dot(u.sub(p))-gradient*u.y;
+        if (depth > gap) { gap = depth; slope = gradient; }
+      }
+      n.y = -slope;
+      const s = Math.floor(j/9)+thread[j%9], t = s-Math.floor(s);
+      const a = knit.at(0,Math.floor(s)), b = knit.at(0,Math.floor(s)+1);
+      stops.push({a,b,t,n,gap:gap+.001,weight:1/(n.lengthSq()*((1-t)**2+t*t))});
+    }
+    return () => {
+      for (const {a,b,t,n,gap,weight} of stops) {
+        v.copy(n).applyMatrix3(a.basis);
+        const depth = gap-(1-t)*v.dot(u.subVectors(a.position,a.goal))
+          -t*v.dot(u.subVectors(b.position,b.goal));
+        if (depth <= 0) continue;
+        a.position.addScaledVector(v,depth*weight*(1-t));
+        b.position.addScaledVector(v,depth*weight*t);
+      }
+    };
+  }
+
+  // Each knife pleat has one extra degree of freedom. A positive opening
+  // lifts the outer lip, eases the underfold back and lets the next panel
+  // slip sideways. The lining shares the roll. The waist stays sewn shut.
+  function pleats(T, mesh, base, ids, mix) {
+    const {around,cols} = patterns.skirt;
+    const morph = mesh.geometry.morphAttributes.position;
+    const folds = [], tmp = new T.Vector3();
+    // The three very short edges at each rounded lip turn together. Slip
+    // along the bias on the longer return instead of stretching that lip.
+    const lift = [0,.36,.78,.91,.91,.91,.63,.05,-.06,-.06,-.16,-.1,.03,.01];
+    const slide = [0,-.05,-.14,-.15,-.15,-.15,.06,.38,.53,.53,.55,.52,.40,.18];
+    const taper = [0,.52,.92,1,1,1,1,1,1,1,.98,.84,.63,.39,.21,.08];
+    for (let j=0; j<around; j++) {
+      const index = (row,c) => row*cols+(14*j+c)%cols;
+      const radial = new T.Vector3().fromBufferAttribute(base,index(4,5));
+      radial.sub(tmp.fromBufferAttribute(base,index(4,2)));
+      radial.set(-radial.z,0,radial.x).normalize();
+      const shape = lift.map((h,k) => new T.Vector3(
+        h*radial.x+slide[k]*radial.z,.09*h,h*radial.z-slide[k]*radial.x));
+      // Remove extension along the two sloping edges of this particular
+      // tuck. Carry the correction into the return and ease it out.
+      for (let k=6; k<=7; k++) {
+        const d = new T.Vector3().fromBufferAttribute(base,index(4,k+3));
+        d.sub(tmp.fromBufferAttribute(base,index(4,k+2))).normalize();
+        d.multiplyScalar(-tmp.subVectors(shape[k],shape[k-1]).dot(d));
+        for (let h=k; h<13; h++) shape[h].addScaledVector(d,Math.min(1,(13-h)/4));
+      }
+      const stops = [];
+      // Point against the opposing edge in a cross-section of the fold.
+      // Freeze the closest material coordinates and normal at rest. Signed
+      // distances then detect even a point pushed right through the return.
+      for (const row of [4,11,12,13]) for (const [a,b] of [[9,5],[13,9],[9,13]]) {
+        const x = index(row,a), y = index(row,b), z = index(row,b+1);
+        const n = new T.Vector3().fromBufferAttribute(base,x);
+        const edge = new T.Vector3().fromBufferAttribute(base,z);
+        tmp.fromBufferAttribute(base,y);
+        n.sub(tmp); edge.sub(tmp);
+        const t = clamp(n.dot(edge)/edge.lengthSq(),0,1);
+        n.addScaledVector(edge,-t);
+        const slack = .16*n.length();
+        n.normalize();
+        const rate = taper[row]*(n.dot(shape[a-3])-
+          n.dot(tmp.lerpVectors(shape[b-3],shape[b-2],t)));
+        if (rate>1e-5) stops.push({x,y,z,t,n,slack,rate});
+      }
+      folds.push({j,shape,radial,stops,index,opening:0,prev:0,speed:0});
+    }
+
+    // Evaluate only the samples needed by the contact solve. Each section
+    // shares a local skin frame, so the common rigid motion cancels out.
+    function displacement(i,n,offsets) {
+      let value = 0;
+      for (let k=4*i; k<4*i+4; k++) value += mix[k]*n.dot(tmp.fromArray(offsets,ids[k]));
+      for (let k=0; k<morph.length; k++)
+        value += mesh.morphTargetInfluences[k]*n.dot(tmp.fromBufferAttribute(morph[k],i));
+      return value;
+    }
+    function step(at,offsets,dt,fresh) {
+      for (const f of folds) {
+        if (fresh) f.speed = f.opening = 0;
+        const a = at(0,f.j), b = at(0,f.j+1);
+        // Delayed pressure from the moving hem and shear between panels.
+        const load = .11*f.radial.dot(tmp.addVectors(a.local,b.local))+
+          .14*f.radial.dot(tmp.subVectors(a.local,b.local));
+        const speed = f.speed*(1-11*dt)+dt*18*18*(load-f.opening);
+        let next = f.opening+speed*dt;
+        for (const {x,y,z,n,t,slack,rate} of f.stops) {
+          const clearance = slack+displacement(x,n,offsets)-
+            (1-t)*displacement(y,n,offsets)-t*displacement(z,n,offsets);
+          next = Math.max(next,-clearance/rate);
+        }
+        f.prev = f.opening;
+        f.opening = clamp(next,-.0014,.0024);
+        f.speed = (f.opening-f.prev)/dt;
+      }
+    }
+    function write(vertices,fraction) {
+      for (const f of folds) {
+        const opening = f.prev+(f.opening-f.prev)*fraction;
+        for (let r=0; r<taper.length; r++) {
+          const w = taper[r]*opening;
+          for (let k=0; k<f.shape.length; k++) {
+            const i = 3*f.index(r,k+3), v = f.shape[k];
+            vertices[i] += v.x*w; vertices[i+1] += v.y*w; vertices[i+2] += v.z*w;
+          }
+        }
+      }
+    }
+    return {step,write};
+  }
 
   // Only triangles incident on a moving vertex can change its normal.
   // Accumulate area-weighted normals in flat buffers, including the
@@ -97,11 +282,12 @@
     }
 
     const ids = Uint16Array.from(indices), mix = Float32Array.from(weights);
+    const folds = cut === patterns.skirt && pleats(T,mesh,base,ids,mix);
     const start = Uint16Array.from(source);
     const moveCap = !rings[0] || cut === patterns.skirt;
     if (moveCap) for (let i=0; i<=cols; i++) source.push(3*(rows*cols+i));
     const updateNormals = normalUpdater(geometry,source);
-    function write(offsets) {
+    function write(offsets,fraction) {
       for (let j=0; j<start.length; j++) {
         const i = j*4, dest = start[j];
         const a=ids[i], b=ids[i+1], c=ids[i+2], d=ids[i+3];
@@ -110,6 +296,7 @@
         vertices[dest+1] = original[dest+1]+offsets[a+1]*u+offsets[b+1]*v+offsets[c+1]*w+offsets[d+1]*x;
         vertices[dest+2] = original[dest+2]+offsets[a+2]*u+offsets[b+2]*v+offsets[c+2]*w+offsets[d+2]*x;
       }
+      if (folds) folds.write(vertices,fraction);
       // shell() duplicates the first loop in reverse order for its own
       // shading. Its centre follows the mean, including the inner skirt.
       if (moveCap) {
@@ -132,13 +319,13 @@
       geometry.attributes.normal.copyArray(normals.array);
       position.needsUpdate = geometry.attributes.normal.needsUpdate = true;
     }
-    return {base, write, restore};
+    return {base, write, restore, folds};
   }
 
   function cage(T, mesh, cut, dt, legs) {
     const {around,rings,cols,stiffness,drag,reach} = cut;
     const skirt = cut === patterns.skirt, knit = cut === patterns.knit;
-    const {base,write,restore} = surface(T,mesh,cut);
+    const {base,write,restore,folds} = surface(T,mesh,cut);
     const attr = mesh.geometry.attributes, morph = mesh.geometry.morphAttributes.position;
     const vector = () => new T.Vector3();
     const particles = [], constraints = [];
@@ -203,7 +390,7 @@
       }
     }
 
-    function step(age, fresh, gravity) {
+    function predict(age, fresh, gravity) {
       const {skeleton} = mesh;
       for (const [i,matrix] of joints)
         matrix.multiplyMatrices(skeleton.bones[i].matrixWorld,skeleton.boneInverses[i]);
@@ -243,21 +430,23 @@
         }
         p.position.add(p.offset).add(v);
       }
+    }
+    function stretch(pass) {
       // Length constraints are relative to the tailored pose. This lets the
       // elbow compress without pulling the sleeve off the cuff. Closing each
       // ring and adding both diagonals limits stretching and shear.
-      for (let pass=0; pass<2; pass++) {
-        for (let i=0; i<constraints.length; i++) {
-          const edge = constraints[i], {a,b} = edge;
-          if (!pass) edge.length = a.goal.distanceTo(b.goal);
-          const u=a.position, v=b.position;
-          const x=v.x-u.x, y=v.y-u.y, z=v.z-u.z;
-          const force = edge.k*(1-edge.length/Math.sqrt(x*x+y*y+z*z || 1));
-          const r = force*a.m, s = force*b.m;
-          u.x += x*r; u.y += y*r; u.z += z*r;
-          v.x -= x*s; v.y -= y*s; v.z -= z*s;
-        }
+      for (let i=0; i<constraints.length; i++) {
+        const edge = constraints[i], {a,b} = edge;
+        if (!pass) edge.length = a.goal.distanceTo(b.goal);
+        const u=a.position, v=b.position;
+        const x=v.x-u.x, y=v.y-u.y, z=v.z-u.z;
+        const force = edge.k*(1-edge.length/Math.sqrt(x*x+y*y+z*z || 1));
+        const r = force*a.m, s = force*b.m;
+        u.x += x*r; u.y += y*r; u.z += z*r;
+        v.x -= x*s; v.y -= y*s; v.z -= z*s;
       }
+    }
+    function finish(fresh) {
       for (const p of particles) {
         if (!p.m) continue;
         diff.subVectors(p.position,p.goal);
@@ -284,8 +473,9 @@
             }
           }
         }
-        diff.clampLength(0,reach*p.m);
-        p.velocity.subVectors(diff,p.offset);
+        // Keep room for the pleat lips within the same motion envelope.
+        diff.clampLength(0,(skirt ? reach-.003 : reach)*p.m);
+        if (!fresh) p.velocity.subVectors(diff,p.offset);
         p.offset.copy(diff);
         p.prev.copy(p.local);
         // Return only the residual to bind coordinates; regular GPU
@@ -293,15 +483,19 @@
         p.local.copy(diff).applyMatrix3(p.basis.invert()).clampLength(0,reach*p.m);
         if (fresh) p.prev.copy(p.local);
       }
+      if (folds) {
+        for (let i=0; i<particles.length; i++) particles[i].local.toArray(offsets,3*i);
+        folds.step(at,offsets,dt,fresh);
+      }
     }
     function draw(fraction) {
       for (let i=0; i<particles.length; i++) {
         const p = particles[i];
         temp.lerpVectors(p.prev,p.local,fraction).toArray(offsets,3*i);
       }
-      write(offsets);
+      write(offsets,fraction);
     }
-    return {step,draw,restore};
+    return {cut,at,particles,base,predict,stretch,finish,draw,restore};
   }
 
   window.StudyPet3D.createSilverCloth = function (T, scene, hz) {
@@ -319,6 +513,7 @@
       seen.add(node.geometry);
       pieces.push(cage(T,node,cut,1/hz,legs));
     });
+    const collide = contacts(T,pieces);
     const hips = scene.getObjectByName("hips");
     let fresh = true, enabled = true, gustTime = -Infinity, lastDraw = -1, elapsed = 0;
     return {
@@ -345,7 +540,12 @@
           leg.hip.setFromMatrixPosition(leg.thigh.matrixWorld);
           leg.knee.setFromMatrixPosition(leg.shin.matrixWorld);
         }
-        for (const piece of pieces) piece.step(time-gustTime,fresh,gravity);
+        for (const piece of pieces) piece.predict(time-gustTime,fresh,gravity);
+        for (let pass=0; pass<2; pass++) {
+          for (const piece of pieces) piece.stretch(pass);
+          collide();
+        }
+        for (const piece of pieces) piece.finish(fresh);
         fresh = false;
         lastDraw = -1;
       },
