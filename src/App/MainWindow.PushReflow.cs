@@ -1,9 +1,11 @@
 // 挤压排列预览与提交
-// 本文件由 v1.12 完整功能重构拆分；行为逻辑保持自 v1.11.6 不变。
 namespace DesktopOrganizer
 {
     public partial class MainWindow
     {
+        private bool _pushPreviewTemporarySource;
+        private readonly HashSet<string> _returningPushIcons = new(StringComparer.OrdinalIgnoreCase);
+
         private void BeginPushPreviewSession(FrameworkElement draggedElement)
         {
             CancelPushPreview(restoreVisuals: true);
@@ -33,6 +35,7 @@ namespace DesktopOrganizer
             // 极端情况下布局中尚无该图标（例如刷新与拖动同时发生），以当前视觉坐标补齐快照。
             if (!_pushPreviewOriginalPositions.ContainsKey(draggedName))
             {
+                _pushPreviewTemporarySource = true;
                 var current = new IconPosition
                 {
                     X = SafeCanvasCoordinate(Canvas.GetLeft(draggedElement)),
@@ -302,6 +305,13 @@ namespace DesktopOrganizer
                 FrameworkElement? visual = FindFreeIconVisual(name);
                 if (visual != null)
                 {
+                    // 切换目标时，有些图标已在返回原位，当前预览不再记录它们的位移。
+                    if (previousPreview != null && _pushPreviewOriginalPositions != null &&
+                        _pushPreviewOriginalPositions.TryGetValue(name, out var original) &&
+                        PositionsEqual(position, original))
+                    {
+                        _returningPushIcons.Add(name);
+                    }
                     MoveFreeIconVisual(visual, position, animate);
                 }
             }
@@ -309,32 +319,31 @@ namespace DesktopOrganizer
 
         private void RestorePushPreviewVisuals(bool animate = false)
         {
-            if (_pushPreviewOriginalPositions == null || _pushPreviewPositions == null)
+            if (_pushPreviewOriginalPositions == null)
             {
                 return;
             }
 
-            int movedCount = CountShiftedIcons(
-                _pushPreviewPositions,
-                _pushPreviewOriginalPositions,
-                _pushPreviewDraggedName ?? string.Empty);
-            bool shouldAnimate = animate && movedCount <= 12 && SystemParameters.ClientAreaAnimation;
-
-            foreach ((string name, IconPosition currentPreviewPosition) in _pushPreviewPositions)
+            if (_pushPreviewPositions != null)
             {
-                if (name.Equals(_pushPreviewDraggedName, StringComparison.OrdinalIgnoreCase) ||
-                    !_pushPreviewOriginalPositions.TryGetValue(name, out IconPosition? originalPosition) ||
-                    PositionsEqual(currentPreviewPosition, originalPosition))
+                foreach ((string name, IconPosition position) in _pushPreviewPositions)
                 {
-                    continue;
-                }
-
-                FrameworkElement? visual = FindFreeIconVisual(name);
-                if (visual != null)
-                {
-                    MoveFreeIconVisual(visual, originalPosition, shouldAnimate);
+                    if (!name.Equals(_pushPreviewDraggedName, StringComparison.OrdinalIgnoreCase) &&
+                        _pushPreviewOriginalPositions.TryGetValue(name, out var original) &&
+                        !PositionsEqual(position, original))
+                        _returningPushIcons.Add(name);
                 }
             }
+
+            // 退回动画可能仍在运行。松手或取消时清掉动画，并采用后台任务已更新的位置。
+            bool shouldAnimate = animate && _returningPushIcons.Count <= 12 && SystemParameters.ClientAreaAnimation;
+            foreach (string name in _returningPushIcons)
+            {
+                FrameworkElement? visual = FindFreeIconVisual(name);
+                if (visual != null && _appLayout.FreeIcons.TryGetValue(name, out var current) && current != null)
+                    MoveFreeIconVisual(visual, current, shouldAnimate);
+            }
+            if (!animate) _returningPushIcons.Clear();
         }
 
         private static bool PositionsEqual(IconPosition first, IconPosition second)
@@ -399,20 +408,26 @@ namespace DesktopOrganizer
                 return false;
             }
 
-            shiftedCount = CountShiftedIcons(
-                _pushPreviewPositions,
-                _pushPreviewOriginalPositions,
-                draggedName);
-            bool layoutChanged = _pushPreviewPositions.Any(pair =>
-                !_pushPreviewOriginalPositions.TryGetValue(
-                    pair.Key,
-                    out IconPosition? originalPosition) ||
-                originalPosition == null ||
-                !PositionsEqual(pair.Value, originalPosition));
+            // 文件任务可能在拖动中完成。只在松手时核对完整占位，避免每次移动都扫描一遍。
+            // 未落入正式网格的拖动源只存在于快照，不能将它当成被移除的普通图标。
+            var current = _appLayout.FreeIcons;
+            if (current.Count + (_pushPreviewTemporarySource ? 1 : 0) != _pushPreviewOriginalPositions.Count ||
+                (_pushPreviewTemporarySource && current.ContainsKey(draggedName)) ||
+                current.Any(pair => pair.Value == null ||
+                    !_pushPreviewOriginalPositions.TryGetValue(pair.Key, out var original) ||
+                    !PositionsEqual(pair.Value, original)))
+            {
+                CancelPushPreview(restoreVisuals: true);
+                return false;
+            }
 
+            bool layoutChanged = false;
             foreach ((string name, IconPosition position) in _pushPreviewPositions)
             {
-                _appLayout.FreeIcons[name] = ClonePosition(position);
+                if (current.TryGetValue(name, out var saved) && PositionsEqual(saved, position)) continue;
+                current[name] = ClonePosition(position);
+                layoutChanged = true;
+                if (!name.Equals(draggedName, StringComparison.OrdinalIgnoreCase)) shiftedCount++;
             }
             if (layoutChanged)
             {
@@ -462,6 +477,8 @@ namespace DesktopOrganizer
 
         private void EndPushPreviewSession()
         {
+            _pushPreviewTemporarySource = false;
+            _returningPushIcons.Clear();
             _pushPreviewOriginalPositions = null;
             _pushPreviewPositions = null;
             _pushPreviewDraggedName = null;
