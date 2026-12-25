@@ -185,14 +185,22 @@ namespace DesktopOrganizer
 
         internal ContextMenu CreateIconContextMenu(string fullPath, string displayName, GroupInfo? parentGroup,
             Func<bool>? isCurrent = null,
-            Func<string, string, MessageBoxButton, MessageBoxImage, MessageBoxResult, MessageBoxResult>? confirmRecycle = null)
+            Func<string, string, MessageBoxButton, MessageBoxImage, MessageBoxResult, MessageBoxResult>? confirmRecycle = null,
+            Func<SimpleInputDialog, bool?>? confirmTags = null,
+            Action<string, bool, bool>? openTarget = null)
         {
             bool isShellNamespace = ShellItemLocation.TryDecode(fullPath, out string shellParsingName, out _);
             var menu = DesktopContextMenuAppearance.CreateMenu();
             if (isCurrent != null) GuardMenuOwner(menu, isCurrent);
 
+            var fileMenuOwner = new object();
+            void RunAction(bool reveal)
+            {
+                if (TakeIconMenuTarget(fileMenuOwner, displayName, fullPath, single: true) is { } target)
+                    PendingIconAction = RunIconActionAsync(target, reveal, isCurrent, openTarget);
+            }
             var open = DesktopContextMenuAppearance.CreateItem("打开", "\uE8E5");
-            open.Click += (_, _) => OpenDesktopItem(fullPath);
+            open.Click += (_, _) => RunAction(reveal: false);
             menu.Items.Add(open);
 
             if (isShellNamespace)
@@ -204,12 +212,11 @@ namespace DesktopOrganizer
             else
             {
                 var reveal = DesktopContextMenuAppearance.CreateItem("在资源管理器中显示", "\uE838");
-                reveal.Click += (_, _) => RevealInExplorer(fullPath);
+                reveal.Click += (_, _) => RunAction(reveal: true);
                 menu.Items.Add(reveal);
             }
 
             MenuItem? copyFiles = null;
-            var fileMenuOwner = new object();
             MenuItem? rename = null;
             string? renameIdentity = null;
             if (!isShellNamespace)
@@ -232,15 +239,17 @@ namespace DesktopOrganizer
                 !isShellNamespace && _desktopItemTypes.IsFolderLike(fullPath) ? (displayName, fullPath) : null));
             menu.Items.Add(new Separator());
             var editTags = DesktopContextMenuAppearance.CreateItem("本地标签…", "\uE8EC");
-            editTags.Click += (_, _) => EditDesktopItemTags(displayName);
+            void EditTags(TagChange change) =>
+                EditTagsFromMenu(fileMenuOwner, displayName, fullPath, change, confirmTags);
+            editTags.Click += (_, _) => EditTags(TagChange.Replace);
             var tagMenu = DesktopContextMenuAppearance.CreateItem("本地标签", "\uE8EC");
             tagMenu.Visibility = Visibility.Collapsed;
             var editOne = DesktopContextMenuAppearance.CreateItem("编辑此项标签…", "\uE70F");
-            editOne.Click += (_, _) => EditDesktopItemTags(displayName);
+            editOne.Click += (_, _) => EditTags(TagChange.Replace);
             var batchAddTags = DesktopContextMenuAppearance.CreateItem("添加标签…", "\uE710");
-            batchAddTags.Click += (_, _) => EditSelectedItemTags(remove: false);
+            batchAddTags.Click += (_, _) => EditTags(TagChange.Add);
             var batchRemoveTags = DesktopContextMenuAppearance.CreateItem("移除标签…", "\uE738");
-            batchRemoveTags.Click += (_, _) => EditSelectedItemTags(remove: true);
+            batchRemoveTags.Click += (_, _) => EditTags(TagChange.Remove);
             tagMenu.Items.Add(editOne);
             tagMenu.Items.Add(new Separator());
             tagMenu.Items.Add(batchAddTags);
@@ -308,7 +317,8 @@ namespace DesktopOrganizer
                     renameIdentity = _appLayout.ItemIdentities.GetValueOrDefault(displayName)?.FileId;
                     rename.IsEnabled = CanRenameSelectedDesktopItem() && PathsEqual(_desktopItems[displayName], fullPath);
                 }
-                _menuFileSelection = (fileMenuOwner, CaptureFileSelection());
+                _iconActionVersion++;
+                _menuFileSelection = (fileMenuOwner, CaptureFileSelection(includeIdentity: true));
                 if (copyFiles != null)
                 {
                     copyFiles.IsEnabled = CanCopySelectedFiles() && _desktopItems[displayName] == fullPath;
@@ -326,6 +336,7 @@ namespace DesktopOrganizer
                 editTags.Visibility = multi ? Visibility.Collapsed : Visibility.Visible;
                 tagMenu.Visibility = multi ? Visibility.Visible : Visibility.Collapsed;
                 editOne.ToolTip = editTags.ToolTip;
+                editTags.IsEnabled = editOne.IsEnabled = !IsFileOperationPending(fullPath);
                 if (remove != null) remove.Header = multi ? "将此项移出分类框" : "移出分类框";
                 batchRemove.Visibility = selectedCount > 1 ? Visibility.Visible : Visibility.Collapsed;
                 batchDelete.Visibility = selectedPhysicalCount > 1 ? Visibility.Visible : Visibility.Collapsed;
@@ -360,144 +371,6 @@ namespace DesktopOrganizer
             editor.Header = preview.Length == 0 ? "本地标签…" : "本地标签 · " + preview.Replace("_", "__");
             editor.ToolTip = formatted.Length == 0 ? "编辑此项的本地标签" : formatted;
         }
-
-        internal void EditDesktopItemTags(string displayName, Func<SimpleInputDialog, bool?>? confirm = null)
-        {
-            if (!_desktopItems.ContainsKey(displayName) ||
-                !_appLayout.ItemIdentities.TryGetValue(displayName, out DesktopItemIdentityInfo? identity))
-            {
-                StatusText.Text = $"“{displayName}”已不在当前桌面，请刷新后重试";
-                return;
-            }
-
-            DesktopItemIdentityInfo expectedIdentity = identity.Copy();
-            string current = ItemTagPolicy.FormatEditorText(
-                _appLayout.ItemTags.TryGetValue(displayName, out List<string>? tags)
-                    ? tags
-                    : null);
-            SimpleInputDialog dialog = CreateInputDialog(
-                "用逗号或分号分隔标签；留空清除全部标签。\n" +
-                "含分隔符的标签用英文双引号包围，内部双引号写成两个。\n" +
-                "普通引号文本按字面保留；标签内部可含空格：",
-                current);
-            dialog.AllowEmpty = true;
-            dialog.Title = "编辑本地标签";
-            dialog.Width = 480;
-            ConfigureTagEditorValidation(dialog);
-            if ((confirm != null ? confirm(dialog) : dialog.ShowDialog()) != true)
-            {
-                return;
-            }
-
-            List<string> matchingNames = _appLayout.ItemIdentities
-                .Where(pair => _desktopItems.ContainsKey(pair.Key) &&
-                    InboxQueueManager.IdentitiesMatch(expectedIdentity, pair.Value))
-                .Select(pair => pair.Key)
-                .ToList();
-            string? currentName = matchingNames.FirstOrDefault(name =>
-                name.Equals(displayName, StringComparison.OrdinalIgnoreCase)) ??
-                (matchingNames.Count == 1 ? matchingNames[0] : null);
-            if (currentName == null)
-            {
-                StatusText.Text = $"“{displayName}”已变化或无法唯一确认；本次未修改标签，请重新选择项目后重试";
-                return;
-            }
-            displayName = currentName;
-
-            if (!ItemTagPolicy.TryParseEditorText(dialog.ResultText, out List<string> normalized, out string message))
-            {
-                StatusText.Text = message;
-                return;
-            }
-            bool changed = ItemTagPolicy.SetTags(
-                _appLayout.ItemTags,
-                displayName,
-                normalized);
-            if (changed)
-            {
-                SaveLayout();
-            }
-
-            StatusText.Text = !changed
-                ? $"“{displayName}”的本地标签未变化"
-                : normalized.Count == 0
-                    ? $"已清除“{displayName}”的本地标签"
-                    : $"已保存“{displayName}”的本地标签：{string.Join("、", normalized)}";
-        }
-
-        internal void EditSelectedItemTags(bool remove, Func<SimpleInputDialog, bool?>? confirm = null)
-        {
-            if (_selectedItemNames.Count(_desktopItems.ContainsKey) < 2)
-            {
-                StatusText.Text = "请先选择至少两个桌面项目";
-                return;
-            }
-
-            string prompt = remove ? "输入要从所选项目移除的标签。" : "输入要为所选项目添加的标签。";
-            SimpleInputDialog dialog = CreateInputDialog(
-                prompt + "用逗号或分号分隔。\n" +
-                "含分隔符的标签用英文双引号包围，内部双引号写成两个。\n" +
-                "普通引号文本按字面保留：",
-                string.Empty);
-            dialog.Title = remove ? "批量移除本地标签" : "批量添加本地标签";
-            dialog.Width = 480;
-            ConfigureTagEditorValidation(dialog);
-            if ((confirm != null ? confirm(dialog) : dialog.ShowDialog()) != true)
-            {
-                return;
-            }
-
-            if (!ItemTagPolicy.TryParseEditorText(dialog.ResultText, out List<string> tags, out string message))
-            {
-                StatusText.Text = message;
-                return;
-            }
-            if (tags.Count == 0)
-            {
-                StatusText.Text = "未输入有效标签，本次没有修改";
-                return;
-            }
-
-            List<string> selectedNames = _selectedItemNames
-                .Where(_desktopItems.ContainsKey)
-                .OrderBy(name => name, StringComparer.CurrentCultureIgnoreCase)
-                .ToList();
-            if (selectedNames.Count < 2)
-            {
-                StatusText.Text = "所选项目已变化，当前不足两项，本次没有修改";
-                return;
-            }
-
-            int changedCount = 0;
-            foreach (string name in selectedNames)
-            {
-                bool changed = remove
-                    ? ItemTagPolicy.RemoveTags(_appLayout.ItemTags, name, tags)
-                    : ItemTagPolicy.AddTags(_appLayout.ItemTags, name, tags);
-                if (changed)
-                {
-                    changedCount++;
-                }
-            }
-            if (changedCount > 0)
-            {
-                SaveLayout();
-            }
-
-            string formatted = string.Join("、", tags);
-            StatusText.Text = changedCount == 0
-                ? remove
-                    ? $"所选 {selectedNames.Count} 项都不包含标签：{formatted}"
-                    : $"所选 {selectedNames.Count} 项都已包含标签：{formatted}"
-                : remove
-                    ? $"已从所选项目移除标签：{formatted}；实际更新 {changedCount}/{selectedNames.Count} 项"
-                    : $"已为所选项目添加标签：{formatted}；实际更新 {changedCount}/{selectedNames.Count} 项";
-        }
-
-        private static void ConfigureTagEditorValidation(SimpleInputDialog dialog) =>
-            dialog.ConfigureValidation(
-                text => ItemTagPolicy.TryParseEditorText(text, out _, out _),
-                "请输入有效标签；含分隔符时请补全英文双引号，内部双引号写成两个。");
 
         private static string GetIconDisplayName(FrameworkElement element) =>
             element.Tag is IconTag tag ? tag.DisplayName : string.Empty;

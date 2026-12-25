@@ -11,10 +11,8 @@ namespace DesktopOrganizer
                 return;
             }
 
-            if (e.ClickCount == 2)
+            if (HandleIconOpenGesture(element, e.ClickCount))
             {
-                ClearPendingIconDrag();
-                OpenItem(element);
                 e.Handled = true;
                 return;
             }
@@ -296,14 +294,6 @@ namespace DesktopOrganizer
             }
 
             ConfirmSingleRecycle(new RecycleRequest(displayName, fullPath, expectedIdentity), isDirectory, MessageBox.Show);
-        }
-
-        private void OpenItem(object sender)
-        {
-            if (sender is FrameworkElement fe && fe.Tag is IconTag tag)
-            {
-                OpenDesktopItem(tag.FullPath);
-            }
         }
 
         private void MoveSelectedItemsToGroup(GroupInfo targetGroup)

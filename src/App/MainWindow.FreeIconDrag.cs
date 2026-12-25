@@ -10,10 +10,8 @@ namespace DesktopOrganizer
                 return;
             }
 
-            if (e.ClickCount == 2)
+            if (HandleIconOpenGesture(element, e.ClickCount))
             {
-                ClearPendingIconDrag();
-                OpenItem(element);
                 e.Handled = true;
                 return;
             }

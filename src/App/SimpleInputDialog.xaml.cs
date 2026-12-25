@@ -10,6 +10,8 @@ namespace DesktopOrganizer
         private bool _isSubmitting;
         private Func<string, bool>? _validator;
         private Func<string, string?>? _submitInput;
+        private Func<string, CancellationToken, Task<string?>>? _verifyInput;
+        private CancellationTokenSource? _pendingVerification;
         private string _validationMessage = "内容不能为空，请输入后再确认。";
         internal bool PreserveInputWhitespace { get; set; }
         private string InputText => PreserveInputWhitespace ? InputBox.Text : InputBox.Text.Trim();
@@ -32,6 +34,9 @@ namespace DesktopOrganizer
             _submitInput = submitInput;
         }
 
+        internal void ConfigureVerification(Func<string, CancellationToken, Task<string?>> verifyInput) =>
+            _verifyInput = verifyInput;
+
         // Naming requires content; tag editing explicitly allows clearing all tags.
         public bool AllowEmpty
         {
@@ -51,7 +56,7 @@ namespace DesktopOrganizer
             // TextChanged can run while InitializeComponent is still building the controls.
             if (OkButton is null || ValidationText is null) return;
             bool valid = HasValidInput;
-            OkButton.IsEnabled = valid;
+            OkButton.IsEnabled = valid && !_isSubmitting;
             ValidationText.Text = _validationMessage;
             ValidationText.Visibility = valid ? Visibility.Collapsed : Visibility.Visible;
         }
@@ -69,7 +74,11 @@ namespace DesktopOrganizer
             PromptText.Text = prompt;
             InputBox.Text = defaultValue;
             UpdateInputState();
-            Closed += (_, _) => _hasCompleted = true;
+            Closed += (_, _) =>
+            {
+                _hasCompleted = true;
+                _pendingVerification?.Cancel();
+            };
             Loaded += (_, _) =>
             {
                 InputBox.Focus();
@@ -77,13 +86,16 @@ namespace DesktopOrganizer
             };
         }
 
-        private void Ok_Click(object sender, RoutedEventArgs e)
+        private async void Ok_Click(object sender, RoutedEventArgs e)
         {
-            if (TryAcceptInput()) DialogResult = true;
+            if (await TryAcceptInputAsync()) DialogResult = true;
         }
 
-        internal bool TryAcceptInput()
+        internal bool TryAcceptInput() => _verifyInput == null && TrySubmitInput(InputText);
+
+        internal async Task<bool> TryAcceptInputAsync()
         {
+            if (_verifyInput == null) return TryAcceptInput();
             if (_hasCompleted || _isSubmitting) return false;
             if (!HasValidInput)
             {
@@ -93,9 +105,41 @@ namespace DesktopOrganizer
             }
             string text = InputText;
             _isSubmitting = true;
+            using var source = new CancellationTokenSource();
+            _pendingVerification = source;
+            InputBox.IsReadOnly = true;
+            OkButton.IsEnabled = false;
+            OkButton.Content = "核对中…";
+            string? error;
             try
             {
-                string? error = _submitInput?.Invoke(text);
+                error = await _verifyInput(text, source.Token);
+            }
+            finally
+            {
+                _pendingVerification = null;
+                _isSubmitting = false;
+                InputBox.IsReadOnly = false;
+                OkButton.Content = "确定";
+                OkButton.IsEnabled = !_hasCompleted && HasValidInput;
+            }
+            if (_hasCompleted) return false;
+            return TrySubmitInput(text, text == InputText ? error : "输入已变化，请重新确认。");
+        }
+
+        private bool TrySubmitInput(string text, string? error = null)
+        {
+            if (_hasCompleted || _isSubmitting) return false;
+            if (!HasValidInput)
+            {
+                UpdateInputState();
+                InputBox.Focus();
+                return false;
+            }
+            _isSubmitting = true;
+            try
+            {
+                error ??= _submitInput?.Invoke(text);
                 if (_hasCompleted) return false;
                 if (!string.IsNullOrEmpty(error))
                 {
