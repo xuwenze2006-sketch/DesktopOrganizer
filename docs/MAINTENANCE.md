@@ -19,13 +19,13 @@
 | 需要改什么 | 从哪里开始 | 核心逻辑和数据 | 代表测试类 | 修改时注意 |
 |---|---|---|---|---|
 | 启动、桌面层级、原生图标 | `App.xaml.cs`、`MainWindow.DesktopHost.cs` | `DesktopIconVisibility`、`NativeMethods.DesktopLayer.cs` | `DesktopIconVisibilityTests`、`DesktopCompanionWindowPolicyTests` | 宿主和首份快照都可靠后才能隐藏原生图标。 |
-| 桌面刷新、路径和同名替换 | `MainWindow.DesktopPaths.cs`、`MainWindow.DesktopRefresh.cs`、`MainWindow.DesktopSnapshot.cs`、`MainWindow.DesktopIdentity.cs` | `src/Desktop/DesktopDirectoryScanner.cs`、`src/Desktop/DesktopRefreshDebouncer.cs`、`DesktopPathResolver`、`_desktopItems`、布局内的文件身份 | `DesktopDirectoryScannerTests`、`DesktopRefreshDebouncerTests`、`DesktopPathRefreshTests`、`DesktopIdentityContinuityTests` | 扫描不完整或已知身份暂时不可读时保留上次可靠快照。 |
+| 桌面刷新、路径和同名替换 | `MainWindow.DesktopPaths.cs`、`MainWindow.DesktopRefresh.cs`、`MainWindow.DesktopSnapshot.cs`、`MainWindow.DesktopIdentity.cs` | `src/Desktop/DesktopScanSnapshot.cs`、`src/Desktop/DesktopItemIdentityReader.cs`、`src/Desktop/DesktopDirectoryScanner.cs`、`src/Desktop/DesktopRefreshDebouncer.cs`、`DesktopPathResolver`、`_desktopItems`、布局内的文件身份 | `DesktopSnapshotComparisonTests`、`DesktopIdentityComparisonTests`、`DesktopIdentityMetadataTests`、`DesktopDirectoryScannerTests`、`DesktopRefreshDebouncerTests`、`DesktopPathRefreshTests`、`DesktopIdentityContinuityTests` | 扫描不完整或已知身份暂时不可读时保留上次可靠快照。 |
 | 图标和分组 | `MainWindow.AsyncIcons.cs`、`MainWindow.GroupVisuals.cs` | `ShellIconLoadService`、`VirtualizingGroupPanel` | `ShellIconLoadGenerationTests`、`GroupRefreshTests` | 丢弃过期图标回调。未显示的分组项仍属于布局。 |
 | 拖动、多屏与智能布局 | `MainWindow.FreeIconDrag.cs`、`MainWindow.SmartLayout.cs` | `DesktopGeometry`、`src/Layout/` 中的放置策略 | `DesktopGeometryTests`、`SmartLayoutUndoTests` | 按各屏工作区约束位置。松手时再次判断目标。 |
-| 真实移动、回收站与撤销 | `MainWindow.FileOperationQueue.cs`、`MainWindow.FileOperations.cs`、`MainWindow.OperationJournal.cs`、`OperationCenterWindow.xaml.cs`、`MainWindow.RecycleBinWidget.cs` | `src/Files/FileMoveUndoHistory.cs`、`src/Files/FileMoveUndoExecutor.cs`、`src/Files/FileMoveUndoReplay.cs`、`src/Files/FileMoveUndoLayout.cs`、`src/Files/RecycleBinOperations.cs`、`FileOperationService`、`FileOperationJournalStore`、`operation-journal.json` | `FileOperationJournalTests`、`PhysicalFolderDropTests`、`RecycleBinOperationsTests`、`RecycleBinWidgetMenuTests`、`OperationCenterWindowTests`、`DesktopIdentityContinuityTests` | 先分清磁盘结果、账本保存和布局回填。见[排队与回收站排查](#排队与回收站排查)和[撤销恢复排查](#撤销恢复排查)。 |
-| 重命名与文件剪贴板 | `MainWindow.DesktopRename.cs`、`MainWindow.FileCopy.cs`、`MainWindow.Clipboard.cs`、`MainWindow.Settings.cs`、`MainWindow.FileOperationQueue.cs` | `DesktopItemRename`、`FilePasteRequest`、`DesktopFileClipboard`、`NativeMethods.FileClipboard.cs` | `FileOperationCommandTests`、`DesktopRenameMenuTests`、`DesktopFileClipboardTests`、`DesktopFileCopyTests`、`FilePasteBatchTests`、`GroupContextMenuTests` | 先核对用户发出命令时的目标，再看进入系统调用前的复查。见[文件复制与批量粘贴排查](#文件复制与批量粘贴排查)和[重命名与粘贴排查](#重命名与粘贴排查)。 |
-| 布局恢复与工作区 | `src/Persistence/MainWindow.Persistence.cs`、`MainWindow.Workspaces.cs` | `PendingExitLayoutRecovery`、`WorkspaceLayoutManager`、`layout.json` | `PendingExitLayoutRecoveryTests`、`WorkspaceLayoutManagerTests` | 读失败时保护原文件。工作区切换只替换约定的视觉字段。 |
-| 只读文件夹入口 | `MainWindow.FolderPortals.cs`、`MainWindow.FolderPortalCommands.cs`、`MainWindow.FolderPortalNavigation.cs`、`src/App/FolderPortalListView.cs`、`src/App/FolderPortalMenu.cs` | `src/App/FolderPortalRuntimeState.cs`、`FolderPortalReadSession.cs`、`FolderPortalService.cs`、`FolderPortalWatcherCoordinator.cs`、`FolderPortalNavigationHistory.cs` | `FolderPortalRuntimeStateTests`、`FolderPortalNavigationTests`、`FolderPortalReadRecoveryTests`、`FolderPortalServiceTests`、`FolderPortalWatcherCoordinatorTests` | 仅当前请求成功时更新历史。排查取消、旧列表或重复刷新见[读取流程](#文件夹入口的读取与刷新)。 |
+| 真实移动、回收站与撤销 | `MainWindow.FileOperationQueue.cs`、`MainWindow.FileOperations.cs`、`MainWindow.OperationJournal.cs`、`OperationCenterWindow.xaml.cs`、`MainWindow.RecycleBinWidget.cs` | `src/Files/PhysicalFolderMoveRequest.cs`、`src/Files/FileMoveUndoHistory.cs`、`src/Files/FileMoveUndoExecutor.cs`、`src/Files/FileMoveUndoReplay.cs`、`src/Files/FileMoveUndoLayout.cs`、`src/Files/RecycleBinOperations.cs`、`FileOperationService`、`FileOperationJournalStore`、`operation-journal.json` | `FileOperationJournalTests`、`PhysicalFolderDropTests`、`RecycleBinOperationsTests`、`RecycleBinWidgetMenuTests`、`OperationCenterWindowTests`、`DesktopIdentityContinuityTests` | 先分清磁盘结果、账本保存和布局回填。见[排队与回收站排查](#排队与回收站排查)和[撤销恢复排查](#撤销恢复排查)。 |
+| 重命名与文件剪贴板 | `MainWindow.DesktopRename.cs`、`MainWindow.FileCopy.cs`、`MainWindow.Clipboard.cs`、`MainWindow.DesktopKeyboard.cs`、`MainWindow.FileOperationQueue.cs` | `DesktopItemRename`、`src/Files/FileClipboardSources.cs`、`FilePasteRequest`、`DesktopFileClipboard`、`NativeMethods.FileClipboard.cs` | `FileOperationCommandTests`、`DesktopRenameMenuTests`、`DesktopFileClipboardTests`、`DesktopFileCopyTests`、`FilePasteBatchTests`、`GroupContextMenuTests` | 先核对用户发出命令时的目标，再看进入系统调用前的复查。见[文件复制与批量粘贴排查](#文件复制与批量粘贴排查)和[重命名与粘贴排查](#重命名与粘贴排查)。 |
+| 布局恢复与工作区 | `src/Persistence/MainWindow.Persistence.cs`、`MainWindow.Workspaces.cs` | `PendingExitLayoutRecovery`、`WorkspaceLayoutManager`、`layout.json` | `LayoutBackgroundWriterTests`、`PendingExitLayoutRecoveryTests`、`WorkspaceLayoutManagerTests` | 读失败时保护原文件。工作区切换只替换约定的视觉字段。 |
+| 只读文件夹入口 | `MainWindow.FolderPortals.cs`、`MainWindow.FolderPortalCommands.cs`、`MainWindow.FolderPortalNavigation.cs`、`src/App/FolderPortalListView.cs`、`src/App/FolderPortalMenu.cs` | `src/App/FolderPortalRefreshCoordinator.cs`、`src/App/FolderPortalRuntimeState.cs`、`FolderPortalReadSession.cs`、`FolderPortalService.cs`、`FolderPortalWatcherCoordinator.cs`、`FolderPortalNavigationHistory.cs` | `FolderPortalRefreshCoordinatorTests`、`FolderPortalRuntimeStateTests`、`FolderPortalNavigationTests`、`FolderPortalReadRecoveryTests`、`FolderPortalServiceTests`、`FolderPortalWatcherCoordinatorTests` | 仅当前请求成功时更新历史。排查取消、旧列表或重复刷新见[读取流程](#文件夹入口的读取与刷新)。 |
 | 入口选址和拖放 | `MainWindow.FolderPortals.cs` | `FolderPortalPlacementPolicy.cs`、`DesktopGeometry` | `FolderPortalPlacementTests` | 创建和松手时分别取当前障碍。放置入口保留间距，图标拖放与指针命中只看可见边界。 |
 
 ### 整理、查找与规则
@@ -69,7 +69,7 @@
 
 `DesktopDirectoryScanner.Scan` 只读桌面直属项，跳过 `desktop.ini`。先枚举公共桌面，再枚举用户桌面。路径相同只读一次。两侧仅大小写不同的重名项，显示名和路径都采用用户桌面的版本。任一侧读取中断就丢弃部分结果，取消优先于空目录和读取失败。可从 `DesktopDirectoryScannerTests` 与 `DesktopPathRefreshTests` 的 `Scan_UserDesktopWinsBothDisplayedNameAndPath` 查起。
 
-每次扫描重新查询 Windows 的用户桌面和公共桌面位置。回到界面线程后，普通刷新、分类预览和确认后的第二次扫描都经过 `ValidateDesktopSnapshot`。先排除关闭和过期路径，再检查两个目录是否完整读取、已知项目的身份是否仍可核验。旧位置的失败不能让新桌面进入故障状态。当前路径读取不完整时保留旧布局。
+`DesktopScanSnapshot.Read` 每次重新查询 Windows 的用户桌面和公共桌面位置。刷新和自动分类使用 `MatchesContent` 比较名称拼写、路径、分类可靠性和文件身份。回到界面线程后，普通刷新、分类预览和确认后的第二次扫描都经过 `ValidateDesktopSnapshot`。先排除关闭和过期路径，再检查两个目录是否完整读取、已知项目的身份是否仍可核验。旧位置的失败不能让新桌面进入故障状态。当前路径读取不完整时保留旧布局。
 
 普通刷新由 `PrepareDesktopRefresh` 处理恢复和拖动期间的推迟。分类确认还要比较两次路径版本、项目、身份和分类计划。路径迁走又迁回也要重新预览。排查时先看 `DesktopPathRefreshTests` 的 `Scan_SupersededPaths`、`Scan_ClosingOrCancellation` 和 `AutoClassification_PathChangedAndReturned`。
 
@@ -91,9 +91,10 @@
 
 | 现象 | 检查位置 | 离线回归 |
 |---|---|---|
-| 按下 Ctrl+C 后复制了后来选中的项目，或右键多选时混入同名替换文件 | 核对 `CaptureCopySelection` 和 `CopyDesktopFiles`。菜单每次打开都要先完成右键选中，再记下整组选区。延迟回调和窗口按键应走相同的身份核验。 | `CopyShortcut_`、`CopyMenu_`、`CopyDirect_` |
-| 连按 Ctrl+C、Ctrl+V 误用旧剪切内容，或复制后粘贴出同名新文件 | 查看 `_pendingKeyboardCopy` 对应的成功结果和 `_lastFileCopy` 的序号。外部程序改写剪贴板后不沿用旧身份。 | `CopyChain_` |
-| 复制失败后仍能粘贴旧的剪切内容 | 同一剪贴板序号下首次独立粘贴应提示，明确再次粘贴才继续。检查 `_failedCopySequence` 和 `_menuCopy` 的归属。 | `CopyFailure_` |
+| 按下 Ctrl+C 后复制了后来选中的项目，或右键多选时混入同名替换文件 | 核对 `CaptureCopySelection` 和 `CheckCopySelection`。菜单每次打开都要先完成右键选中，再记下整组选区。延迟回调和窗口按键应走相同的身份核验。 | `CopyShortcut_`、`CopyMenu_`、`CopyDirect_` |
+| 连按 Ctrl+C、Ctrl+V 误用旧剪切内容，或复制后粘贴出同名新文件 | 检查 `_pendingFileCopy.PasteRequested` 和 `_lastFileCopy` 的序号。只有当前复制成功才执行一次跟随粘贴。外部程序改写剪贴板后不沿用旧身份。 | `CopyChain_` |
+| 大选区复制卡住或覆盖了较新的剪贴板 | 超过四项时 `CopyDesktopFilesAsync` 先让出界面，`FileClipboardSources.CaptureAsync` 在后台逐项核验。检查写入前的请求、选区和序号。500 项用例会在首个身份读取期间暂停线程。 | `CopyBatch_`、`CopyDirect_ChecksClipboard` |
+| 复制失败后仍能粘贴旧的剪切内容 | 同一剪贴板序号下首次独立粘贴应提示，提示前已排队的 Ctrl+V 不视为确认。检查 `_failedCopySequence` 和 `_menuCopy` 的归属。 | `CopyFailure_` |
 | 粘贴很多项目时界面卡住或预检失败后图标仍忙 | 先预留路径，再用 `PrepareAsync` 采集身份。测试用 501 个不同的临时文件检查后台线程与重复路径，预检后仍须在 STA 核对一次。 | `PasteBatch_` |
 | 文件没变化却整桌面重建，或目标文件夹迟迟不能再接收拖放 | 核对 `UpdatePasteVisuals` 和 `ApplyFileOperationState`，确认释放时更新的是当前可见图标，且目标目录仍存在。 | `PasteVisuals_` |
 
@@ -116,6 +117,7 @@
 | 现象 | 检查位置 | 离线回归 |
 |---|---|---|
 | 文件或目标被同名替换，仍出现确认框 | `TryCaptureDisplayedItem` 需要显示路径、扫描身份与当前文件一致。缺少身份时先刷新。 | `Queue_RejectsReplacement`、`Queue_MissingScannedIdentity` |
+| 确认后突然重名，或排队后目标被占用 | `PhysicalFolderMoveRequest` 在确认前检查同名情况，`TryPlan` 只在用户已确认自动改名时选新名称。`CheckBeforeMove` 重查两端身份和预定路径，禁止改用另一目标。 | `Planning_` |
 | 目标重名、取消任务后图标一直忙 | 核对最终路径及释放。正常运行期间队列异常只取消本次未开始的条目，已运行的记录留待核验。 | `Queue_MovingItemReserves`、`Queue_CanceledWorker`、`Coordinator_DroppedBatch` |
 | 账本异常后仍执行文件操作 | 核对 `DispatchQueued` 写入和发布后的保护状态。写入异常与返回失败都应触发保护。 | `Coordinator_ThrowingStore`、`Coordinator_ProtectionDuringRunning` |
 | 新文件资料被旧操作清掉 | 回调核对当前路径与扫描身份。批量回收汇总时复查已还原原件，后台任务期间暂缓应用自动分类预览。 | `LateCompletion_PreservesSelection`、`Batch_ReturnedOriginal`、`AutoClassification_DoesNotApplyWhileFileTasks` |
@@ -143,7 +145,7 @@
 
 用户数据在 `%AppData%\DesktopOrganizer`，与仓库构建输出分开。当前 `layout.json` 根模型版本为 **19**，命名工作区视觉快照版本为 **3**；版本号是不同契约，不可混用。独立文件操作账本保存在 `operation-journal.json`。
 
-布局先在 UI 线程捕获序列化快照，再通过后台写锁合并未开始的写入，临时文件完成后原子替换。退出最多等待写锁两秒，超时保存 `layout.pending-exit.json`。恢复比较保存代次和内容，同代冲突或主文件不可安全读取时保留证据；读取失败不能以空数据覆盖原文件。
+`CaptureLayoutSnapshot` 在界面线程序列化成功后，同时发布内容和保存代次。后台写入拿到写锁后跳过过期快照，临时文件完成后原子替换。旧失败回调不得覆盖较新保存、写保护或退出状态。用 `LayoutBackgroundWriterTests` 复现等锁、序列化失败和迟到通知。退出最多等待写锁两秒，超时保存 `layout.pending-exit.json`。恢复比较保存代次和内容，同代冲突或主文件不可安全读取时保留证据；读取失败不能以空数据覆盖原文件。
 
 工作区只捕获指定视觉字段；标签、规则和收件箱属于根布局共享状态，桌宠配置也是全局状态。工作区切换不能描述为文件集合备份，也不会切换整套桌宠配置。
 
@@ -161,7 +163,8 @@
 
 | 现象 | 先查哪里 | 离线回归 |
 |---|---|---|
-| 换工作区后旧列表闪回，或新入口停止刷新 | `PrepareFolderPortalRead` 与 `IsCurrentFolderPortal`。ID 相同也要核对入口实例、根路径和根身份。旧命令直接返回。 | `ReadingReplacementBeforeVisualRebuild`、`OldMenu_AfterWorkspaceSwitch` |
+| 换工作区后旧列表闪回，或新入口停止刷新 | `FolderPortalRefreshCoordinator.PrepareRead` 与 `IsCurrentFolderPortal`。ID 相同也要核对入口实例、根路径和根身份。旧命令直接返回。 | `ReadingReplacementBeforeVisualRebuild`、`OldMenu_AfterWorkspaceSwitch` |
+| 旧目录的监听通知触发新入口读取 | `ConsumeNotification` 核对通知版本和当前配置归属。`ApplyRead` 只接受当前会话，合并监听重绑和正在读取时暂存的通知。 | `PendingNotification_DoesNotReadReplacement`、`ReplacedSession_CancelsCommands` |
 | 快速切换后回到旧目录，或新选择被覆盖 | `FolderPortalReadSession.ReadAsync` 与 `CompleteFolderPortalRead`。核对当前请求与运行状态后才能提交结果。成功后才应用回访目标的选中项。 | `LateRead_AfterNewSuccess`、`OldCompletion_CannotFinish`、`CompletedRead_Invalidated` |
 | 后退失败后历史丢失，或展开时选中了替换文件 | `FolderPortalRuntimeState.ApplyRead` 只在成功后提交访问记录。折叠期间没有列表，恢复选择仍要核验条目身份。 | `ReadFailure_KeepsLastVisit`、`CollapsedHistory_FailedBack` |
 | 收起或换目录后旧按钮仍有反应，已打开的路径菜单抢走导航 | 检查 `IsCurrentCard` 与 `CanNavigate`。菜单可在独立窗口中继续接收点击。折叠重建后 `HasCurrentRow` 要核对行控件和条目两个实例。 | `RetiredPortalControls`、`BreadcrumbCommand_PendingNavigation` |
@@ -196,7 +199,8 @@ $filters = @{
     FileOperations = 'FullyQualifiedName~PhysicalFolderDropTests|FullyQualifiedName~FileOperation|FullyQualifiedName~DesktopIdentity|FullyQualifiedName~DesktopItemRename|FullyQualifiedName~RestoreLayoutAfterUndo|FullyQualifiedName~OperationCenterWindowTests|FullyQualifiedName~FileMoveUndo|FullyQualifiedName~DesktopKeyboardCommand|FullyQualifiedName~ControlPanelUiContract|FullyQualifiedName~RecycleBin|FullyQualifiedName~DesktopFileClipboard|FullyQualifiedName~DesktopRename|FullyQualifiedName~IconBatchAction|FullyQualifiedName~WorkspaceNamingFlow|FullyQualifiedName~DesktopPathRefreshTests|FullyQualifiedName~GroupContextMenuTests|FullyQualifiedName~DesktopRefreshDebouncerTests|FullyQualifiedName~SafeModeTests|FullyQualifiedName~DesktopRefreshStagePerformanceTests|FullyQualifiedName~DesktopFileCopy|FullyQualifiedName~FilePaste|FullyQualifiedName~IconMenuKeyboardFocus'
     Undo = 'FullyQualifiedName~PhysicalFolderDropTests|FullyQualifiedName~FileOperation|FullyQualifiedName~RestoreLayoutAfterUndo|FullyQualifiedName~DesktopIdentityContinuityTests|FullyQualifiedName~WorkspaceLayoutManagerTests|FullyQualifiedName~OperationCenterWindowTests|FullyQualifiedName~DesktopKeyboardCommand|FullyQualifiedName~DesktopItemRename'
     Workbench = 'FullyQualifiedName~Focus|FullyQualifiedName~Study|FullyQualifiedName~Search|FullyQualifiedName~Agenda|FullyQualifiedName~TestProjectFiles'
-    Refresh = 'FullyQualifiedName~DesktopRefreshDebouncerTests|FullyQualifiedName~DesktopPathRefreshTests|FullyQualifiedName~SafeModeTests|FullyQualifiedName~DesktopIdentityContinuityTests|FullyQualifiedName~WatcherError_RecoversChanges|FullyQualifiedName~DesktopDirectoryScannerTests'
+    Refresh = 'FullyQualifiedName~DesktopRefreshDebouncerTests|FullyQualifiedName~DesktopPathRefreshTests|FullyQualifiedName~SafeModeTests|FullyQualifiedName~DesktopIdentityContinuityTests|FullyQualifiedName~WatcherError_RecoversChanges|FullyQualifiedName~DesktopDirectoryScannerTests|FullyQualifiedName~DesktopSnapshotComparisonTests|FullyQualifiedName~DesktopIdentityComparisonTests|FullyQualifiedName~DesktopIdentityMetadataTests'
+    LayoutWrites = 'FullyQualifiedName~LayoutBackgroundWriterTests|FullyQualifiedName~LayoutReadProtectionTests|FullyQualifiedName~PendingExitLayoutRecoveryTests'
     Maintenance = 'FullyQualifiedName~ProjectHealthTests|FullyQualifiedName~WorkspaceCleanupSafetyTests|FullyQualifiedName~TestProjectFilesTests|FullyQualifiedName~TestRunArtifactsTests|FullyQualifiedName~CiOutputSafetyTests|FullyQualifiedName~CommandWrapperExitCodeTests|FullyQualifiedName~LocalPublishSafetyTests'
 }
 $area = 'Refresh'

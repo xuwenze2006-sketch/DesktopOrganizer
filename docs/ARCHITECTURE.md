@@ -16,10 +16,13 @@
 | `MainWindow.DesktopHost.cs` | 桌面宿主、Z 序、窗口生命周期、WindowProc |
 | `MainWindow.DesktopGeometry.cs` | 虚拟桌面转换、显示拓扑迁移和工作区约束 |
 | `MainWindow.Settings.cs` | 常用命令、设置、安全模式、面板显示 |
+| `MainWindow.DesktopKeyboard.cs` | 窗口按键与低级钩子路由、延迟派发前后的目标核对、全选与清除选择 |
 | `MainWindow.RecycleBinWidget.cs` | 独立回收站组件的状态、拖动、打开、清空和布局持久化 |
 | `MainWindow.ControlPanelInteraction.cs` | 面板拖动、命中与异常输入恢复 |
 | `MainWindow.AutoClassification.cs` | 本地识别分类与自动归类 |
 | `MainWindow.DesktopRefresh.cs` | 监听接线、刷新队列、视觉差异协调与缓存回收 |
+| `src/Desktop/DesktopScanSnapshot.cs` | 普通刷新和自动分类共用的后台快照构建、内容比较和已知身份可读性判断 |
+| `src/Desktop/DesktopItemIdentityReader.cs` | 文件元数据、Shell 身份和持久化路径规范，供扫描与撤销回填共用 |
 | `src/Desktop/DesktopDirectoryScanner.cs` | 合并用户和公共桌面直属项，重名时保留用户文件名与路径，读取中断不交付部分结果 |
 | `MainWindow.DesktopSnapshot.cs` | 刷新和自动分类共用的快照校验、故障恢复及重试。普通刷新可沿用已知 Shell 项，分类须有完整快照 |
 | `MainWindow.DesktopPaths.cs` | 位置版本校验、监听重绑、扫描后补读与低频路径巡检 |
@@ -31,9 +34,11 @@
 | `MainWindow.GroupPeek.cs` | 收起分类框的延迟悬停预览、运行时状态和虚拟化释放 |
 | `VirtualizingGroupPanel.cs` | 固定网格分类子项的可视行实现、回收、滚动范围和拖动取出 |
 | `MainWindow.FreeIconDrag.cs` | 自由图标拖动、分类投放、真实文件夹移动的 UI 验证与排队入口 |
+| `src/Files/PhysicalFolderMoveRequest.cs` | 真实移动的路径边界、重名授权、排队选名和执行前复核 |
 | `MainWindow.FileOperationQueue.cs` | 已显示项目身份、路径预留、按操作类型写前登记、异步派发、异常收尾和按钮联动 |
 | `MainWindow.DesktopRename.cs` | 显示身份核验、名称输入、按句柄改名与结果回填 |
-| `MainWindow.FileCopy.cs` | 复制选区快照、文件身份核对和本次复制的剪贴板序号 |
+| `MainWindow.FileCopy.cs` | 复制选区快照、待处理请求、跟随复制的粘贴和旧剪贴板保护 |
+| `src/Files/FileClipboardSources.cs` | 复制和粘贴共用的源身份核验，按路径去重，批量读取切到后台 |
 | `MainWindow.Clipboard.cs` | 剪贴板粘贴目标、批量预检调度和 Windows Shell 返回后的结果核对 |
 | `MainWindow.FileOperations.cs` | 移动、逐项回收和撤销的任务准备、结果回填及布局同步 |
 | `MainWindow.Workspaces.cs` | 命名工作区的创建、复制、预览、切换、覆盖、重命名和删除 |
@@ -42,7 +47,8 @@
 | `MainWindow.FocusTimer.cs` | 控制面板专注计时、当前会话轮数与无打扰完成提示 |
 | `MainWindow.FocusWorkspace.cs` | 任务目标、今日摘要、偏好防抖保存、专注工作台与退出接线 |
 | `MainWindow.Rules.cs` | 用户规则、标签、预览、执行门禁和 JSON 导入导出 |
-| `MainWindow.FolderPortals.cs` | 构造卡片、核对请求与视图归属、保存路径变化和接线监听 |
+| `MainWindow.FolderPortals.cs` | 构造卡片、调度读取、核对请求与视图归属、保存路径变化 |
+| `src/App/FolderPortalRefreshCoordinator.cs` | 管理每个入口的读取状态、监听重绑、通知归属、补读与解绑 |
 | `src/App/FolderPortalRuntimeState.cs` | 管理单个入口的读取结果、回访历史、折叠选择和命令取消 |
 | `MainWindow.FolderPortalCommands.cs` | 打开、定位和复制路径的后台核验，界面操作前检查归属、取消状态与剪贴板变化 |
 | `src/App/FolderPortalListView.cs` | 更新入口列表、提示和计数，同目录刷新时保留未变的行、选择与浏览位置 |
@@ -54,7 +60,7 @@
 | `MainWindow.SmartLayout.cs` | 智能布局、临时区、布局撤销 |
 | `MainWindow.GroupInteraction.cs` | 分类框拖动、缩放、删除与重命名 |
 | `MainWindow.GridLayout.cs` | 网格对齐、边界限制、布局迁移 |
-| `MainWindow.Persistence.cs` | 防抖保存、原子写入、退出恢复 |
+| `MainWindow.Persistence.cs` | 防抖保存、序列化成功后发布快照和代次、过期写入及失败提示拦截、原子写入和退出恢复 |
 
 ## 独立运行服务
 
@@ -114,7 +120,8 @@
 - 操作账本与 `layout.json` 独立。`Queued` 在进入后台队列前落盘，`Running` 在调用真实操作前落盘；终态保存失败只展示最后持久化状态并进入保护态。启动时只读核验真实用户文件，不自动重试操作；恢复判定会写回账本，已证实完成的撤销可恢复布局。真实移动快照覆盖全部命名工作区，成功撤销后恢复分组、顺序、坐标、标签和收件箱元数据。新撤销从 `Queued` 起携带 `UndoLayoutReplayVersion=1`；回填结果与根级 `ProcessedUndoLayoutEntryIds` 一起原子保存，终态先保存而布局尚未保存时仍可在重启后补回，已有处理记录则不覆盖后来的编辑。旧非终态撤销在核验成功的同次账本保存中升级恢复契约；旧的既有成功历史缺省为 0，不自动重放。身份已替换时只记录安全跳过，暂不可读取时保留待核验回填。
 - 移动后出现的同名文件改名不会改变撤销目标。同一文件在同一路径有多次成功撤销时，较早的待回填记录只补处理回执。撤销后首次可靠刷新会复核刚恢复的位置，核对完成后沿用普通刷新规则。这项临时核对仅存于内存。详见[撤销恢复排查](MAINTENANCE.md#撤销恢复排查)。
 - 重命名和粘贴与真实移动共用 `TryStartFileTask`。先预留路径，经 STA 队列执行，回到界面线程后在 `finally` 释放占用，再处理结果。重命名通过 `TryQueueFileOperation` 登记账本，粘贴只交给 Windows Shell，不产生应用内撤销记录。
-- Ctrl+C 在按键时记下当前选区。图标菜单在每次打开并处理右键选中后记录同样的快照。复制核对每个名称、显示路径、扫描身份、实际文件 ID 和桌面位置版本，任一不符都保留原剪贴板。低级钩子不访问磁盘。
+- Ctrl+C 在按键时记下当前选区。图标菜单在每次打开并处理右键选中后记录同样的快照。超过四项时先让界面处理输入，再在后台读取文件 ID。写入剪贴板前复查当前请求、选区、路径、占用、已接纳身份、桌面位置版本与剪贴板序号。低级钩子不访问磁盘。
+- 待处理的复制最多附带一次桌面粘贴。新的文件复制与入口路径复制会使较早的请求失效。暂停、进入安全模式或关闭窗口会取消正在核验的文件复制。已经完成的系统剪贴板写入不会回滚。
 - 快速连按 Ctrl+C、Ctrl+V 时，延迟派发的粘贴只接受对应复制的成功结果。窗口仅在内存中保存上次成功复制的路径、文件 ID 和剪贴板序号。同一序号再次粘贴时复查这些身份，对于外部复制的文件，应用从粘贴时开始核对身份。复制失败后，若剪贴板序号未变化，首次独立粘贴提示核对旧内容，再次执行才继续。
 - F2 和 Ctrl+V 派发时核对桌面位置版本。粘贴在 UI 线程读取一次文件清单、目标身份和剪贴板序号，预留源和目标后开始预检。超过四项时在后台采集源身份，预检不占用 STA 文件队列。预检成功后在 STA 再次核对源、目标、桌面位置和剪贴板，进入系统粘贴前继续检查序号。核验不会锁定外部文件。
 - 仅忙碌状态变化时原位更新相关图标。Windows 部分完成后仍可能取消或报错，结束后重新扫描，快照变化时沿用普通刷新流程。见[文件复制与批量粘贴排查](MAINTENANCE.md#文件复制与批量粘贴排查)。
