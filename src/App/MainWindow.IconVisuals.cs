@@ -223,7 +223,7 @@ namespace DesktopOrganizer
                 {
                     if (_menuCopy is not { } active || !ReferenceEquals(active.Owner, copyOwner)) return;
                     _menuCopy = null;
-                    CopyDesktopFiles(active.Selection, _desktopFileClipboard.Sequence);
+                    _ = CopyDesktopFilesAsync(BeginFileCopy(active.Selection));
                 };
                 menu.Items.Add(copyFiles);
             }

@@ -237,6 +237,8 @@ public sealed class DesktopFileClipboardTests
         public uint Sequence { get; set; } = 77;
         public string[] Sources = [];
         public string[]? Copied;
+        public int CopyThreadId;
+        public int CopyCalls;
         public string? PastedTo;
         public bool Fail;
         public Action? DuringPaste;
@@ -251,6 +253,8 @@ public sealed class DesktopFileClipboardTests
         }
         public void CopyFiles(string[] paths)
         {
+            CopyThreadId = Environment.CurrentManagedThreadId;
+            CopyCalls++;
             Copied = paths;
             Sources = paths;
             HasFiles = true;

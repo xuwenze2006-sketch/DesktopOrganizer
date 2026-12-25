@@ -11,6 +11,33 @@ namespace DesktopOrganizer.Tests;
 public sealed class FolderPortalReadRecoveryTests
 {
     [STATestMethod]
+    [DataRow("instance")]
+    [DataRow("path")]
+    [DataRow("identity")]
+    public void PendingNotification_DoesNotReadReplacementBeforeVisualRebuild(string change)
+    {
+        using var fixture = new Fixture();
+        Assert.IsTrue(fixture.Coordinator.TryBind(fixture.Portal.Id, fixture.Root));
+        fixture.Watcher.EnableRaisingEvents = false; // 只派发本用例中控制版本的通知。
+        fixture.Read();
+        int attempts = fixture.Attempts;
+        var oldWatcher = fixture.Watcher;
+
+        // 通知已到达调度器，但同 ID 的新入口还没有创建卡片或发起读取。
+        fixture.QueueChange();
+        switch (change)
+        {
+            case "instance": fixture.Layout.FolderPortals = [FolderPortalLayoutPolicy.Clone(fixture.Portal)]; break;
+            case "path": fixture.Portal.RootPath = Path.Combine(fixture.Root, "missing"); break;
+            case "identity": fixture.Portal.RootIdentity = "replacement"; break;
+        }
+        fixture.Window.Dispatcher.Invoke(() => { }, DispatcherPriority.ContextIdle);
+
+        Assert.AreSame(oldWatcher, fixture.Watcher, "过期通知不应接管新入口或改变其监听。");
+        Assert.AreEqual(attempts, fixture.Attempts);
+    }
+
+    [STATestMethod]
     [DataRow(true)]
     [DataRow(false)]
     public void ReadCompletion_RebindingSameDirectoryCatchesChangesAfterEnumeration(bool watcherError)
@@ -285,8 +312,7 @@ public sealed class FolderPortalReadRecoveryTests
         public FolderPortalInfo Portal { get; }
         public FolderPortalWatcherCoordinator Coordinator { get; }
         public int ReadCount => Volatile.Read(ref _readCount);
-        private FolderPortalRuntimeState? State =>
-            Field<Dictionary<string, FolderPortalRuntimeState>>("_folderPortalRuntimeStates").GetValueOrDefault(Portal.Id);
+        private FolderPortalRuntimeState? State => Field<FolderPortalRefreshCoordinator>("_folderPortalRefresh").Find(Portal);
         private bool IsLoading => State?.IsLoading == true;
         public PortalReadResult Result => State!.LastSuccessfulResult!;
         public bool IsStale => State!.IsStale;
@@ -299,12 +325,17 @@ public sealed class FolderPortalReadRecoveryTests
         public FileSystemWatcher Watcher => (FileSystemWatcher)Registration.GetType()
             .GetProperty("Watcher")!.GetValue(Registration)!;
 
-        public void PublishChange()
+        public void QueueChange()
         {
             Assert.IsTrue(Coordinator.NotifyChanged(Portal.Id));
             long version = (long)Registration.GetType().GetProperty("NotificationVersion")!.GetValue(Registration)!;
             typeof(MainWindow).GetMethod("FolderPortalWatcherRefreshRequested", PrivateInstance)!
                 .Invoke(Window, [Portal.Id, version]);
+        }
+
+        public void PublishChange()
+        {
+            QueueChange();
             // 让 Dispatcher 先消费通知，后台枚举仍在等待读取门。
             Window.Dispatcher.Invoke(() => { }, DispatcherPriority.ContextIdle);
         }
@@ -328,6 +359,7 @@ public sealed class FolderPortalReadRecoveryTests
             // 不发布防抖通知，精确覆盖通知尚留在旧注册中的窗口。
             Coordinator = new FolderPortalWatcherCoordinator((_, _) => { }, TimeSpan.FromHours(1));
             Set("_folderPortalWatcherCoordinator", Coordinator);
+            Set("_folderPortalRefresh", new FolderPortalRefreshCoordinator(Coordinator));
             Portal = new FolderPortalInfo { Id = "test-portal", RootPath = Root, RootIdentity = "test-root" };
             Field<AppLayoutData>("_appLayout").FolderPortals.Add(Portal);
             Set("_folderPortalService", new FolderPortalService(

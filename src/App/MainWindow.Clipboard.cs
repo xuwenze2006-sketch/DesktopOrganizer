@@ -6,7 +6,7 @@ public partial class MainWindow
 
     private bool CanRouteFileClipboardShortcut() => !_isClosing && !_organizerPaused && !_isSafeModeActive &&
         !HasPendingFileOperations &&
-        !_folderPortalRuntimeStates.Values.Any(state => state.CurrentList?.IsKeyboardFocusWithin == true) &&
+        !IsFolderPortalListFocused &&
         !IsTextClipboardTarget(Keyboard.FocusedElement as DependencyObject);
 
     internal static bool IsTextClipboardTarget(DependencyObject? element)
@@ -27,9 +27,9 @@ public partial class MainWindow
         string? targetFolder = null, uint? expectedSequence = null, string? targetIdentity = null)
     {
         if (_isClosing || HasPendingFileOperations) return;
-        if (_pendingKeyboardCopy != null)
+        if (_pendingFileCopy != null)
         {
-            StatusText.Text = "正在复制，请完成后再粘贴";
+            StatusText.Text = "正在核对复制项目，请完成后再粘贴";
             return;
         }
         Task? operation;
@@ -115,6 +115,7 @@ public partial class MainWindow
 
     private bool PasteFilesFromKeyboard(uint? expectedSequence)
     {
+        if (expectedSequence == null && LinkPasteToPendingCopy()) return true;
         _ = PasteDesktopFilesAsync(expectedSequence: expectedSequence);
         return true;
     }
@@ -132,7 +133,7 @@ public partial class MainWindow
             revision = _desktopPaths?.Revision;
             if (folder is { } target)
                 identity = _appLayout.ItemIdentities.GetValueOrDefault(target.Name)?.FileId;
-            paste.IsEnabled = !HasPendingFileOperations && _desktopFileClipboard.ContainsFiles;
+            paste.IsEnabled = _pendingFileCopy == null && !HasPendingFileOperations && _desktopFileClipboard.ContainsFiles;
         };
         paste.Click += async (_, _) =>
         {

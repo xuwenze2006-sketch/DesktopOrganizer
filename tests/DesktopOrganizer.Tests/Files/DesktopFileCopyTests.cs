@@ -167,6 +167,42 @@ public sealed class DesktopFileCopyTests
     }
 
     [STATestMethod]
+    public void CopyFailure_TwoPastesQueuedBeforeWarningAreNotConfirmation()
+    {
+        using var f = Prepare();
+        f.Clipboard.Sources = [f.Folder];
+        Change(f, "replacement");
+        Assert.IsTrue(f.Window.CopySelectedDesktopFiles());
+        f.RunFileCommand(async () =>
+        {
+            Assert.IsTrue(Press(f, NativeMethods.DesktopKeyboardCommand.PasteFiles));
+            Assert.IsTrue(Press(f, NativeMethods.DesktopKeyboardCommand.PasteFiles));
+            await DrainInput(f);
+            while (f.Field<int>("_fileOperationCount") > 0) await Task.Delay(5);
+        });
+        Assert.IsNull(f.Clipboard.PastedTo);
+        StringAssert.Contains(f.Window.StatusText.Text, "旧内容");
+        f.Paste();
+        Assert.AreEqual(f.Target, f.Clipboard.PastedTo);
+    }
+
+    [STATestMethod]
+    public void CopyDirect_ChecksClipboardAfterInlineFileReads()
+    {
+        using var f = Prepare(4);
+        int reads = 0;
+        var task = f.Window.StartSelectedFileCopy(path =>
+        {
+            if (++reads == 4) f.Clipboard.Sequence++;
+            return FileClipboardSources.ReadIdentity(path);
+        });
+        Assert.IsTrue(task?.IsCompletedSuccessfully);
+        Assert.AreEqual(4, reads);
+        Assert.AreEqual(0, f.Clipboard.CopyCalls);
+        StringAssert.Contains(f.Window.StatusText.Text, "剪贴板已变化");
+    }
+
+    [STATestMethod]
     [DataRow(true)]
     [DataRow(false)]
     public void CopyMenu_DelayedClickBelongsOnlyToTheLatestMenu(bool openAnother)
@@ -187,12 +223,196 @@ public sealed class DesktopFileCopyTests
         else AssertCopy(f, true, multi: true);
     }
 
-    private static Fixture Prepare()
+    [STATestMethod]
+    [DataRow("shortcut", "success")]
+    [DataRow("menu", "success")]
+    [DataRow("direct", "success")]
+    [DataRow("shortcut", "selection")]
+    [DataRow("menu", "replacement")]
+    [DataRow("direct", "new-scan")]
+    [DataRow("shortcut", "clipboard")]
+    [DataRow("menu", "busy")]
+    [DataRow("shortcut", "desktop")]
+    [DataRow("shortcut", "paused")]
+    [DataRow("direct", "canceled")]
+    [DataRow("menu", "closing")]
+    [DataRow("shortcut", "new-copy")]
+    public void CopyBatch_YieldsBeforeWritingAndRechecksTheOriginalRequest(string entry, string change)
+    {
+        using var f = Prepare(5);
+        int ui = Environment.CurrentManagedThreadId;
+        bool deferred = false;
+        f.RunFileCommand(async () =>
+        {
+            if (entry == "shortcut") Assert.IsTrue(Press(f, NativeMethods.DesktopKeyboardCommand.CopyFiles));
+            else if (entry == "menu")
+            {
+                var menu = f.Window.CreateIconContextMenu(f.Source, Source, null);
+                menu.RaiseEvent(new RoutedEventArgs(ContextMenu.OpenedEvent));
+                menu.Items.OfType<MenuItem>().Single(x => Equals(x.Tag, "copy-files"))
+                    .RaiseEvent(new RoutedEventArgs(MenuItem.ClickEvent));
+            }
+            else Assert.IsTrue(f.Window.CopySelectedDesktopFiles());
+            await f.Window.Dispatcher.InvokeAsync(() =>
+            {
+                deferred = f.Clipboard.CopyCalls == 0 && f.Window.StatusText.Text.Contains("核对", StringComparison.Ordinal);
+                switch (change)
+                {
+                    case "new-copy":
+                        Change(f, "selection");
+                        Assert.IsTrue(f.Window.CopySelectedDesktopFiles());
+                        break;
+                    case "paused": f.Set("_organizerPaused", true); break;
+                    case "closing": f.Set("_isClosing", true); break;
+                    case "canceled": f.Field<CancellationTokenSource>("_lifetimeCts").Cancel(); break;
+                    default: Change(f, change); break;
+                }
+            }, DispatcherPriority.Input);
+            await DrainInput(f);
+            while (f.Field<object?>("_pendingFileCopy") != null) await Task.Delay(5);
+        });
+        Assert.IsTrue(deferred, "五项复制须先让出界面，并显示正在核对。");
+        if (change is "success" or "new-copy")
+        {
+            Assert.AreEqual(1, f.Clipboard.CopyCalls);
+            Assert.AreEqual(ui, f.Clipboard.CopyThreadId);
+            CollectionAssert.AreEquivalent(f.Selected.Select(name => f.Items[name]).ToArray(), f.Clipboard.Copied!);
+        }
+        else Assert.AreEqual(0, f.Clipboard.CopyCalls);
+        Assert.AreEqual(0, f.Field<int>("_fileOperationCount"));
+    }
+
+    [STATestMethod]
+    [DataRow("selection")]
+    [DataRow("clipboard")]
+    [DataRow("new-scan")]
+    [DataRow("new-copy")]
+    [DataRow("success")]
+    public void CopyBatch_InputDuringBlockedReadCannotCommitOutdatedResults(string change)
+    {
+        using var f = Prepare(change == "success" ? 500 : 5);
+        int ui = Environment.CurrentManagedThreadId;
+        using var release = new ManualResetEventSlim();
+        var started = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        int reads = 0;
+        bool readOnUi = false;
+        string? Read(string path)
+        {
+            readOnUi |= Environment.CurrentManagedThreadId == ui;
+            string? id = FileClipboardSources.ReadIdentity(path);
+            if (++reads == 1)
+            {
+                started.SetResult();
+                if (!readOnUi && !release.Wait(TimeSpan.FromSeconds(4))) throw new TimeoutException();
+            }
+            return id;
+        }
+
+        f.RunFileCommand(async () =>
+        {
+            var copy = f.Window.StartSelectedFileCopy(Read);
+            Assert.IsNotNull(copy);
+            try
+            {
+                await started.Task.WaitAsync(TimeSpan.FromSeconds(4));
+                Assert.IsFalse(copy.IsCompleted);
+                Assert.IsTrue(Press(f, NativeMethods.DesktopKeyboardCommand.PasteFiles));
+                var menu = f.Window.CreateIconContextMenu(f.Source, Source, null);
+                menu.RaiseEvent(new RoutedEventArgs(ContextMenu.OpenedEvent));
+                Assert.IsFalse(menu.Items.OfType<MenuItem>().Single(x => Equals(x.Tag, "paste-files")).IsEnabled);
+                if (change == "new-copy")
+                {
+                    Change(f, "selection");
+                    Assert.IsTrue(f.Window.CopySelectedDesktopFiles());
+                }
+                else Change(f, change);
+            }
+            finally { release.Set(); }
+            await copy;
+        });
+
+        Assert.IsFalse(readOnUi);
+        Assert.IsNull(f.Field<object?>("_pendingFileCopy"));
+        if (change == "success")
+        {
+            Assert.AreEqual(500, reads);
+            Assert.AreEqual(500, f.Clipboard.Sources.Length);
+            Assert.AreEqual(ui, f.Clipboard.CopyThreadId);
+            Assert.AreEqual(f.Target, f.Clipboard.PastedTo);
+        }
+        else
+        {
+            Assert.IsNull(f.Clipboard.PastedTo);
+            Assert.AreEqual(change == "new-copy" ? 1 : 0, f.Clipboard.CopyCalls);
+            if (change == "new-copy")
+            {
+                Assert.AreEqual(1, reads, "过期核验不应继续遍历其余路径。");
+                CollectionAssert.AreEqual(new[] { f.Folder }, f.Clipboard.Copied!);
+            }
+        }
+    }
+
+    [STATestMethod]
+    [DataRow("shortcut")]
+    [DataRow("window")]
+    [DataRow("late")]
+    [DataRow("failure")]
+    [DataRow("superseded")]
+    public void CopyBatch_QuickPasteWaitsForOneMatchingSuccessOnly(string action)
+    {
+        using var f = Prepare(12);
+        f.Clipboard.Sources = [f.Folder];
+        int calls = 0;
+        f.Clipboard.DuringPaste = () => Interlocked.Increment(ref calls);
+        f.RunFileCommand(async () =>
+        {
+            if (action == "window")
+            {
+                Assert.IsTrue(f.Window.CopySelectedDesktopFiles());
+                typeof(MainWindow).GetMethod("PasteFilesFromKeyboard", BindingFlags.Instance | BindingFlags.NonPublic)!
+                    .Invoke(f.Window, [null]);
+            }
+            else
+            {
+                Assert.IsTrue(Press(f, NativeMethods.DesktopKeyboardCommand.CopyFiles));
+                if (action == "late")
+                    await f.Window.Dispatcher.InvokeAsync(() => { }, DispatcherPriority.Input);
+                Assert.IsTrue(Press(f, NativeMethods.DesktopKeyboardCommand.PasteFiles));
+                Assert.IsTrue(Press(f, NativeMethods.DesktopKeyboardCommand.PasteFiles));
+                if (action == "failure") Change(f, "replacement");
+                if (action == "superseded")
+                {
+                    Change(f, "selection");
+                    Assert.IsTrue(Press(f, NativeMethods.DesktopKeyboardCommand.CopyFiles));
+                }
+            }
+            await DrainInput(f);
+            while (f.Field<object?>("_pendingFileCopy") != null ||
+                   f.Field<int>("_fileOperationCount") > 0) await Task.Delay(5);
+        });
+        if (action is "failure" or "superseded") Assert.AreEqual(0, calls);
+        else
+        {
+            Assert.AreEqual(1, calls);
+            Assert.AreEqual(78u, f.Clipboard.ExpectedSequence);
+            Assert.AreEqual(12, f.Clipboard.Sources.Length);
+        }
+        Assert.IsEmpty(f.Field<HashSet<string>>("_pendingFileOperationPaths"));
+    }
+
+    private static Fixture Prepare(int count = 1)
     {
         var f = new Fixture();
+        for (int i = 1; i < count; i++)
+        {
+            string name = $"copy-{i}.txt";
+            File.WriteAllText(Path.Combine(f.Target, name), "batch");
+        }
         f.Synchronize();
         f.Set("_isSafeModeActive", false);
         f.Selected.Add(Source);
+        for (int i = 1; i < count; i++) f.Selected.Add($"copy-{i}.txt");
+        Assert.AreEqual(count, f.Selected.Count);
         f.Clipboard.Copied = ["previous"];
         return f;
     }

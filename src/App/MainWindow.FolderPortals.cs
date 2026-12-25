@@ -10,9 +10,9 @@ namespace DesktopOrganizer
             new(StringComparer.OrdinalIgnoreCase);
         private readonly Dictionary<string, string> _folderPortalVisualFingerprints =
             new(StringComparer.OrdinalIgnoreCase);
-        private readonly Dictionary<string, FolderPortalRuntimeState> _folderPortalRuntimeStates =
-            new(StringComparer.OrdinalIgnoreCase);
         private readonly FolderPortalWatcherCoordinator _folderPortalWatcherCoordinator;
+        private readonly FolderPortalRefreshCoordinator _folderPortalRefresh;
+        private bool IsFolderPortalListFocused => _folderPortalRefresh.IsListFocused;
 
         private FolderPortalInfo? _draggedFolderPortal;
         private FrameworkElement? _draggedFolderPortalVisual;
@@ -24,22 +24,7 @@ namespace DesktopOrganizer
         private bool _isCompletingFolderPortalDrag;
 
         private FolderPortalRuntimeState? FindFolderPortalState(FolderPortalInfo portal) =>
-            _folderPortalRuntimeStates.TryGetValue(portal.Id, out var state) && state.Matches(portal)
-                ? state : null;
-
-        private FolderPortalRuntimeState PrepareFolderPortalRead(FolderPortalInfo portal)
-        {
-            if (FindFolderPortalState(portal) is { } current) return current;
-            // 手动刷新可能早于视觉重建。新根和同 ID 新实例都不能复用旧缓存或历史。
-            if (_folderPortalRuntimeStates.Remove(portal.Id, out var old))
-            {
-                old.Cancel();
-                _folderPortalWatcherCoordinator.Unbind(portal.Id);
-            }
-            var state = new FolderPortalRuntimeState(portal);
-            _folderPortalRuntimeStates[portal.Id] = state;
-            return state;
-        }
+            _folderPortalRefresh.Find(portal);
 
         /// <summary>
         /// 供主视觉重建流程调用。Portal 卡片是 IconCanvas 的独立顶层元素，既不会注册为
@@ -549,8 +534,7 @@ namespace DesktopOrganizer
             FolderPortalNavigationHistory.Visit? historyTarget)
         {
             if (!IsCurrentFolderPortal(portal) || _lifetimeCts.IsCancellationRequested) return;
-            var state = PrepareFolderPortalRead(portal);
-            _folderPortalWatcherCoordinator.CancelPending(portal.Id);
+            var state = _folderPortalRefresh.PrepareRead(portal);
             string requestedPath = state.BeginRead(requestedRelativePath, preferredSelectionPath);
             _ = ObserveFolderPortalOperationAsync(state.Reads.ReadAsync(
                 _folderPortalService, portal, requestedPath, _lifetimeCts.Token,
@@ -578,35 +562,17 @@ namespace DesktopOrganizer
             PortalReadResult result,
             bool refreshAfterRead)
         {
-            if (!IsCurrentFolderPortal(portal) || !ReferenceEquals(FindFolderPortalState(portal), state))
+            if (!IsCurrentFolderPortal(portal) ||
+                _folderPortalRefresh.ApplyRead(portal, state, historyTarget, result,
+                    refreshAfterRead, allowWatching: !_isSafeModeActive) is not { } completion)
                 return;
 
-            bool pathChanged = state.ApplyRead(result, historyTarget);
-            bool refreshAfterWatcherBind = false;
-            if (result.Success)
-            {
-                if (pathChanged) SaveLayout();
-
-                if (!_isSafeModeActive && !_isClosing)
-                {
-                    // 同路径错误恢复也会更换监听，补读以覆盖重绑窗口内的变化。
-                    refreshAfterWatcherBind = _folderPortalWatcherCoordinator.TryBind(
-                        portal.Id, result.CurrentPath, out bool bindingChanged) && bindingChanged;
-                }
-            }
-            else
-            {
-                _folderPortalWatcherCoordinator.CancelPending(portal.Id);
-            }
+            if (completion.PathChanged) SaveLayout();
             RefreshFolderPortalVisual(portal);
 
-            if (result.Success &&
-                (refreshAfterRead || refreshAfterWatcherBind) &&
-                !_isSafeModeActive &&
-                !_isClosing)
-            {
+            if (completion.RefreshAgain && !_isSafeModeActive && !state.IsLoading &&
+                ReferenceEquals(FindFolderPortalState(portal), state))
                 QueueFolderPortalRead(portal, portal.CurrentRelativePath);
-            }
         }
 
         private void NavigateFolderPortalUp(FolderPortalInfo portal)
@@ -952,20 +918,8 @@ namespace DesktopOrganizer
                 IconCanvas.Children.Remove(visual);
             }
             _folderPortalVisualFingerprints.Remove(portalId);
-            if (_folderPortalRuntimeStates.TryGetValue(
-                    portalId,
-                    out FolderPortalRuntimeState? state))
-            {
-                if (removeRuntimeState) state.Reads.Cancel();
-                state.CancelCommand();
-                state.View = null;
-                state.Navigation = null;
-            }
-            if (removeRuntimeState)
-            {
-                _folderPortalWatcherCoordinator.Unbind(portalId);
-                _folderPortalRuntimeStates.Remove(portalId);
-            }
+            if (removeRuntimeState) _folderPortalRefresh.Remove(portalId);
+            else _folderPortalRefresh.DetachView(portalId);
         }
 
         /// <summary>
@@ -973,12 +927,7 @@ namespace DesktopOrganizer
         /// </summary>
         private void CancelAllPortalReads()
         {
-            _folderPortalWatcherCoordinator.UnbindAll();
-            foreach (var state in _folderPortalRuntimeStates.Values)
-            {
-                state.Cancel();
-            }
-            _folderPortalRuntimeStates.Clear();
+            _folderPortalRefresh.Clear();
             CancelFolderPortalDrag(commit: false);
         }
 
@@ -993,31 +942,16 @@ namespace DesktopOrganizer
 
             _ = Dispatcher.BeginInvoke(DispatcherPriority.Background, new Action(() =>
             {
-                if (_isClosing ||
-                    _isSafeModeActive ||
-                    !_folderPortalWatcherCoordinator.IsCurrentNotification(
-                        portalId,
-                        notificationVersion))
-                {
-                    return;
-                }
+                if (_isClosing || _isSafeModeActive) return;
 
                 FolderPortalInfo? portal = _appLayout.FolderPortals.FirstOrDefault(candidate =>
                     candidate.Id.Equals(portalId, StringComparison.OrdinalIgnoreCase));
-                if (portal != null)
-                {
-                    if (FindFolderPortalState(portal)?.Reads.DeferRefresh() == true) return;
+                if (portal != null && _folderPortalRefresh.ConsumeNotification(portal, notificationVersion))
                     QueueFolderPortalRead(portal, portal.CurrentRelativePath);
-                }
             }));
         }
 
-        private void StopFolderPortalWatchers()
-        {
-            _folderPortalWatcherCoordinator.UnbindAll();
-            foreach (var state in _folderPortalRuntimeStates.Values)
-                state.Reads.ClearRefresh();
-        }
+        private void StopFolderPortalWatchers() => _folderPortalRefresh.StopWatching();
 
         private void ResumeFolderPortalWatchers()
         {
@@ -1028,17 +962,8 @@ namespace DesktopOrganizer
 
             foreach (FolderPortalInfo portal in _appLayout.FolderPortals.ToList())
             {
-                if (FindFolderPortalState(portal) is { } state)
-                {
-                    if (state.LastSuccessfulResult is PortalReadResult result)
-                    {
-                        _folderPortalWatcherCoordinator.TryBind(portal.Id, result.CurrentPath);
-                    }
-
-                    if (state.Reads.DeferRefresh()) continue;
-                }
-
-                QueueFolderPortalRead(portal, portal.CurrentRelativePath);
+                if (_folderPortalRefresh.ResumeWatching(portal))
+                    QueueFolderPortalRead(portal, portal.CurrentRelativePath);
             }
         }
 

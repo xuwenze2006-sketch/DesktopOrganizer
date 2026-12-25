@@ -306,6 +306,7 @@ namespace DesktopOrganizer
                 _fileOperationJournalPath);
             _folderPortalWatcherCoordinator = new FolderPortalWatcherCoordinator(
                 FolderPortalWatcherRefreshRequested);
+            _folderPortalRefresh = new FolderPortalRefreshCoordinator(_folderPortalWatcherCoordinator);
             if (_startQuietly)
             {
                 ControlPanel.Visibility = Visibility.Collapsed;

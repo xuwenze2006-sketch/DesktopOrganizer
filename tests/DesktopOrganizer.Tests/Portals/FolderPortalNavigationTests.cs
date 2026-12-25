@@ -973,7 +973,7 @@ public sealed class FolderPortalNavigationTests
         public FolderPortalInfo Portal { get; private set; }
         public bool FailRead { get; set; }
         private FolderPortalRuntimeState? State =>
-            Field<Dictionary<string, FolderPortalRuntimeState>>("_folderPortalRuntimeStates").GetValueOrDefault(Portal.Id);
+            Field<FolderPortalRefreshCoordinator>("_folderPortalRefresh").MountedState(Portal.Id);
         public bool IsLoading => State?.IsLoading == true;
         private bool IsChecking => State?.PendingCommand != null;
         public ListBox List => State!.CurrentList!;
