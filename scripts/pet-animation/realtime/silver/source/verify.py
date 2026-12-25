@@ -41,6 +41,14 @@ def check_pose(doc, data):
             assert np.all(weights[y > 1.284,2] == 255)
             assert weights[:,1].max() > 200
             assert np.any((weights[:,:3] > 0).all(axis=1))
+        elif mesh["name"] in ("left tights", "right tights"):
+            side = mesh["name"].split()[0]
+            leg, foot = (joints.index(bones[side+name]["node"]) for name in ("UpperLeg","Foot"))
+            assert np.all(bone[:,:2] == [leg, foot])
+            # The bottom twelve stocking rings are bound to the shoe.
+            assert np.all(weights[:12*48,1] == 255)
+            assert np.any(weights[:,0] == 255)
+            assert np.any((weights[:,0] > 0) & (weights[:,1] > 0))
         elif mesh["name"] == "Knit pullover":
             assert np.all(bone[:,:2] == [chest, joints.index(bones["hips"]["node"])])
             assert np.any(weights[:,1] == 255) and np.any(weights[:,0] == 255)
@@ -298,6 +306,13 @@ def check_details(doc, data):
             for glint in glints:
                 delta = posed(glint, cue)[:,0] - posed(glint, "")[:,0]
                 assert np.allclose(delta, offset.mean(), atol=1e-7, rtol=0)
+        for cue, sign in (("glanceUp",1),("glanceDown",-1)):
+            for mesh in [iris,*glints]:
+                delta = (posed(mesh, cue)-posed(mesh, "")) * sign
+                assert np.all(delta[:,0] == 0)
+                # Lower reflections may hit the lid before the iris centre.
+                assert delta[:,1].min() >= -1e-7
+                assert (.0029 if mesh is iris else .0014) < delta[:,1].max() < .0031
         for glint in glints:
             rest = posed(glint, "")[:,0]
             expanded = posed(glint, "surprised")[:,0]
@@ -355,7 +370,8 @@ def check(raw):
     check_details(doc, data)
     cues = vrm["expressions"]
     expressions = {**cues["preset"], **cues["custom"]}
-    assert set(expressions) == {"blink", "happy", "puzzled", "surprised", "openHand", "glanceLeft", "glanceRight"}
+    assert set(expressions) == {"blink", "happy", "puzzled", "surprised", "openHand",
+                                "glanceLeft", "glanceRight", "glanceUp", "glanceDown"}
     for cue, expression in expressions.items():
         affected = []
         for bind in expression["morphTargetBinds"]:
@@ -367,7 +383,7 @@ def check(raw):
             delta = doc["accessors"][surface["targets"][i]["POSITION"]]
             assert points["count"] == delta["count"]
             affected.append(mesh["name"])
-        if cue in ("glanceLeft", "glanceRight"):
+        if cue.startswith("glance"):
             assert affected.count("Honey iris") == 2 and affected.count("Catchlight") >= 2
             assert set(affected) == {"Honey iris", "Catchlight"}
             continue

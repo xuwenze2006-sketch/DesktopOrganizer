@@ -133,7 +133,10 @@ def skin(model):
 POSES = ('happy','blink','puzzled','surprised')
 # Offset both eyes in the same world direction. The visible iris and its
 # reflections must still conform to the resting globe and eyelid edges.
-GLANCE = {'glanceLeft': 5., 'glanceRight': -5.}
+GLANCE = {
+    'glanceLeft': (5.,0.), 'glanceRight': (-5.,0.),
+    'glanceUp': (0.,4.2), 'glanceDown': (0.,-4.2),
+}
 
 
 def feature(model, name, side, surface, color, n=32, m=3, cues=POSES):
@@ -198,11 +201,12 @@ def eye(model, side):
         # Reflections and their painted halos stay in the same iris space
         # when the eye widens. Clip both to the moving eyelids.
         shrink = .84 if cue=='surprised' else 1
-        column = (center+side*GLANCE.get(cue,0.)+dx*17.2*shrink-inner)/width
+        horizontal,vertical = GLANCE.get(cue,(0.,0.))
+        column = (center+side*horizontal+dx*17.2*shrink-inner)/width
         if cue in GLANCE:
             cue = ''
         lo,hi = lids(column,cue)
-        y = np.clip(119.45+dy*20.1*shrink,lo,hi)
+        y = np.clip(119.45+vertical+dy*20.1*shrink,lo,hi)
         return column, (y-lo)/np.maximum(hi-lo,.001)
 
     def disk(u,v):

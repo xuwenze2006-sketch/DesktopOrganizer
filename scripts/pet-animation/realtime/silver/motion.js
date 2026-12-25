@@ -12,28 +12,84 @@
   const durations = {wave: 3.96, listen: 3.68};
   const sin = Math.sin;
 
-  // Hair roots already follow the skull. Offset only the loose ends in
-  // bind space, once per shared surface (including the MToon outline).
-  function hairTips(scene) {
+  // A channel is a series of target changes, convolved with the same
+  // smooth step. Retargeting keeps the unfinished part of the previous
+  // step, so both velocity and acceleration survive a reversal. Since
+  // the kernel is nonnegative the output stays within the input range.
+  function channel(duration, initial = 0) {
+    const keys = [];
+    let base = initial;
+    function set(time, value) {
+      while (keys.length && keys.at(-1).time >= time) keys.pop();
+      if (value !== (keys.at(-1)?.value ?? base)) keys.push({time, value});
+    }
+    function read(time) {
+      // Keep a short history for the follow-through of the hair and fabric.
+      while (keys.length && keys[0].time + duration < time - .4) base = keys.shift().value;
+      let value = base, last = base;
+      for (const key of keys) {
+        if (key.time > time) break;
+        value += (key.value - last)*ease(time-key.time, 0, duration);
+        last = key.value;
+      }
+      return value;
+    }
+    return {read, set, reset(value) { keys.length = 0; base = value; }};
+  }
+
+  // Both ankles are fixed. Turning the legs around an axis parallel to
+  // the difference of their ankle-to-hip vectors moves both hips by the
+  // same displacement without stretching either knee. Undo it at the shoes.
+  function plantedStance(bone) {
+    const hips = bone("hips"), origin = hips.position.clone();
+    const legs = ["left", "right"].map(side => {
+      const thigh = bone(side+"UpperLeg"), foot = bone(side+"Foot");
+      const span = bone(side+"LowerLeg").position.clone().add(foot.position).negate();
+      return {thigh, foot, span};
+    });
+    const span = legs[0].span;
+    const axis = legs[1].span.clone().sub(span).normalize();
+    return angle => {
+      for (const {thigh, foot} of legs) {
+        thigh.quaternion.setFromAxisAngle(axis, angle);
+        foot.quaternion.copy(thigh.quaternion).invert();
+      }
+      hips.position.copy(span).applyQuaternion(legs[0].thigh.quaternion).sub(span).add(origin);
+    };
+  }
+
+  // Bind-space flex. Use the UV length on short wisps and the tuft,
+  // leaving roots and the skirt waistband anchored to the original rig.
+  function secondaryMotion(scene) {
     const locks = new Map();
     scene.traverse(node => {
-      if (!node.isSkinnedMesh || !/^(Sidelock|Back_fall|Silk_wisp|Flyaway)/.test(node.name)) return;
-      const attr = node.geometry.attributes.position;
+      if (!node.isSkinnedMesh) return;
+      const part = node.name.match(/^(Sidelock|Back_fall|Silk_wisp|Flyaway|Crown_tuft|Skirt_folds)/)?.[1];
+      if (!part) return;
+      const {position: attr, uv} = node.geometry.attributes;
       if (locks.has(attr) || attr.isInterleavedBufferAttribute) return;
-      const rest = attr.array.slice();
-      const weight = new Float32Array(attr.count);
-      const front = node.name.startsWith("Sidelock");
-      for (let i = 0; i < attr.count; i++)
-        weight[i] = 1 - ease(rest[3*i+1], front ? .997 : .84, 1.237);
-      locks.set(attr, {rest, weight, front});
+      const rest = attr.array.slice(), weight = new Float32Array(attr.count);
+      const skirt = part === "Skirt_folds", tuft = part === "Crown_tuft";
+      const front = part === "Sidelock";
+      for (let i = 0; i < attr.count; i++) {
+        const y = rest[3*i+1];
+        if (skirt) weight[i] = 1-ease(y,.54,.82);
+        else if (tuft || part === "Flyaway" || part === "Silk_wisp")
+          weight[i] = ease(uv.getY(i),.08,1);
+        else weight[i] = 1-ease(y,front ? .997 : .84,1.237);
+      }
+      locks.set(attr, {rest, weight, part, tuft, skirt, front});
     });
-    return (side, depth) => {
-      for (const [attr, {rest, weight, front}] of locks) {
-        const dx = side * (front ? .46 : 1);
-        const dz = depth * (front ? -.35 : 1);
+    return (side, depth, trail, flick, hem) => {
+      for (const [attr, {rest, weight, part, tuft, skirt, front}] of locks) {
+        const fine = part === "Silk_wisp" || part === "Flyaway";
+        const dx = skirt ? hem : tuft ? -.22*trail : front ? .53*side : fine ? .3*trail : side+trail;
+        const dz = skirt ? 0 : tuft ? .28*flick : front ? -.32*depth : fine ? .16*flick : depth;
+        const dy = tuft ? -.35*trail-.13*flick : 0;
         for (let i = 0; i < weight.length; i++) {
-          attr.array[3*i] = rest[3*i] + dx * weight[i];
-          attr.array[3*i+2] = rest[3*i+2] + dz * weight[i];
+          attr.array[3*i] = rest[3*i] + dx*weight[i];
+          if (tuft) attr.array[3*i+1] = rest[3*i+1] + dy*weight[i];
+          attr.array[3*i+2] = rest[3*i+2] + dz*weight[i];
         }
         attr.needsUpdate = true;
       }
@@ -45,130 +101,192 @@
     const spine = bone("spine"), chest = bone("chest"), neck = bone("neck"), head = bone("head");
     const upper = bone("rightUpperArm"), lower = bone("rightLowerArm"), wrist = bone("rightHand");
     const other = bone("leftUpperArm"), elbow = bone("leftLowerArm"), hand = bone("leftHand");
-    const tips = hairTips(vrm.scene);
+    const stance = plantedStance(bone);
+    const flexMesh = secondaryMotion(vrm.scene);
     const axis = wrist.position.clone().normalize();
     const twist = new T.Quaternion();
-    let time = 0, start = 0, cut = Infinity, action = "", pending = "";
-    let change = 0;
-    const pose = {}, from = {}, to = {};
+    const tilt = channel(.43);
+    const poses = Object.fromEntries(faces.map(key => [key,channel(.29)]));
+    const eyes = channel(.18), vertical = channel(.19), turn = channel(.51), pitch = channel(.55);
+    const focus = channel(.32), track = channel(.76);
+    let time = 0, action = "", end = 0, waveStart = -Infinity;
 
-    function settle() {
-      const k = ease(time - change, 0, .32);
-      for (const key in to) pose[key] = from[key] + (to[key] - from[key])*k;
+    function select(tilted, face, snap) {
+      function change(control, value) {
+        if (snap) control.reset(+value);
+        else control.set(time, +value);
+      }
+      change(tilt, tilted);
+      for (const key of faces) change(poses[key], key === face);
     }
 
-    function select(tilt, face, snap) {
-      change = time;
-      Object.assign(from, pose);
-      to.tilt = Number(tilt);
-      for (const key of faces) to[key] = Number(key === face);
-      if (snap) Object.assign(from, to);
-      settle();
+    function follow(x, y, strength) {
+      // A short hold after the pointer stops. Eyes lead the neck and
+      // shoulders. Filter pointer events in animation time, including slow motion.
+      for (const [control,value] of [[eyes,x],[vertical,y],[turn,x],[pitch,y],[focus,1],[track,1]]) {
+        control.set(time, strength*value);
+        control.set(time+1.76, 0);
+      }
     }
+
+    // Entries are duration of a smooth transition, onset and release time.
+    // Overlapping joints have different timing. On interruption, release
+    // the old gesture from its current velocity while starting the new one.
+    const timings = {
+      wave: {greet:[.93,.06,2.98], tip:[.96,.16,2.78], lift:[.85,.17,2.66],
+        bend:[.86,.24,2.57], palm:[.66,.40,2.54], roll:[.64,.48,2.56],
+        swing:[.43,.73,2.16], smile:[.29,1.38,1.87]},
+      listen: {lean:[.91,.05,2.76], curious:[.43,.02,2.75],
+        nod:[.35,1.01,1.39], echo:[.32,1.72,2.07], lids:[.135,1.15,1.33]}
+    };
+    const cues = {};
+    for (const group of Object.values(timings))
+      for (const [key,[duration]] of Object.entries(group)) cues[key] = channel(duration);
+    const attention = channel(.34), glance = channel(.20);
 
     function play(name, delay = 0) {
-      if (!Object.hasOwn(durations, name)) return;
-      if (!action || time <= start) {
-        action = name;
-        start = time + delay;
-        return;
+      if (!Object.hasOwn(timings, name)) return;
+      const start = time+delay;
+      if (name === "wave" && !cues.swing.read(time) && !cues.swing.read(time-.073))
+        waveStart = start;
+      end = start+durations[name];
+      action = name;
+      for (const [group, entries] of Object.entries(timings)) {
+        for (const [key,[,on,off]] of Object.entries(entries)) {
+          const cue = cues[key];
+          // Preserve the current phase when a second wave arrives. Do
+          // not insert a neutral target between two raised-hand beats.
+          if (name !== group) {
+            cue.set(time, 0);
+            continue;
+          }
+          // A brief smile, blink or nod is a pulse, not a held pose.
+          // Retire its old keys before placing another pair, even on replay.
+          if (key === "smile" || key === "nod" || key === "echo" || key === "lids")
+            cue.set(time, 0);
+          const resume = group === "wave" && key !== "smile" && cue.read(time) > 0;
+          cue.set(resume ? start : start+on, 1);
+          cue.set(start+off, 0);
+        }
       }
-      // Coalesce rapid clicks. The new gesture starts after the old arm
-      // has come down, while breathing and balance continue uninterrupted.
-      pending = name;
-      if (!Number.isFinite(cut)) cut = time;
+      attention.set(start,1);
+      attention.set(end-.65,0);
+      glance.set(start,name === "listen" ? -.46 : .57);
+      glance.set(start+.33,0);
+    }
+
+    // Delay the pelvis and let the shoulders counterbalance it. Quiet
+    // spans alternate with longer weight transfers and a small look aside.
+    function weight(t) {
+      const a = t%32.7;
+      return .019*arc(a,4.52,6.24,8.23,10.34) - .016*arc(a,14.1,16.34,19.62,21.52)
+        + .013*arc(a,25.41,26.78,27.34,29.48)
+        - .015*cues.greet.read(t) + .007*cues.lean.read(t);
     }
 
     function sample() {
-      settle();
-      const t = time - start;
-      const active = 1 - ease(time - cut, 0, .78);
-      const w = action === "wave" ? active : 0;
-      const l = action === "listen" ? active : 0;
-      const idle = ease(time, 0, .75);
-      const breath = sin(1.63*time + .24*sin(.73*time)) * idle;
-      const balance = (.72*sin(.87*time) + .28*sin(1.43*time)) * idle;
-      const look = (.072*sin(.71*time) + .029*sin(1.82*time)) * idle;
-      const greet = w * arc(t, .09, .98, 2.76, 3.94);
-      const lean = l * arc(t, .09, .96, 2.61, 3.67);
-      const attention = (w+l) * arc(t, 0, .49, 2.71, 3.63);
-      const tip = w * arc(t, .17, 1.13, 2.56, 3.82);
-      const glance = .52*arc(time%16.7, 5.04, 5.21, 6.55, 6.77)
-        - .68*arc(time%16.7, 10.32, 10.53, 11.17, 11.41);
-      const gaze = (glance-.95*look)*(1-attention) + w*.57*arc(t,0,.18,.35,.78)
-        - l*.46*arc(t,0,.17,.48,.94) + .18*tip;
-      const track = .081*arc(time%16.7,5.21,5.88,6.71,7.3)
-        - .092*arc(time%16.7,10.54,10.97,11.4,12.08);
-      const nod = l * (.141*arc(t, 1.02, 1.34, 1.36, 1.77)
-                       + .065*arc(t, 1.69, 1.97, 1.98, 2.43));
-      // Avoid stacking the study pose on a greeting. Recover it on the
-      // release, otherwise the hand crosses the nearer eye in front view.
-      const tilt = pose.tilt * (1 - .94*greet - .56*lean);
-      // The head leads the chest. Keep both planted feet and the hips
-      // fixed, with a counterturn below the shoulders.
-      spine.rotation.set(.011*breath+.051*lean, .113*tilt-.029*greet, .026*balance-.034*greet, "YXZ");
-      chest.rotation.set(-.019*breath+.028*lean, .173*tilt+.023*balance+.106*greet, -.012*balance+.056*greet, "YXZ");
-      neck.rotation.set(-.025*tilt+.35*nod, -.016-.112*tilt-.048*lean, .019+.047*tilt+.022*tip+.053*lean, "YXZ");
-      head.rotation.set(-.015-.002*tilt+.65*nod-.063*lean-.056*greet+.017*breath,
-        -.039-.234*tilt+(look+track)*(1-attention)+.129*lean-.147*tip,
-        .037+.071*tilt+.074*tip+.092*lean+.021*balance, "YXZ");
+      const idle = ease(time,0,.75);
+      const breath = sin(1.61*time + .24*sin(.73*time))*idle;
+      const balance = (.69*sin(.87*time) + .31*sin(1.43*time))*idle;
+      const look = (.072*sin(.71*time) + .029*sin(1.82*time))*idle;
+      const greet = cues.greet.read(time), lean = cues.lean.read(time), tip = cues.tip.read(time);
+      const present = attention.read(time);
+      const gazeTime = time%16.7;
+      const wander = .52*arc(gazeTime,5.04,5.21,6.55,6.77) - .68*arc(gazeTime,10.32,10.53,11.17,11.41);
+      const lookAside = .081*arc(gazeTime,5.21,5.88,6.71,7.3) - .092*arc(gazeTime,10.54,10.97,11.4,12.08);
+      const gaze = ((wander-.95*look)*(1-focus.read(time)) + .74*eyes.read(time))*(1-present)
+        + glance.read(time) + .18*tip;
+      const followX = turn.read(time)*(1-present), followY = pitch.read(time)*(1-present);
+      const shoulderLead = 1-attention.read(time-.11);
+      const shoulderX = turn.read(time-.11)*shoulderLead;
+      const shoulderY = pitch.read(time-.11)*shoulderLead;
+      const neckX = turn.read(time-.05)*(1-attention.read(time-.05));
+      const nodAt = at => .141*cues.nod.read(at) + .065*cues.echo.read(at);
+      const nod = nodAt(time);
+      const study = tilt.read(time)*(1-.94*greet)*(1-.56*lean);
+      const transfer = weight(time);
+      // A relaxed arm follows each change of support. The fingers open
+      // last, and the active gesture takes the arm back without a cut.
+      const rest = (1-greet)*(1-lean), beat = time%32.7;
+      const right = rest*arc(beat,5.08,6.27,7.09,8.78);
+      const left = rest*arc(beat,14.65,16.66,17.48,19.14);
+      stance(transfer);
+      spine.rotation.set(.011*breath+.051*lean+.005*shoulderY, .113*study-.017*greet+.015*shoulderX,
+        .023*balance+.006*greet-.68*transfer, "YXZ");
+      chest.rotation.set(-.019*breath+.028*lean+.009*shoulderY, .173*study+.023*balance-.044*greet+.021*shoulderX,
+        -.012*balance-.04*greet+.27*transfer, "YXZ");
+      neck.rotation.set(-.025*study+.35*nod+.051*followY, -.016-.112*study-.048*lean+.07*neckX,
+        .019+.047*study+.036*tip+.053*lean, "YXZ");
+      head.rotation.set(-.015-.002*study+.65*nod-.063*lean-.056*greet+.017*breath+.096*followY,
+        -.039-.234*study+(look+lookAside)*(1-present)*(1-track.read(time))+.129*lean-.034*tip+.126*followX,
+        .037+.071*study+.114*tip+.092*lean+.021*balance-.048*followX+.58*weight(time-.19)+.046*right-.057*left, "YXZ");
 
-      // Let the shoulder move first, then the elbow, palm and fingertips.
-      // Rotate the forearm about its own long axis, never the world axis.
-      const lift = w * arc(t, .17, .99, 2.52, 3.56);
-      const flex = w * arc(t, .27, 1.07, 2.47, 3.46);
-      const open = w * arc(t, .45, 1.03, 2.49, 3.26);
-      const roll = w * arc(t, .54, 1.11, 2.42, 3.29);
-      const swing = age => w * arc(age, .82, 1.19, 2.17, 2.61)
-        * sin(9.12*(age-1.02) - .73*(age-1.16)**2) * (1-.24*ease(age, 1.36, 2.46));
-      const lead = swing(t), follow = swing(t-.073);
-      const settleArm = w * arc(t, 3.08, 3.46, 3.47, 3.94);
-      const sway = .024*balance - .012*breath;
-      upper.rotation.set(-.53*lift+.045*settleArm+.031*lean+sway, .09*lift,
-        -.26*lift-.023*lead-.025*lean-.017*breath, "YXZ");
-      lower.rotation.set(-1.73*flex-.039*lean-.042*settleArm, -.025*flex, -.22*flex+.097*lead, "YXZ");
-      lower.quaternion.multiply(twist.setFromAxisAngle(axis, -.38*roll));
-      wrist.rotation.set(-.27*roll+.04*follow+.031*breath, .43*roll+.07*follow,
-        -.52*roll+.285*follow+.027*balance, "YXZ");
-      other.rotation.set(-sway+.067*greet+.035*lean, 0, .021*breath+.053*greet+.032*lean, "YXZ");
-      elbow.rotation.x = -.057*greet-.073*lean-.026*breath;
-      hand.rotation.z = -.031*balance-.086*greet;
-      const lag = l*arc(t,.27,1.13,2.79,3.67) + w*arc(t,.35,1.32,2.75,3.96);
-      tips(.005*balance+.026*(lag-lean-tip)-.012*lean-.009*tip,
-           .004*breath-.05*nod-.011*lean);
+      const lift = cues.lift.read(time), bend = cues.bend.read(time);
+      const open = cues.palm.read(time), roll = cues.roll.read(time);
+      function wave(at) {
+        const amount = cues.swing.read(at);
+        if (!amount) return 0;
+        const age = at-waveStart;
+        const phase = 8.14*(age-1.02)+.46*sin(2.12*(age-1.02));
+        return amount*sin(phase)*(1-.22*ease(age,1.36,2.46));
+      }
+      const lead = wave(time), follow = wave(time-.073);
+      const settleArm = cues.lift.read(time-.17)-lift;
+      const sway = .024*balance-.012*breath+.58*weight(time-.18);
+      upper.rotation.set(-lift+.084*settleArm+.031*lean+sway+.053*right, .26*lift,
+        -.26*lift-.023*lead-.025*lean-.017*breath-.046*right, "YXZ");
+      lower.rotation.set(-1.28*bend-.039*lean-.042*settleArm-.163*right, -.025*bend, -.182*bend+.089*lead, "YXZ");
+      lower.quaternion.multiply(twist.setFromAxisAngle(axis,-.38*roll));
+      wrist.rotation.set(-.34*roll+.04*follow+.031*breath+.074*right, .46*roll+.07*follow,
+        -.65*roll+.285*follow+.027*balance+.063*right, "YXZ");
+      // Keep the resting fingertips just outside the pleats as the elbow relaxes.
+      other.rotation.set(-sway+.067*greet+.035*lean+.048*left, 0,
+        .016*idle+.021*breath+.053*greet+.032*lean+.044*left, "YXZ");
+      elbow.rotation.x = -.057*greet-.073*lean-.026*breath-.16*left;
+      hand.rotation.z = -.031*balance-.086*greet+.067*left;
 
-      // A quick close and slower release. Happy already closes the eyelids,
-      // so it shares a unit weight budget with the other facial shapes.
-      const cycle = time % 14.3;
-      const blink = arc(cycle, 4.06, 4.15, 4.18, 4.34) + arc(cycle, 7.38, 7.46, 7.49, 7.65)
-        + arc(cycle, 7.81, 7.89, 7.9, 8.06) + arc(cycle, 12.09, 12.17, 12.21, 12.38);
-      const smile = w * (.15*arc(t,.49,.99,2.43,3.30) + .85*arc(t,1.42,1.66,1.86,2.16));
-      const auto = Math.max(0, 1 - pose.happy - pose.blink - pose.surprised - pose.puzzled);
-      const close = Math.max(blink, l*arc(t,1.19,1.29,1.33,1.51));
+      // Delayed flex follows actual changes of posture, even if interrupted.
+      const sideAt = at => .033*cues.tip.read(at)+.032*cues.lean.read(at)+.039*tilt.read(at)
+        -.022*turn.read(at)*(1-attention.read(at))+.39*weight(at);
+      const trail = sideAt(time-.16)-sideAt(time);
+      const flick = .054*(nodAt(time-.135)-nod)+.025*(pitch.read(time-.16)*(1-attention.read(time-.16))-followY);
+      flexMesh(.005*balance-.012*lean-.009*tip+.014*followX, .004*breath-.04*nod-.011*lean+flick,
+        trail, flick, .53*(transfer-weight(time-.25)));
+
+      // The blink and smile shapes already include the eyelids. Spend
+      // only the open fraction on gaze, and honour manual expressions.
+      const cycle = time%14.3;
+      const blink = arc(cycle,4.06,4.15,4.18,4.34) + arc(cycle,7.38,7.46,7.49,7.65)
+        + arc(cycle,7.81,7.89,7.9,8.06) + arc(cycle,12.09,12.17,12.21,12.38);
+      const smile = .15*open+.85*cues.smile.read(time);
+      const close = 1-(1-blink)*(1-cues.lids.read(time));
       const face = vrm.expressionManager;
-      face.setValue("blink", pose.blink + auto*close*(1-smile));
-      face.setValue("happy", pose.happy + auto*smile);
-      face.setValue("puzzled", pose.puzzled + auto*.16*lean*(1-close));
-      face.setValue("surprised", pose.surprised);
-      const eyes = auto*(1-smile)*(1-close)*(1-.16*lean);
-      face.setValue("glanceLeft", eyes*Math.max(0,gaze));
-      face.setValue("glanceRight", eyes*Math.max(0,-gaze));
-      face.setValue("openHand", open);
+      const happy = poses.happy.read(time), shut = poses.blink.read(time);
+      const puzzled = poses.puzzled.read(time), surprise = poses.surprised.read(time);
+      const auto = Math.max(0,1-happy-shut-puzzled-surprise);
+      const awake = auto*(1-smile)*(1-close);
+      const curious = .16*cues.curious.read(time);
+      face.setValue("happy", happy+auto*smile);
+      face.setValue("blink", shut+auto*(1-smile)*close);
+      face.setValue("puzzled", puzzled+awake*curious);
+      face.setValue("surprised", surprise);
+      // Looking diagonally must not spend the same iris weight twice.
+      const down = .64*vertical.read(time)*(1-present) + .43*nod;
+      const eyesOpen = awake*(1-curious)/Math.max(1,Math.abs(gaze)+Math.abs(down));
+      face.setValue("glanceLeft", eyesOpen*Math.max(0,gaze));
+      face.setValue("glanceRight", eyesOpen*Math.max(0,-gaze));
+      face.setValue("glanceDown", eyesOpen*Math.max(0,down));
+      face.setValue("glanceUp", eyesOpen*Math.max(0,-down));
+      face.setValue("openHand", open+.21*rest*arc(beat,5.43,6.54,7.41,8.82)*(1-open));
       face.update();
     }
 
     function advance(dt) {
       time += dt;
-      const end = action ? Math.min(start + durations[action], cut + .78) : Infinity;
-      if (time >= end) {
-        start = end;
-        action = pending;
-        pending = "";
-        cut = Infinity;
-      }
+      if (time >= end) action = "";
       sample();
     }
 
-    return {select, play, advance, get action() { return pending || action; }};
+    return {select, play, follow, advance, get action() { return action; }};
   };
 })();

@@ -270,7 +270,7 @@
       const ratio = Math.min(Math.max(1.5, devicePixelRatio || 1), 2, 2800 / Math.max(width, height));
       const w = Math.round(width * ratio), h = Math.round(height * ratio);
       if (portrait.width !== w || portrait.height !== h) renderer.setSize(w, h, false);
-      if (!clean && now - lastProof >= 125) {
+      if (!clean && now - lastProof >= 30) {
         // Reuse the drawing buffer without reallocating it twice per tick.
         const side = Math.min(w, h, 512);
         renderer.setViewport(0, h-side, side, side);
@@ -406,14 +406,31 @@
       });
     }
 
+    // Project the eyes through the actual inspection camera, including zoom.
+    // Only idle, front-facing views follow the pointer. Never track a drag.
+    const eye = new T.Vector3();
+    function lookAtPointer(e) {
+      if (!playing || clean || e.pointerType === "touch" || e.buttons ||
+          !["body", "torso", "face"].includes(frame) || Math.abs(yaw) >= 78) return;
+      const rect = portrait.getBoundingClientRect();
+      vrm.humanoid.getRawBoneNode("head").localToWorld(eye.set(0,.054,.09)).project(camera);
+      const x = (e.clientX-rect.left - (1+eye.x)*rect.width*.5);
+      const y = (e.clientY-rect.top - (1-eye.y)*rect.height*.5);
+      const radius = Math.max(85, Math.min(rect.width,rect.height)*.29);
+      motion.follow(Math.tanh(x/radius), Math.tanh(y/radius), Math.cos(T.MathUtils.degToRad(yaw)));
+    }
+    const releaseGaze = () => motion.follow(0,0,0);
     let drag;
+    portrait.addEventListener("pointerleave", releaseGaze);
     portrait.addEventListener("pointerdown", e => {
       if (e.button || drag) return;
+      releaseGaze();
       portrait.setPointerCapture(e.pointerId);
       drag = {id: e.pointerId, x: e.clientX, y: e.clientY};
     });
     portrait.addEventListener("pointermove", e => {
-      if (drag?.id !== e.pointerId) return;
+      if (!drag) return lookAtPointer(e);
+      if (drag.id !== e.pointerId) return;
       const sensitivity = 245 / Math.min(viewport.clientWidth, viewport.clientHeight);
       rotate((drag.x - e.clientX) * sensitivity, (e.clientY - drag.y) * sensitivity * .45);
       drag.x = e.clientX;
