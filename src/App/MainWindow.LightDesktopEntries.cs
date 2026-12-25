@@ -32,7 +32,9 @@ namespace DesktopOrganizer
             var previousEntries = new Dictionary<string, (Border Anchor, ToggleButton Button)>(StringComparer.OrdinalIgnoreCase);
             foreach ((string id, Border anchor) in _lightDesktopEntries)
             {
-                (VisualTreeHelper.GetParent(anchor) as Panel)?.Children.Remove(anchor);
+                // 只有拖拽提升的入口需要从画布收回。网格中的入口保留原父节点和布局。
+                if (ReferenceEquals(VisualTreeHelper.GetParent(anchor), IconCanvas))
+                    IconCanvas.Children.Remove(anchor);
                 if (_lightDesktopEntryButtons.TryGetValue(id, out ToggleButton? button))
                     previousEntries[id] = (anchor, button);
             }
@@ -51,7 +53,7 @@ namespace DesktopOrganizer
                     !ReferenceEquals(previous.Anchor, _draggedElement))
                 {
                     previous.Button.IsChecked = _lightDesktopDrawerId == group.Id;
-                    AttachLightDesktopEntry(group, previous.Anchor, previous.Button);
+                    RegisterLightDesktopEntry(group, previous.Anchor, previous.Button);
                     continue;
                 }
                 var content = new Grid { Margin = new Thickness(10, 0, 9, 0) };
@@ -127,7 +129,7 @@ namespace DesktopOrganizer
                 button.ToolTipOpening += (_, _) => UpdateEntryHint();
                 UpdateEntryHint();
                 UpdateEntryAppearance();
-                var anchor = new Border { Width = GetGroupDisplayWidth(group), Height = GroupHeaderHeight,
+                var anchor = new Border { Height = GroupHeaderHeight,
                     Child = button, Tag = group, BorderThickness = new Thickness(1), CornerRadius = new CornerRadius(7),
                     BorderBrush = MediaBrushes.Transparent, Background = MediaBrushes.Transparent,
                     ContextMenu = registration.HeaderMenu };
@@ -149,7 +151,7 @@ namespace DesktopOrganizer
                     Grid.SetColumn(button, 1);
                     editGrid.Children.Add(handle); editGrid.Children.Add(button); anchor.Child = editGrid;
                 }
-                AttachLightDesktopEntry(group, anchor, button);
+                RegisterLightDesktopEntry(group, anchor, button);
             }
             RefreshLightDesktopSection();
             if (_lightDesktopDrawerId is string openId && _groupPeekVisuals.ContainsKey(openId))
@@ -159,12 +161,9 @@ namespace DesktopOrganizer
             }
         }
 
-        private void AttachLightDesktopEntry(GroupInfo group, Border anchor, ToggleButton button)
+        private void RegisterLightDesktopEntry(GroupInfo group, Border anchor, ToggleButton button)
         {
-            // 拖拽提升和投放预览会临时改变入口外观；重新挂载时恢复创建基线。
-            anchor.Width = GetGroupDisplayWidth(group);
-            anchor.Height = GroupHeaderHeight;
-            anchor.Margin = new Thickness(0);
+            // 拖拽提升和投放预览会临时改变入口外观；网格负责最终宽度与边距。
             anchor.Background = MediaBrushes.Transparent;
             anchor.BorderBrush = MediaBrushes.Transparent;
             anchor.BorderThickness = new Thickness(1);
@@ -172,12 +171,21 @@ namespace DesktopOrganizer
             _lightDesktopEntryButtons[group.Id] = button;
             Canvas.SetLeft(anchor, group.X); Canvas.SetTop(anchor, group.Y);
             Panel.SetZIndex(anchor, GroupNormalZIndex);
-            IconCanvas.Children.Add(anchor);
         }
 
-        private void RefreshLightDesktopSection()
+        private bool HasSameLightDesktopEntries(List<GroupInfo> entries)
         {
-            double scrollOffset = _lightDesktopSectionScroll?.VerticalOffset ?? 0;
+            if (_lightDesktopSectionScroll?.Content is not Grid items || items.Children.Count != entries.Count)
+                return false;
+            for (int i = 0; i < entries.Count; i++)
+                if (!_lightDesktopEntries.TryGetValue(entries[i].Id, out Border? anchor) ||
+                    !ReferenceEquals(items.Children[i], anchor) || ReferenceEquals(anchor, _draggedElement))
+                    return false;
+            return true;
+        }
+
+        private void RemoveLightDesktopSection()
+        {
             _lightDesktopSectionScroll = null;
             _lightDesktopSection = null;
             if (_joinedLightDesktopProject != null)
@@ -188,8 +196,16 @@ namespace DesktopOrganizer
             foreach (FrameworkElement visual in _lightDesktopDecorations)
                 IconCanvas.Children.Remove(visual);
             _lightDesktopDecorations.Clear();
+        }
+
+        private void RefreshLightDesktopSection()
+        {
             var entries = GetOtherCategoryEntries();
-            if (entries.Count > 0)
+            if (entries.Count == 0)
+            {
+                RemoveLightDesktopSection();
+            }
+            else
             {
                 Point origin = GetOtherCategoryOrigin();
                 double left = origin.X, top = origin.Y;
@@ -211,12 +227,10 @@ namespace DesktopOrganizer
                     !(_groupDragMoved && _draggedGroup == group) &&
                     Math.Abs(group.X - left) < 0.5 && Math.Abs(group.Width - sectionWidth) < 0.5 &&
                     Math.Abs(group.Y + group.Height - sectionTop) < 0.5);
-                bool joined = project != null && _groupPeekVisuals.ContainsKey(project.Id);
-                if (joined)
+                Border? joinedProject = null;
+                if (project != null && _groupPeekVisuals.TryGetValue(project.Id, out GroupPeekVisualRegistration? registration))
                 {
-                    GroupPeekVisualRegistration registration = _groupPeekVisuals[project!.Id];
-                    _joinedLightDesktopProject = registration.Container;
-                    _joinedLightDesktopProject.CornerRadius = new CornerRadius(11, 11, 0, 0);
+                    joinedProject = registration.Container;
                     // Outer 的固定尺寸外还有边框；只调整底板，保持图标和入口坐标不变。
                     Thickness border = registration.Container.BorderThickness;
                     sectionBorder = new Thickness(border.Left, 0, border.Right, border.Bottom);
@@ -224,6 +238,23 @@ namespace DesktopOrganizer
                     // 底板略托入底部留白，避免缩放取整后透明边框透出壁纸。
                     sectionTop = project.Y + registration.Outer.Height;
                 }
+                // 常规刷新会摘掉画布上的底板。顺序和接缝不变时整块复用，保留滚动位置。
+                if (_lightDesktopSection is { Child: Grid currentBody } current &&
+                    ReferenceEquals(_joinedLightDesktopProject, joinedProject) &&
+                    current.BorderThickness == sectionBorder && HasSameLightDesktopEntries(entries))
+                {
+                    Canvas.SetLeft(current, left);
+                    Canvas.SetTop(current, sectionTop);
+                    currentBody.RowDefinitions[0].Height = new GridLength(top - sectionTop);
+                    _lightDesktopSectionScroll!.MaxHeight = viewportHeight;
+                    if (VisualTreeHelper.GetParent(current) == null) IconCanvas.Children.Add(current);
+                    return;
+                }
+                double scrollOffset = _lightDesktopSectionScroll?.VerticalOffset ?? 0;
+                RemoveLightDesktopSection();
+                _joinedLightDesktopProject = joinedProject;
+                bool joined = joinedProject != null;
+                if (joinedProject != null) joinedProject.CornerRadius = new CornerRadius(11, 11, 0, 0);
                 var section = new Border { Width = sectionWidth,
                     Background = LightDesktopSurfaceBrush, Padding = new Thickness(0, 0, 0, 4),
                     BorderThickness = sectionBorder, BorderBrush = sectionBorderBrush,

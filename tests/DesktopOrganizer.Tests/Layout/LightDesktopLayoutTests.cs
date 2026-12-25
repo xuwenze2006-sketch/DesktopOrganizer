@@ -59,6 +59,8 @@ public sealed partial class LightDesktopLayoutTests
         for (int warmup = 0; warmup < 5; warmup++) { refresh(); f.Measure(); }
         GroupInfo group = f.Group("文档");
         Border original = f.Field<Dictionary<string, Border>>("_lightDesktopEntries")[group.Id];
+        ScrollViewer viewport = f.Field<ScrollViewer>("_lightDesktopSectionScroll");
+        DependencyObject parent = VisualTreeHelper.GetParent(original);
 
         const int iterations = 8;
         long before = GC.GetAllocatedBytesForCurrentThread();
@@ -68,6 +70,9 @@ public sealed partial class LightDesktopLayoutTests
         TestContext.WriteLine($"{extraEntries + 5} 个入口稳定刷新含离屏布局：{bytes} 字节/轮。");
         Assert.IsLessThan(budget, bytes, "稳定入口刷新不应重新分配所有按钮、内容和模板实例。");
         Assert.AreSame(original, f.Field<Dictionary<string, Border>>("_lightDesktopEntries")[group.Id]);
+        Assert.AreSame(viewport, f.Field<ScrollViewer>("_lightDesktopSectionScroll"));
+        Assert.AreSame(parent, VisualTreeHelper.GetParent(original));
+        Assert.AreSame(f.Window.IconCanvas, VisualTreeHelper.GetParent(f.Field<Border>("_lightDesktopSection")));
     }
 
     [STATestMethod]

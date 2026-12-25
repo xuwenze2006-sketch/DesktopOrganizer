@@ -101,7 +101,8 @@ public sealed partial class PhysicalFolderDropTests
         CollectionAssert.AreEqual(originalOrder, fixture.Layout.Groups.Single().ItemNames);
         Assert.Contains(name, fixture.Layout.Groups.Single().ManuallyAssignedItemNames);
         Assert.IsTrue(fixture.Layout.ItemTags.TryGetValue(name, out List<string>? restoredTags), "撤销后的刷新不能清掉原标签。");
-        CollectionAssert.AreEqual(tags, restoredTags);
+        // A full refresh normalizes tag order using the current culture.
+        CollectionAssert.AreEqual(tags.Order(StringComparer.CurrentCultureIgnoreCase).ToArray(), restoredTags);
         if (inboxState >= 0)
         {
             Assert.AreEqual(firstSeen, fixture.Layout.ItemFirstSeenUtcTicks[name]);
