@@ -537,6 +537,11 @@ namespace DesktopOrganizer
                 normalizedIdentities[key] = value;
             }
             _appLayout.ItemIdentities = normalizedIdentities;
+            _appLayout.UndoItemsAwaitingScan = (_appLayout.UndoItemsAwaitingScan ?? [])
+                .Where(name => !string.IsNullOrWhiteSpace(name) &&
+                    normalizedIdentities.TryGetValue(name, out var identity) &&
+                    identity.Kind == DesktopItemKind.FileSystem && !string.IsNullOrWhiteSpace(identity.FileId))
+                .ToHashSet(StringComparer.OrdinalIgnoreCase);
 
             var normalizedOriginalPositions = new Dictionary<string, IconPosition>(StringComparer.OrdinalIgnoreCase);
             foreach ((string key, IconPosition value) in _appLayout.AutoClassificationOriginalPositions)

@@ -6,28 +6,6 @@ namespace DesktopOrganizer
         // 默认关闭，仅由显式测量入口启用；每次调用捕获本轮 recorder。
         internal DesktopRefreshPerformanceRecorder? RefreshPerformanceRecorder { get; set; }
 
-        // 仅核对撤销回填后的第一次可靠扫描。普通保存替换文件时沿用原有空间布局规则。
-        private readonly Dictionary<string, DesktopItemIdentityInfo> _undoItemsAwaitingScan =
-            new(StringComparer.OrdinalIgnoreCase);
-
-        private void CheckRestoredPlacements(DesktopScanSnapshot snapshot,
-            IReadOnlyDictionary<string, DesktopItemIdentityInfo> previous, IReadOnlySet<string> newNames)
-        {
-            foreach (var (name, restored) in _undoItemsAwaitingScan)
-            {
-                if (!newNames.Contains(name) || !previous.TryGetValue(name, out var prior) ||
-                    !PhysicalIdentityMatches(prior, restored) ||
-                    !snapshot.Identities.TryGetValue(name, out var current) ||
-                    string.IsNullOrWhiteSpace(current.FileId) ||
-                    string.Equals(current.FileId, restored.FileId, StringComparison.OrdinalIgnoreCase) ||
-                    !PathsEqual(current.LastKnownPath, restored.LastKnownPath))
-                    continue;
-
-                WorkspaceLayoutManager.RemoveItemPlacements(_appLayout, name);
-            }
-            _undoItemsAwaitingScan.Clear();
-        }
-
         internal static GroupRangeSelectionAnchor? ReconcileSelectionForNewDesktopItems(
             HashSet<string> selectedItemNames,
             GroupRangeSelectionAnchor? rangeSelectionAnchor,
@@ -151,6 +129,9 @@ namespace DesktopOrganizer
             NormalizeLayout();
 
             var existing = new Dictionary<string, string>(_desktopItems, StringComparer.OrdinalIgnoreCase);
+            // 只为撤销回填保留位置，不把尚未扫描的文件加入可交互的图标列表。
+            foreach (string restored in _appLayout.UndoItemsAwaitingScan)
+                existing.Remove(restored);
             _selectedItemNames.RemoveWhere(name => !existing.ContainsKey(name));
             bool layoutChanged = RemoveMissingAndDuplicateGroupItems(existing);
             layoutChanged |= ReconcileAutoCategoryMembership(
@@ -194,6 +175,9 @@ namespace DesktopOrganizer
 
             int columns = GetGridColumnCount();
             var occupiedGridCells = new HashSet<(int Column, int Row)>();
+            foreach (string restored in _appLayout.UndoItemsAwaitingScan)
+                if (_appLayout.FreeIcons.TryGetValue(restored, out var reserved))
+                    occupiedGridCells.Add(GetNearestGridCell(reserved.X, reserved.Y));
             var freeTargets = new Dictionary<string, FreeIconVisualTarget>(StringComparer.OrdinalIgnoreCase);
             List<(string Name, string FullPath)> orderedFreeItems = existing
                 .Where(pair => !groupedNames.Contains(pair.Key))
@@ -278,14 +262,14 @@ namespace DesktopOrganizer
                 index++;
             }
 
-            foreach (string key in _appLayout.FreeIcons.Keys.Where(k => !existing.ContainsKey(k)).ToList())
+            foreach (string key in _appLayout.FreeIcons.Keys.Where(k => IsMissingFromLayout(existing, k)).ToList())
             {
                 _appLayout.FreeIcons.Remove(key);
                 layoutChanged = true;
             }
 
             foreach (string key in _appLayout.AutoClassificationOriginalPositions.Keys
-                         .Where(k => !existing.ContainsKey(k))
+                         .Where(k => IsMissingFromLayout(existing, k))
                          .ToList())
             {
                 _appLayout.AutoClassificationOriginalPositions.Remove(key);
@@ -599,6 +583,9 @@ namespace DesktopOrganizer
             }
         }
 
+        private bool IsMissingFromLayout(Dictionary<string, string> existing, string name) =>
+            !existing.ContainsKey(name) && !_appLayout.UndoItemsAwaitingScan.Contains(name);
+
         private bool RemoveMissingAndDuplicateGroupItems(Dictionary<string, string> existing)
         {
             bool changed = false;
@@ -610,7 +597,7 @@ namespace DesktopOrganizer
                 for (int i = group.ItemNames.Count - 1; i >= 0; i--)
                 {
                     string name = group.ItemNames[i];
-                    if (!existing.ContainsKey(name) || !seen.Add(name))
+                    if (IsMissingFromLayout(existing, name) || !seen.Add(name))
                     {
                         group.ItemNames.RemoveAt(i);
                         changed = true;
@@ -657,6 +644,7 @@ namespace DesktopOrganizer
 
                 await Dispatcher.InvokeAsync(() =>
                 {
+                    _readingRefresh = null;
                     using var uiTotal = recorder?.Start("ui-total");
                     using var uiMeasurement = recorder?.Start("prepare");
                     if (!PrepareDesktopRefresh(snapshot, request))
@@ -667,7 +655,7 @@ namespace DesktopOrganizer
                     bool clearIconCache = request.ClearIconCache || _clearIconsOnRecovery;
                     _clearIconsOnRecovery = false;
                     uiMeasurement?.Next("compare");
-                    bool snapshotChanged = !_desktopSnapshotInitialized || _undoItemsAwaitingScan.Count != 0 ||
+                    bool snapshotChanged = !_desktopSnapshotInitialized || _appLayout.UndoItemsAwaitingScan.Count != 0 ||
                         !snapshot.MatchesContent(_desktopItems, _desktopCategories,
                             _reliableDesktopCategoryNames, _appLayout.ItemIdentities);
 
@@ -730,8 +718,7 @@ namespace DesktopOrganizer
                         previousIdentities,
                         snapshot.Identities,
                         confirmedRenames);
-                    if (_undoItemsAwaitingScan.Count != 0)
-                        CheckRestoredPlacements(snapshot, previousIdentities, newItemNames);
+                    identityLayoutChanged |= CheckRestoredPlacements(snapshot, previousIdentities, confirmedRenames);
                     _groupRangeSelectionAnchor = ReconcileSelectionForNewDesktopItems(
                         _selectedItemNames,
                         _groupRangeSelectionAnchor,

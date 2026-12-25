@@ -32,7 +32,8 @@ namespace DesktopOrganizer
                 RejectIncompleteDesktopSnapshot(snapshot);
                 return false;
             }
-            if (snapshot.HasUnreadableKnownIdentity(_appLayout.ItemIdentities))
+            if (snapshot.HasUnreadableKnownIdentity(_appLayout.ItemIdentities) ||
+                HasUnreadableRestoredRename(snapshot))
             {
                 RejectIncompleteDesktopSnapshot(snapshot, identityReadIncomplete: true);
                 return false;

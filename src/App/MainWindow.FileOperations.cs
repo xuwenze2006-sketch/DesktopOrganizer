@@ -47,16 +47,28 @@ namespace DesktopOrganizer
                  !string.Equals(current.FileId, expectedIdentity, StringComparison.Ordinal)))
                 return false;
 
-            _undoItemsAwaitingScan.Remove(displayName);
+            _appLayout.UndoItemsAwaitingScan.Remove(displayName);
             WorkspaceLayoutManager.RemoveItemPlacements(_appLayout, displayName);
-            _appLayout.InboxItems.Remove(displayName);
-            _appLayout.ItemTags.Remove(displayName);
-            _appLayout.ItemFirstSeenUtcTicks.Remove(displayName);
-            _appLayout.ItemLastMovedUtcTicks.Remove(displayName);
+            RemoveFileOrganizationMetadata(displayName);
+            _appLayout.ItemIdentities.Remove(displayName);
             _desktopItems.Remove(displayName);
             _desktopCategories.Remove(displayName);
+            _reliableDesktopCategoryNames.Remove(displayName);
+            _pendingAutoClassificationCandidates.Remove(displayName);
+            if (string.Equals(_groupRangeSelectionAnchor?.ItemName, displayName, StringComparison.OrdinalIgnoreCase))
+                _groupRangeSelectionAnchor = null;
+            if (string.Equals(_lastIconMenuAnchor, displayName, StringComparison.OrdinalIgnoreCase))
+                _lastIconMenuAnchor = null;
             InvalidateIconCacheLocations([fullPath]);
             return true;
+        }
+
+        private void RemoveFileOrganizationMetadata(string name)
+        {
+            _appLayout.InboxItems.Remove(name);
+            _appLayout.ItemTags.Remove(name);
+            _appLayout.ItemFirstSeenUtcTicks.Remove(name);
+            _appLayout.ItemLastMovedUtcTicks.Remove(name);
         }
 
         internal static void RemoveCompletedRecycleItemsFromSelection(
@@ -153,7 +165,7 @@ namespace DesktopOrganizer
                         ? $"已将“{pending.DisplayName}”移入真实文件夹“{Path.GetFileName(pending.Move.TargetFolderPath)}”，已记入撤销历史"
                         : $"已移动“{pending.DisplayName}”，但账本终态未能可靠确认；不可自动撤销，请在操作中心核对");
                 _diagnostics.Log($"MOVE success source={pending.Move.SourcePath}, destination={operation.DestinationPath}, journalPersisted={completion.JournalPersisted}");
-                RequestDesktopRefresh(clearIconCache: false, statusMessage: null);
+                RequestRefreshAfterFileChange(StatusText.Text);
                 return;
             }
 
@@ -174,7 +186,7 @@ namespace DesktopOrganizer
                 "移动失败",
                 MessageBoxButton.OK,
                 MessageBoxImage.Warning);
-            RequestDesktopRefresh(clearIconCache: false, statusMessage: null);
+            RequestRefreshAfterFileChange(StatusText.Text);
         }
 
         private JournaledPhysicalMoveCompletion ExecuteJournaledPhysicalFolderMove(
@@ -339,10 +351,10 @@ namespace DesktopOrganizer
                 RebuildDesktopIconsAndSaveLayout();
             else
                 RebuildDesktopIcons();
-            RequestDesktopRefresh(clearIconCache: false, statusMessage: null);
             RequestRecycleBinStatusRefresh(changed: true);
 
             StatusText.Text = FormatFileOperationStatus(completion.Message);
+            RequestRefreshAfterFileChange(StatusText.Text);
             if (completion.Details != null)
                 MessageBox.Show(completion.Details, "回收站操作需要核对", MessageBoxButton.OK, MessageBoxImage.Warning);
         }
@@ -392,8 +404,6 @@ namespace DesktopOrganizer
             UndoMoveCompletion operation = completion.Operation;
             if (operation.Kind == UndoMoveCompletionKind.Success)
             {
-                // A scan taken before undo can still be waiting to apply and remove the restored group item.
-                CancelActiveDesktopRefresh();
                 if (completion.JournalEntry != null)
                 {
                     TryProcessUndoLayout(completion.JournalEntry);
@@ -403,7 +413,7 @@ namespace DesktopOrganizer
                                 completion.JournalEntry?.State == FileOperationJournalState.Succeeded
                     ? $"已撤销“{record.DisplayName}”的文件移动"
                     : $"“{record.DisplayName}”已移回原位置，但账本终态未能可靠保存；请在操作中心核对";
-                RequestDesktopRefresh(clearIconCache: true, statusMessage: status);
+                RequestRefreshAfterFileChange(status, clearIconCache: true);
                 _diagnostics.Log($"UNDO_MOVE success source={record.SourcePath}, destination={record.DestinationPath}, journalPersisted={completion.JournalPersisted}");
                 return;
             }
@@ -522,7 +532,7 @@ namespace DesktopOrganizer
             handled = true;
             if (record.Snapshot == null)
                 return false;
-            _undoItemsAwaitingScan[record.DisplayName] = restoredIdentity;
+            _appLayout.UndoItemsAwaitingScan.Add(record.DisplayName);
             if (!FileMoveUndoLayout.Restore(_appLayout, record.DisplayName, restoredIdentity, record.Snapshot,
                     _canceledAutoCategoryGroupIds, CreatePlacementFallbackPosition))
                 return false;

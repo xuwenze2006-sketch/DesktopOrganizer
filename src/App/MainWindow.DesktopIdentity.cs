@@ -50,6 +50,31 @@ namespace DesktopOrganizer
             }
         }
 
+        // 同路径身份缺失由快照检查。刚撤销的文件在首次回填前又改名时，也要保留事件等待重试。
+        private bool HasUnreadableRestoredRename(DesktopScanSnapshot snapshot)
+        {
+            var pending = _appLayout.UndoItemsAwaitingScan;
+            if (pending.Count == 0) return false;
+
+            lock (_desktopRenameLock)
+            {
+                foreach (var operation in _pendingDesktopRenames)
+                {
+                    string original = Path.GetFileName(operation.OldFullPath);
+                    if (pending.Contains(original) &&
+                        _appLayout.ItemIdentities.TryGetValue(original, out var restored) &&
+                        PathsEqual(restored.LastKnownPath, operation.OldFullPath) &&
+                        snapshot.Identities.TryGetValue(Path.GetFileName(operation.NewFullPath), out var target) &&
+                        target.Kind == DesktopItemKind.FileSystem && string.IsNullOrWhiteSpace(target.FileId) &&
+                        PathsEqual(target.LastKnownPath, operation.NewFullPath))
+                    {
+                        return true;
+                    }
+                }
+            }
+            return false;
+        }
+
         private List<DesktopRenameOperation> DrainDesktopRenames()
         {
             lock (_desktopRenameLock)
@@ -63,6 +88,30 @@ namespace DesktopOrganizer
                 _pendingDesktopRenames.Clear();
                 return operations;
             }
+        }
+
+        // 只核对撤销后的首次可靠扫描。改名已在本批次中迁移，不能再按旧名称清除新归属。
+        private bool CheckRestoredPlacements(DesktopScanSnapshot snapshot,
+            IReadOnlyDictionary<string, DesktopItemIdentityInfo> previous,
+            IReadOnlyDictionary<string, string> confirmedRenames)
+        {
+            var pending = _appLayout.UndoItemsAwaitingScan;
+            if (pending.Count == 0) return false;
+
+            var renamedTargets = confirmedRenames.Values.ToHashSet(StringComparer.OrdinalIgnoreCase);
+            foreach (string name in pending)
+            {
+                if (confirmedRenames.ContainsKey(name) || renamedTargets.Contains(name)) continue;
+                if (previous.TryGetValue(name, out var restored) &&
+                    snapshot.Identities.TryGetValue(name, out var current) &&
+                    PhysicalIdentityMatches(restored, current)) continue;
+
+                // 原件已不在当前桌面，或另一桌面目录有同名项。非活动工作区也不能保留旧位置。
+                WorkspaceLayoutManager.RemoveItemPlacements(_appLayout, name);
+                RemoveFileOrganizationMetadata(name);
+            }
+            pending.Clear();
+            return true; // 即使文件没有变化，也需要把本次核验结果一并保存。
         }
 
         private bool ReconcileDesktopItemIdentities(
@@ -260,8 +309,11 @@ namespace DesktopOrganizer
             snapshot.Identities.TryGetValue(
                 newName,
                 out DesktopItemIdentityInfo? scannedIdentity);
-            if (!oldPathKnown ||
-                !WatcherRenameIdentitiesAreCompatible(storedIdentity, scannedIdentity))
+            // 校验快照后也可能收到新事件。待核验的撤销资料只跟随可确认的原件。
+            bool compatible = _appLayout.UndoItemsAwaitingScan.Contains(oldName)
+                ? storedIdentity != null && scannedIdentity != null && PhysicalIdentityMatches(storedIdentity, scannedIdentity)
+                : WatcherRenameIdentitiesAreCompatible(storedIdentity, scannedIdentity);
+            if (!oldPathKnown || !compatible)
             {
                 return false;
             }

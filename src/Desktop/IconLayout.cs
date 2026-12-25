@@ -163,6 +163,9 @@ namespace DesktopOrganizer
         /// <summary>已回填或因身份替换而跳过的撤销条目；与布局同一快照保存，防止崩溃后重复回填。</summary>
         public List<string> ProcessedUndoLayoutEntryIds { get; set; } = new();
 
+        // 撤销回填到首次可靠扫描之间可能发生切换、保存或退出。身份复用根布局的 ItemIdentities。
+        public HashSet<string> UndoItemsAwaitingScan { get; set; } = new(StringComparer.OrdinalIgnoreCase);
+
         // Per stable group ID, independent of workspace layout snapshots.
         public Dictionary<string, double> GroupScrollOffsets { get; set; } = new(StringComparer.OrdinalIgnoreCase);
         public bool SnapToGrid { get; set; } = true;
