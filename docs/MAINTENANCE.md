@@ -23,7 +23,7 @@
 | 图标和分组 | `MainWindow.AsyncIcons.cs`、`MainWindow.GroupVisuals.cs` | `ShellIconLoadService`、`VirtualizingGroupPanel` | `ShellIconLoadGenerationTests`、`GroupRefreshTests` | 丢弃过期图标回调。未显示的分组项仍属于布局。 |
 | 拖动、多屏与智能布局 | `MainWindow.FreeIconDrag.cs`、`MainWindow.SmartLayout.cs` | `DesktopGeometry`、`src/Layout/` 中的放置策略 | `DesktopGeometryTests`、`SmartLayoutUndoTests` | 按各屏工作区约束位置。松手时再次判断目标。 |
 | 真实移动、回收站与撤销 | `MainWindow.FileOperationQueue.cs`、`MainWindow.FileOperations.cs`、`MainWindow.OperationJournal.cs`、`OperationCenterWindow.xaml.cs`、`MainWindow.RecycleBinWidget.cs` | `src/Files/FileMoveUndoHistory.cs`、`src/Files/FileMoveUndoExecutor.cs`、`src/Files/FileMoveUndoReplay.cs`、`src/Files/FileMoveUndoLayout.cs`、`src/Files/RecycleBinOperations.cs`、`FileOperationService`、`FileOperationJournalStore`、`operation-journal.json` | `FileOperationJournalTests`、`PhysicalFolderDropTests`、`RecycleBinOperationsTests`、`RecycleBinWidgetMenuTests`、`OperationCenterWindowTests`、`DesktopIdentityContinuityTests` | 先分清磁盘结果、账本保存和布局回填。见[排队与回收站排查](#排队与回收站排查)和[撤销恢复排查](#撤销恢复排查)。 |
-| 重命名与文件剪贴板 | `MainWindow.DesktopRename.cs`、`MainWindow.Clipboard.cs`、`MainWindow.Settings.cs`、`MainWindow.FileOperationQueue.cs` | `DesktopItemRename`、`FilePasteRequest`、`DesktopFileClipboard`、`NativeMethods.FileClipboard.cs` | `FileOperationCommandTests`、`DesktopRenameMenuTests`、`DesktopFileClipboardTests`、`GroupContextMenuTests` | 先核对用户发出命令时的目标，再看进入系统调用前的复查。见[重命名与粘贴排查](#重命名与粘贴排查)。 |
+| 重命名与文件剪贴板 | `MainWindow.DesktopRename.cs`、`MainWindow.FileCopy.cs`、`MainWindow.Clipboard.cs`、`MainWindow.Settings.cs`、`MainWindow.FileOperationQueue.cs` | `DesktopItemRename`、`FilePasteRequest`、`DesktopFileClipboard`、`NativeMethods.FileClipboard.cs` | `FileOperationCommandTests`、`DesktopRenameMenuTests`、`DesktopFileClipboardTests`、`DesktopFileCopyTests`、`FilePasteBatchTests`、`GroupContextMenuTests` | 先核对用户发出命令时的目标，再看进入系统调用前的复查。见[文件复制与批量粘贴排查](#文件复制与批量粘贴排查)和[重命名与粘贴排查](#重命名与粘贴排查)。 |
 | 布局恢复与工作区 | `src/Persistence/MainWindow.Persistence.cs`、`MainWindow.Workspaces.cs` | `PendingExitLayoutRecovery`、`WorkspaceLayoutManager`、`layout.json` | `PendingExitLayoutRecoveryTests`、`WorkspaceLayoutManagerTests` | 读失败时保护原文件。工作区切换只替换约定的视觉字段。 |
 | 只读文件夹入口 | `MainWindow.FolderPortals.cs`、`MainWindow.FolderPortalCommands.cs`、`MainWindow.FolderPortalNavigation.cs`、`src/App/FolderPortalListView.cs`、`src/App/FolderPortalMenu.cs` | `src/App/FolderPortalRuntimeState.cs`、`FolderPortalReadSession.cs`、`FolderPortalService.cs`、`FolderPortalWatcherCoordinator.cs`、`FolderPortalNavigationHistory.cs` | `FolderPortalRuntimeStateTests`、`FolderPortalNavigationTests`、`FolderPortalReadRecoveryTests`、`FolderPortalServiceTests`、`FolderPortalWatcherCoordinatorTests` | 仅当前请求成功时更新历史。排查取消、旧列表或重复刷新见[读取流程](#文件夹入口的读取与刷新)。 |
 | 入口选址和拖放 | `MainWindow.FolderPortals.cs` | `FolderPortalPlacementPolicy.cs`、`DesktopGeometry` | `FolderPortalPlacementTests` | 创建和松手时分别取当前障碍。放置入口保留间距，图标拖放与指针命中只看可见边界。 |
@@ -84,6 +84,18 @@
 磁盘成功与账本成功是两个结果：文件已移动而终态保存失败时，要如实更新界面并进入账本保护态，不能虚构完整撤销能力。启动只核验遗留操作，不自动重做用户文件操作；核验结果会保存到应用账本，已证实完成的撤销可恢复布局。新撤销及本次核验成功的遗留撤销带有布局恢复契约，回填与根布局内的处理记录一起保存；即使成功终态已经落盘而布局保存前再次崩溃，下次仍会补回。处理记录不能随工作区切换或按数量截断；旧账本中缺少契约的既有成功历史不自动回放，避免覆盖后来的布局编辑。
 
 文件粘贴也通过 `TryStartFileTask` 预留路径、进入 STA 队列和释放占用。只有 Windows Shell 粘贴传入 `entries: null`，不受操作账本保护态限制，也没有应用内撤销记录。Windows 可能在取消或报错前已处理部分文件，结束后要重新扫描。
+
+### 文件复制与批量粘贴排查
+
+用下方 `FileOperations` 筛选组。选区和连续命令的测试在 `DesktopFileCopyTests`，批量预检和图标复用的测试在 `FilePasteBatchTests`。均使用临时目录和模拟文件剪贴板。
+
+| 现象 | 检查位置 | 离线回归 |
+|---|---|---|
+| 按下 Ctrl+C 后复制了后来选中的项目，或右键多选时混入同名替换文件 | 核对 `CaptureCopySelection` 和 `CopyDesktopFiles`。菜单每次打开都要先完成右键选中，再记下整组选区。延迟回调和窗口按键应走相同的身份核验。 | `CopyShortcut_`、`CopyMenu_`、`CopyDirect_` |
+| 连按 Ctrl+C、Ctrl+V 误用旧剪切内容，或复制后粘贴出同名新文件 | 查看 `_pendingKeyboardCopy` 对应的成功结果和 `_lastFileCopy` 的序号。外部程序改写剪贴板后不沿用旧身份。 | `CopyChain_` |
+| 复制失败后仍能粘贴旧的剪切内容 | 同一剪贴板序号下首次独立粘贴应提示，明确再次粘贴才继续。检查 `_failedCopySequence` 和 `_menuCopy` 的归属。 | `CopyFailure_` |
+| 粘贴很多项目时界面卡住或预检失败后图标仍忙 | 先预留路径，再用 `PrepareAsync` 采集身份。测试用 501 个不同的临时文件检查后台线程与重复路径，预检后仍须在 STA 核对一次。 | `PasteBatch_` |
+| 文件没变化却整桌面重建，或目标文件夹迟迟不能再接收拖放 | 核对 `UpdatePasteVisuals` 和 `ApplyFileOperationState`，确认释放时更新的是当前可见图标，且目标目录仍存在。 | `PasteVisuals_` |
 
 ### 重命名与粘贴排查
 
@@ -181,7 +193,7 @@
 ```powershell
 $filters = @{
     Portals = 'FullyQualifiedName~FolderPortal'
-    FileOperations = 'FullyQualifiedName~PhysicalFolderDropTests|FullyQualifiedName~FileOperation|FullyQualifiedName~DesktopIdentity|FullyQualifiedName~DesktopItemRename|FullyQualifiedName~RestoreLayoutAfterUndo|FullyQualifiedName~OperationCenterWindowTests|FullyQualifiedName~FileMoveUndo|FullyQualifiedName~DesktopKeyboardCommand|FullyQualifiedName~ControlPanelUiContract|FullyQualifiedName~RecycleBin|FullyQualifiedName~DesktopFileClipboard|FullyQualifiedName~DesktopRename|FullyQualifiedName~IconBatchAction|FullyQualifiedName~WorkspaceNamingFlow|FullyQualifiedName~DesktopPathRefreshTests|FullyQualifiedName~GroupContextMenuTests|FullyQualifiedName~DesktopRefreshDebouncerTests|FullyQualifiedName~SafeModeTests|FullyQualifiedName~DesktopRefreshStagePerformanceTests'
+    FileOperations = 'FullyQualifiedName~PhysicalFolderDropTests|FullyQualifiedName~FileOperation|FullyQualifiedName~DesktopIdentity|FullyQualifiedName~DesktopItemRename|FullyQualifiedName~RestoreLayoutAfterUndo|FullyQualifiedName~OperationCenterWindowTests|FullyQualifiedName~FileMoveUndo|FullyQualifiedName~DesktopKeyboardCommand|FullyQualifiedName~ControlPanelUiContract|FullyQualifiedName~RecycleBin|FullyQualifiedName~DesktopFileClipboard|FullyQualifiedName~DesktopRename|FullyQualifiedName~IconBatchAction|FullyQualifiedName~WorkspaceNamingFlow|FullyQualifiedName~DesktopPathRefreshTests|FullyQualifiedName~GroupContextMenuTests|FullyQualifiedName~DesktopRefreshDebouncerTests|FullyQualifiedName~SafeModeTests|FullyQualifiedName~DesktopRefreshStagePerformanceTests|FullyQualifiedName~DesktopFileCopy|FullyQualifiedName~FilePaste|FullyQualifiedName~IconMenuKeyboardFocus'
     Undo = 'FullyQualifiedName~PhysicalFolderDropTests|FullyQualifiedName~FileOperation|FullyQualifiedName~RestoreLayoutAfterUndo|FullyQualifiedName~DesktopIdentityContinuityTests|FullyQualifiedName~WorkspaceLayoutManagerTests|FullyQualifiedName~OperationCenterWindowTests|FullyQualifiedName~DesktopKeyboardCommand|FullyQualifiedName~DesktopItemRename'
     Workbench = 'FullyQualifiedName~Focus|FullyQualifiedName~Study|FullyQualifiedName~Search|FullyQualifiedName~Agenda|FullyQualifiedName~TestProjectFiles'
     Refresh = 'FullyQualifiedName~DesktopRefreshDebouncerTests|FullyQualifiedName~DesktopPathRefreshTests|FullyQualifiedName~SafeModeTests|FullyQualifiedName~DesktopIdentityContinuityTests|FullyQualifiedName~WatcherError_RecoversChanges|FullyQualifiedName~DesktopDirectoryScannerTests'

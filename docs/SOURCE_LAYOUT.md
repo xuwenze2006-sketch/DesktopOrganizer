@@ -60,7 +60,7 @@
 | `Icons/` | 图标加载、缓存、失效处理和图标交互 |
 | `Layout/` | 多屏几何、放置、智能布局与布局撤销 |
 | `Groups/` | 分组、展开、拖放、滚动与虚拟化 |
-| `Files/` | 文件操作、账本、重命名、剪贴板与回收站。命令排队与反馈见 `FileOperationCommandTests.cs`，菜单与剪贴板夹具见 `DesktopRenameMenuTests.cs`、`DesktopFileClipboardTests.cs` 和[重命名与粘贴排查](MAINTENANCE.md#重命名与粘贴排查)。拖放预览与确认在 `PhysicalFolderDropTests.cs`，队列与身份检查在 `PhysicalFolderDropTests.Queue.cs`，撤销按历史、执行、回放、工作区与刷新拆在 `PhysicalFolderDropTests.Undo*.cs`，共用夹具在 `PhysicalFolderDropTests.Fixtures.cs`。回收站见 `RecycleBinOperationsTests.cs`、`RecycleBinWidgetMenuTests.cs` 和[排队与回收站排查](MAINTENANCE.md#排队与回收站排查)。操作中心见 `OperationCenterWindowTests.cs` 和[排查表](MAINTENANCE.md#撤销恢复排查) |
+| `Files/` | 文件操作、账本、重命名、剪贴板与回收站。复制选区、连续操作与批量预检见 `DesktopFileCopyTests.cs`、`FilePasteBatchTests.cs` 和[文件复制与批量粘贴排查](MAINTENANCE.md#文件复制与批量粘贴排查)。命令排队与反馈见 `FileOperationCommandTests.cs`，菜单与剪贴板夹具见 `DesktopRenameMenuTests.cs`、`DesktopFileClipboardTests.cs` 和[重命名与粘贴排查](MAINTENANCE.md#重命名与粘贴排查)。拖放预览与确认在 `PhysicalFolderDropTests.cs`，队列与身份检查在 `PhysicalFolderDropTests.Queue.cs`，撤销按历史、执行、回放、工作区与刷新拆在 `PhysicalFolderDropTests.Undo*.cs`，共用夹具在 `PhysicalFolderDropTests.Fixtures.cs`。回收站见 `RecycleBinOperationsTests.cs`、`RecycleBinWidgetMenuTests.cs` 和[排队与回收站排查](MAINTENANCE.md#排队与回收站排查)。操作中心见 `OperationCenterWindowTests.cs` 和[排查表](MAINTENANCE.md#撤销恢复排查) |
 | `Portals/` | 只读目录入口、导航、监听与读取恢复 |
 | `Inbox/` | 收件箱、批量归组、标签与未保存编辑 |
 | `Rules/` | 自动分类、规则预览和整理数据导入 |
