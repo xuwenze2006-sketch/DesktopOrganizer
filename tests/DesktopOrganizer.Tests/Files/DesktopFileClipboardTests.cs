@@ -312,7 +312,7 @@ public sealed class DesktopFileClipboardTests
         public void Rebuild()
         {
             typeof(MainWindow).GetMethod("RebuildDesktopIcons", BindingFlags.Instance | BindingFlags.NonPublic)!
-                .Invoke(Window, [null, false]);
+                .Invoke(Window, [false]);
             Measure();
         }
         public void Measure()

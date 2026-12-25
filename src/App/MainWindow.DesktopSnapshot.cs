@@ -9,6 +9,11 @@ namespace DesktopOrganizer
             ClassificationConfirmation
         }
 
+        private bool MatchesAcceptedDesktop(DesktopScanSnapshot snapshot) =>
+            _desktopSnapshotInitialized && _appLayout.UndoItemsAwaitingScan.Count == 0 &&
+            snapshot.MatchesContent(_desktopItems, _desktopCategories,
+                _reliableDesktopCategoryNames, _appLayout.ItemIdentities);
+
         // 在 UI 线程按顺序验证。旧位置的失败结果也必须丢弃，不能触发当前桌面的故障提示和重试。
         private bool ValidateDesktopSnapshot(DesktopScanSnapshot snapshot, DesktopSnapshotUse use,
             DesktopRefreshRequest? refresh = null)

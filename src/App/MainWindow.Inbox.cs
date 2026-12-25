@@ -1,23 +1,6 @@
 // 待整理收件箱：所有动作仅修改本地虚拟布局
 namespace DesktopOrganizer
 {
-    internal sealed record InboxListItemView(
-        string DisplayName,
-        string SuggestedCategory,
-        string MatchReason,
-        string Reliability,
-        string ReviewState,
-        string TagsText,
-        bool CanAccept,
-        DesktopItemIdentityInfo ExpectedIdentity)
-    {
-        public string TagsSummary => string.IsNullOrWhiteSpace(TagsText)
-            ? "标签：无"
-            : $"标签：{TagsText}";
-    }
-
-    internal sealed record ManualGroupChoice(string Id, string Name);
-
     public partial class MainWindow
     {
         private void InboxButton_Click(object sender, RoutedEventArgs e)
@@ -27,34 +10,9 @@ namespace DesktopOrganizer
             dialog.ShowDialog();
         }
 
-        internal IReadOnlyList<InboxListItemView> GetInboxItems() =>
-            _appLayout.InboxItems
-                .OrderBy(pair => pair.Value.ReviewState)
-                .ThenBy(pair => pair.Value.DetectedUtc)
-                .ThenBy(pair => pair.Key, StringComparer.CurrentCultureIgnoreCase)
-                .Select(pair => new InboxListItemView(
-                    pair.Key,
-                    string.IsNullOrWhiteSpace(pair.Value.SuggestedCategoryName)
-                        ? "待确认"
-                        : pair.Value.SuggestedCategoryName,
-                    pair.Value.MatchReason,
-                    pair.Value.Reliability == ClassificationReliability.Reliable
-                        ? "可靠"
-                        : "待确认",
-                    pair.Value.ReviewState == InboxReviewState.Deferred
-                        ? "以后处理"
-                        : "待处理",
-                    ItemTagPolicy.FormatEditorText(
-                        _appLayout.ItemTags.TryGetValue(pair.Key, out List<string>? tags)
-                            ? tags
-                            : null),
-                    pair.Value.Reliability == ClassificationReliability.Reliable,
-                    pair.Value.Identity.Copy()))
-                .ToList();
-
         internal IReadOnlyList<ManualGroupChoice> GetManualInboxGroups() =>
             _appLayout.Groups
-                .Where(group => !group.IsAutoCategory && string.IsNullOrWhiteSpace(group.UserRuleId))
+                .Where(ManualGroupMembership.IsManualGroup)
                 .OrderBy(group => group.Name, StringComparer.CurrentCultureIgnoreCase)
                 .Select(group => new ManualGroupChoice(group.Id, group.Name))
                 .ToList();
@@ -67,14 +25,21 @@ namespace DesktopOrganizer
                 paused: false).Count;
 
         internal bool TrySetInboxItemTags(
-            string displayName,
+            InboxListItemView row,
             string? editorText,
-            DesktopItemIdentityInfo expectedIdentity,
             out string message)
         {
-            if (!IsCurrentInboxItem(displayName, expectedIdentity))
+            if (!CanReviewInbox(out message)) return false;
+            string displayName = row.DisplayName;
+            if (!IsCurrentInboxItem(displayName, row.ExpectedIdentity) ||
+                row.DesktopRevision != _desktopPaths?.Revision)
             {
                 message = "该待整理项目已变化，请刷新桌面后重试；本次未修改标签。";
+                return false;
+            }
+            if (row.TagsText != GetInboxTagsText(displayName))
+            {
+                message = "已保存的标签已变化，本次未修改标签。可先复制草稿，再点“放弃修改”查看最新标签。";
                 return false;
             }
 
@@ -100,30 +65,6 @@ namespace DesktopOrganizer
             return true;
         }
 
-        private bool IsCurrentInboxItem(string displayName, DesktopItemIdentityInfo expectedIdentity) =>
-            _appLayout.InboxItems.TryGetValue(displayName, out InboxItemInfo? inboxItem) &&
-            _appLayout.ItemIdentities.TryGetValue(displayName, out DesktopItemIdentityInfo? currentIdentity) &&
-            InboxQueueManager.IdentitiesMatch(inboxItem.Identity, currentIdentity) &&
-            InboxQueueManager.IdentitiesMatch(expectedIdentity, currentIdentity) &&
-            InboxQueueManager.IdentitiesMatch(expectedIdentity, inboxItem.Identity);
-
-        private bool TryValidateInboxActionIdentity(
-            string displayName,
-            DesktopItemIdentityInfo expectedIdentity,
-            out string message)
-        {
-            message = string.Empty;
-            if (IsCurrentInboxItem(displayName, expectedIdentity))
-            {
-                return true;
-            }
-
-            message = FormatInboxActionError(_appLayout.InboxItems.ContainsKey(displayName)
-                ? InboxActionOutcome.StaleIdentity
-                : InboxActionOutcome.NotFound);
-            return false;
-        }
-
         internal bool TryAcceptInboxSuggestion(
             string displayName,
             DesktopItemIdentityInfo expectedIdentity,
@@ -146,7 +87,7 @@ namespace DesktopOrganizer
                 return false;
             }
 
-            if (!ApplyInboxAcceptancePlan(plan))
+            if (!ApplyInboxAcceptancePlan(plan, explicitReview: true))
             {
                 message = "项目身份已经变化，未修改收件箱或布局。";
                 return false;
@@ -166,6 +107,7 @@ namespace DesktopOrganizer
             IReadOnlyList<InboxListItemView> expectedItems,
             out string message)
         {
+            if (!CanReviewInbox(out message)) return false;
             IReadOnlyList<InboxAcceptancePlan> plans =
                 InboxQueueManager.PlanAutomaticAcceptances(
                     _appLayout.InboxItems,
@@ -179,16 +121,13 @@ namespace DesktopOrganizer
                 return false;
             }
 
-            var expectedIdentities = expectedItems.ToDictionary(
-                item => item.DisplayName,
-                item => item.ExpectedIdentity,
-                StringComparer.OrdinalIgnoreCase);
+            var displayed = expectedItems.ToDictionary(item => item.DisplayName, StringComparer.OrdinalIgnoreCase);
+            var memberships = GetInboxMemberships();
             List<InboxAcceptancePlan> currentDisplayedPlans = plans
-                .Where(plan => expectedIdentities.TryGetValue(
-                    plan.DisplayName, out DesktopItemIdentityInfo? expectedIdentity) &&
-                    IsCurrentInboxItem(plan.DisplayName, expectedIdentity))
+                .Where(plan => displayed.TryGetValue(plan.DisplayName, out var row) &&
+                    IsCurrentInboxReview(row, memberships, checkSuggestion: true))
                 .ToList();
-            int acceptedCount = ApplyInboxAcceptancePlans(currentDisplayedPlans);
+            int acceptedCount = ApplyInboxAcceptancePlans(currentDisplayedPlans, explicitReview: true);
             if (acceptedCount == 0)
             {
                 message = "建议对应的项目状态已变化或尚未显示，本次未修改收件箱或布局。";
@@ -296,6 +235,7 @@ namespace DesktopOrganizer
             string targetGroupId,
             out string message)
         {
+            if (!CanReviewInbox(out message)) return false;
             GroupInfo? target = _appLayout.Groups.FirstOrDefault(group =>
                 group is not null &&
                 !string.IsNullOrWhiteSpace(group.Id) &&
@@ -312,6 +252,7 @@ namespace DesktopOrganizer
 
             int movedCount = 0;
             int skippedCount = 0;
+            var memberships = GetInboxMemberships();
             var visitedNames = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
             foreach (InboxListItemView item in expectedItems)
             {
@@ -319,7 +260,7 @@ namespace DesktopOrganizer
                 {
                     continue;
                 }
-                if (!IsCurrentInboxItem(item.DisplayName, item.ExpectedIdentity) ||
+                if (!IsCurrentInboxReview(item, memberships, checkSuggestion: false) ||
                     !ApplyInboxManualGroupMove(item.DisplayName, targetGroupId).Succeeded)
                 {
                     skippedCount++;
@@ -453,22 +394,12 @@ namespace DesktopOrganizer
             return before != metadata.Count;
         }
 
-        private bool ApplyAutomaticInboxAcceptances()
-        {
-            IReadOnlyList<InboxAcceptancePlan> plans = InboxQueueManager.PlanAutomaticAcceptances(
-                _appLayout.InboxItems,
-                _appLayout.ItemIdentities,
-                _appLayout.Groups,
-                paused: !IsAutoClassificationActive);
-            return ApplyInboxAcceptancePlans(plans) > 0;
-        }
-
-        private int ApplyInboxAcceptancePlans(IReadOnlyList<InboxAcceptancePlan> plans)
+        private int ApplyInboxAcceptancePlans(IReadOnlyList<InboxAcceptancePlan> plans, bool explicitReview)
         {
             int acceptedCount = 0;
             foreach (InboxAcceptancePlan plan in plans)
             {
-                if (ApplyInboxAcceptancePlan(plan))
+                if (ApplyInboxAcceptancePlan(plan, explicitReview))
                 {
                     acceptedCount++;
                 }
@@ -476,7 +407,7 @@ namespace DesktopOrganizer
             return acceptedCount;
         }
 
-        private bool ApplyInboxAcceptancePlan(InboxAcceptancePlan plan)
+        private bool ApplyInboxAcceptancePlan(InboxAcceptancePlan plan, bool explicitReview)
         {
             InboxActionResult completion = InboxQueueManager.CompleteAcceptance(
                 _appLayout.InboxItems,
@@ -495,11 +426,13 @@ namespace DesktopOrganizer
                     ClonePosition(position);
             }
 
+            bool overridesRule = false;
             foreach (GroupInfo candidate in _appLayout.Groups.Where(group =>
                          group.IsAutoCategory || !string.IsNullOrWhiteSpace(group.UserRuleId)))
             {
-                candidate.ItemNames.RemoveAll(name =>
+                int removed = candidate.ItemNames.RemoveAll(name =>
                     name.Equals(plan.DisplayName, StringComparison.OrdinalIgnoreCase));
+                if (removed != 0 && !string.IsNullOrWhiteSpace(candidate.UserRuleId)) overridesRule = true;
                 candidate.ManuallyAssignedItemNames.RemoveAll(name =>
                     name.Equals(plan.DisplayName, StringComparison.OrdinalIgnoreCase));
             }
@@ -519,6 +452,8 @@ namespace DesktopOrganizer
             {
                 target.ItemNames.Add(plan.DisplayName);
             }
+            // 用户明确用建议分类替换规则分组后，下次自动应用不能夺回该项目。
+            if (explicitReview && overridesRule) target.ManuallyAssignedItemNames.Add(plan.DisplayName);
             _appLayout.FreeIcons.Remove(plan.DisplayName);
             _appLayout.ItemLastMovedUtcTicks[plan.DisplayName] = DateTime.UtcNow.Ticks;
             UpdateAutoCategoryGroupSize(target);

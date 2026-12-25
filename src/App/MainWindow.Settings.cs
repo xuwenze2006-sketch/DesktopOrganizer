@@ -116,6 +116,7 @@ namespace DesktopOrganizer
         {
             if (_isSafeModeActive)
             {
+                ResetDeferredAutomation();
                 CancelPendingFileCopy();
                 if (updateWatchers)
                 {

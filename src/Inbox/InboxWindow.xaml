@@ -52,9 +52,9 @@
                             </Grid.RowDefinitions>
                             <TextBlock Text="{Binding DisplayName}" FontWeight="SemiBold" FontSize="14" TextTrimming="CharacterEllipsis" ToolTip="{Binding DisplayName}"/>
                             <TextBlock Grid.Row="1" Margin="0,5,0,0" Foreground="{StaticResource WarmDialogTextBrush}" TextTrimming="CharacterEllipsis">
-                                <Run Text="建议归入 "/><Run Text="{Binding SuggestedCategory}"/>
-                                <Run Text="  ·  "/><Run Text="{Binding Reliability}"/>
-                                <Run Text="  ·  "/><Run Text="{Binding ReviewState}"/>
+                                <Run Text="建议归入 "/><Run Text="{Binding SuggestedCategory, Mode=OneWay}"/>
+                                <Run Text="  ·  "/><Run Text="{Binding Reliability, Mode=OneWay}"/>
+                                <Run Text="  ·  "/><Run Text="{Binding ReviewState, Mode=OneWay}"/>
                             </TextBlock>
                             <TextBlock Grid.Row="2" Text="{Binding MatchReason}" Margin="0,4,0,0"
                                        Foreground="{StaticResource WarmDialogSecondaryTextBrush}" TextTrimming="CharacterEllipsis" ToolTip="{Binding MatchReason}"/>

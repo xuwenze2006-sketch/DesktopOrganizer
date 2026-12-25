@@ -25,9 +25,7 @@ namespace DesktopOrganizer
             RebuildDesktopIcons(saveLayoutAfterRebuild: true);
         }
 
-        private void RebuildDesktopIcons(
-            IReadOnlySet<string>? newItemCandidates = null,
-            bool saveLayoutAfterRebuild = false)
+        private void RebuildDesktopIcons(bool saveLayoutAfterRebuild = false)
         {
             if (_isClosing)
             {
@@ -36,11 +34,6 @@ namespace DesktopOrganizer
                     SaveLayout();
                 }
                 return;
-            }
-
-            if (newItemCandidates != null)
-            {
-                _pendingAutoClassificationCandidates.UnionWith(newItemCandidates);
             }
 
             if (_isRebuildingVisualTree)
@@ -61,13 +54,7 @@ namespace DesktopOrganizer
                 do
                 {
                     _rebuildRequested = false;
-                    var candidatesForPass = new HashSet<string>(
-                        _pendingAutoClassificationCandidates,
-                        StringComparer.OrdinalIgnoreCase);
-                    _pendingAutoClassificationCandidates.Clear();
-                    RebuildDesktopIconsCore(
-                        candidatesForPass,
-                        saveLayoutWhenChanged: !saveLayoutAfterRebuild);
+                    RebuildDesktopIconsCore(saveLayoutWhenChanged: !saveLayoutAfterRebuild);
                     passCount++;
                 }
                 while (_rebuildRequested && !_isClosing && passCount < 2);
@@ -107,9 +94,7 @@ namespace DesktopOrganizer
             }
         }
 
-        private void RebuildDesktopIconsCore(
-            IReadOnlySet<string> newItemCandidates,
-            bool saveLayoutWhenChanged)
+        private void RebuildDesktopIconsCore(bool saveLayoutWhenChanged)
         {
             if (_isClosing)
             {
@@ -138,10 +123,6 @@ namespace DesktopOrganizer
                 existing,
                 _desktopCategories,
                 _reliableDesktopCategoryNames);
-            layoutChanged |= AutoClassifyNewDesktopItems(
-                existing,
-                _desktopCategories,
-                newItemCandidates);
 
             var groupedNames = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
             var targetGroupFingerprints = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
@@ -655,9 +636,8 @@ namespace DesktopOrganizer
                     bool clearIconCache = request.ClearIconCache || _clearIconsOnRecovery;
                     _clearIconsOnRecovery = false;
                     uiMeasurement?.Next("compare");
-                    bool snapshotChanged = !_desktopSnapshotInitialized || _appLayout.UndoItemsAwaitingScan.Count != 0 ||
-                        !snapshot.MatchesContent(_desktopItems, _desktopCategories,
-                            _reliableDesktopCategoryNames, _appLayout.ItemIdentities);
+                    bool snapshotChanged = !MatchesAcceptedDesktop(snapshot) ||
+                        (_retryDesktopAutomation && !HasPendingFileOperations);
 
                     // 可靠性可能变化而身份字段相同；未变化快照也必须替换运行时类型。
                     _desktopItemTypes.ReplaceSnapshot(snapshot.KnownFileSystemTypes);
@@ -749,20 +729,17 @@ namespace DesktopOrganizer
                         inboxBaselineWasEstablished,
                         utcNow);
                     uiMeasurement?.Next("automation");
-                    bool inboxAutoApplied = ApplyAutomaticInboxAcceptances();
-                    bool userRulesChanged = snapshot.PhysicalScanComplete && snapshot.ShellScanComplete &&
-                        ApplyEnabledOrganizationRules();
+                    bool automationChanged = snapshot.PhysicalScanComplete && snapshot.ShellScanComplete &&
+                        ApplyDesktopAutomation(newItemNames, inboxBaselineWasEstablished);
                     UpdateInboxButton();
 
-                    // 新项目先经过收件箱；只有用户已明确开启“新项目归类”且建议可靠时，
-                    // 上面的收件箱接受计划才会把它加入虚拟分类。这里不再绕过审阅队列。
                     uiMeasurement?.Next("visuals");
                     string? completionStatus = ResolveRefreshStatus(request.Status);
-                    RebuildDesktopIcons(new HashSet<string>(StringComparer.OrdinalIgnoreCase));
+                    RebuildDesktopIcons();
                     uiMeasurement?.Next("save-request");
                     if (identityLayoutChanged || inboxResult.Changed ||
                         inboxResult.BaselineChanged || organizationMetadataChanged ||
-                        inboxAutoApplied || userRulesChanged)
+                        automationChanged)
                     {
                         SaveLayout();
                     }

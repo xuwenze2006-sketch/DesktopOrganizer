@@ -995,7 +995,7 @@ public sealed partial class DesktopPathRefreshTests
 
         public string[] WatcherPaths() => (string[])Invoke("GetDesktopWatcherPaths")!;
 
-        public void Rebuild() => Invoke("RebuildDesktopIconsCore", new HashSet<string>(), false);
+        public void Rebuild() => Invoke("RebuildDesktopIconsCore", false);
 
         public string IconCacheKey(string path) => (string)typeof(MainWindow).GetMethod(
             "GetIconCacheKey", PrivateInstance | BindingFlags.Static)!.Invoke(Window, [path])!;

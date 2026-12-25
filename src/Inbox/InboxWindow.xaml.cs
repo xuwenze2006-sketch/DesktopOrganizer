@@ -231,9 +231,8 @@ namespace DesktopOrganizer
                 _loadedTagEditorText,
                 TagEditorBox.Text);
             bool succeeded = _mainWindow.TrySetInboxItemTags(
-                selectedName,
+                selected,
                 TagEditorBox.Text,
-                selected.ExpectedIdentity,
                 out string message);
             if (succeeded)
             {
@@ -309,16 +308,19 @@ namespace DesktopOrganizer
             List<string> previousDisplayOrder = InboxList.Items.Cast<InboxListItemView>()
                 .Select(item => item.DisplayName).ToList();
             string message;
-            if (selectedItems.Count == 1)
+            bool currentTarget = _mainWindow.GetManualInboxGroups().Contains(group);
+            if (currentTarget && selectedItems.Count == 1)
             {
                 InboxListItemView selected = selectedItems[0];
-                bool succeeded = _mainWindow.TryMoveInboxItemToManualGroup(
-                    selected.DisplayName, group.Id, selected.ExpectedIdentity, out message);
+                bool succeeded = _mainWindow.TryValidateInboxReview(selected, checkSuggestion: false, out message) &&
+                    _mainWindow.TryMoveInboxItemToManualGroup(
+                        selected.DisplayName, group.Id, selected.ExpectedIdentity, out message);
                 Refresh(succeeded ? null : selected.DisplayName, selectedIndex);
             }
             else
             {
-                _ = _mainWindow.TryMoveInboxItemsToManualGroup(selectedItems, group.Id, out message);
+                if (currentTarget) _ = _mainWindow.TryMoveInboxItemsToManualGroup(selectedItems, group.Id, out message);
+                else message = "目标手工分组已变化，请核对分组后重试。";
                 Refresh(fallbackIndex: selectedIndex, previousDisplayOrder: previousDisplayOrder);
                 RestoreRemainingBatchSelection(selectedItems);
             }
@@ -524,7 +526,7 @@ namespace DesktopOrganizer
             !isRepeat &&
             canAcceptAll;
 
-        private void RunSelectedAction(InboxAction action)
+        private void RunSelectedAction(InboxAction action, bool checkSuggestion)
         {
             InboxListItemView? selected = Selected;
             if (selected == null)
@@ -539,7 +541,8 @@ namespace DesktopOrganizer
             }
 
             int selectedIndex = InboxList.SelectedIndex;
-            bool succeeded = action(selected.DisplayName, selected.ExpectedIdentity, out string message);
+            bool succeeded = _mainWindow.TryValidateInboxReview(selected, checkSuggestion, out string message) &&
+                action(selected.DisplayName, selected.ExpectedIdentity, out message);
             if (succeeded)
             {
                 StatusText.Text = message;
@@ -563,7 +566,7 @@ namespace DesktopOrganizer
             };
             if (selectedAction != null)
             {
-                RunSelectedAction(selectedAction);
+                RunSelectedAction(selectedAction, checkSuggestion: action == InboxKeyboardAction.AcceptSuggestion);
             }
         }
 

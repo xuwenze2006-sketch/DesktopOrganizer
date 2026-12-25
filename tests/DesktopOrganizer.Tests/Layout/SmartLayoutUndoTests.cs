@@ -2146,7 +2146,7 @@ public sealed class SmartLayoutUndoTests
             bool applied = (bool)(InvokePrivateMethod(
                 window,
                 "ApplyInboxAcceptancePlan",
-                plan) ?? false);
+                plan, true) ?? false);
 
             GroupInfo createdGroup = layout.Groups.Single(group =>
                 group.IsAutoCategory &&

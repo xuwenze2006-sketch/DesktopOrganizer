@@ -54,7 +54,7 @@ namespace DesktopOrganizer
             _desktopItems.Remove(displayName);
             _desktopCategories.Remove(displayName);
             _reliableDesktopCategoryNames.Remove(displayName);
-            _pendingAutoClassificationCandidates.Remove(displayName);
+            _deferredNewItems.Remove(displayName);
             if (string.Equals(_groupRangeSelectionAnchor?.ItemName, displayName, StringComparison.OrdinalIgnoreCase))
                 _groupRangeSelectionAnchor = null;
             if (string.Equals(_lastIconMenuAnchor, displayName, StringComparison.OrdinalIgnoreCase))

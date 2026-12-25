@@ -24,6 +24,7 @@ namespace DesktopOrganizer
         {
             error = _isClosing ? "程序正在退出，无法更改工作区。"
                 : HasPendingFileOperations ? "真实文件任务正在进行，完成后才能更改工作区快照。"
+                : _retryDesktopAutomation ? "正在更新文件归组，请完成后再更改工作区快照。"
                 : _autoClassifyInProgress ? "自动分类正在计算，完成后才能更改工作区快照。"
                 : IsUserInteractionActive() ? "请先结束当前拖动或缩放，再更改工作区快照。"
                 : string.Empty;
@@ -172,7 +173,6 @@ namespace DesktopOrganizer
             CancelActiveDesktopRefresh();
             CancelAllPortalReads();
             StopGroupPeek();
-            _pendingAutoClassificationCandidates.Clear();
             ResetAllInteractionState(restoreDraggedVisual: true);
             PrepareLayoutForPersistence();
             if (!WorkspaceLayoutManager.TryActivate(_appLayout, workspaceId, DateTime.UtcNow))

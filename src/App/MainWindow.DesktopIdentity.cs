@@ -359,6 +359,7 @@ namespace DesktopOrganizer
             TransformDictionaryKeys(_appLayout.AutoClassificationOriginalPositions, renameMap, targetNames);
             TransformDictionaryKeys(_appLayout.ItemIdentities, renameMap, targetNames);
             TransformDictionaryKeys(_appLayout.InboxItems, renameMap, targetNames);
+            TransformDictionaryKeys(_deferredNewItems, renameMap, targetNames);
             TransformDictionaryKeys(_appLayout.ItemTags, renameMap, targetNames);
             TransformDictionaryKeys(_appLayout.ItemFirstSeenUtcTicks, renameMap, targetNames);
             TransformDictionaryKeys(_appLayout.ItemLastMovedUtcTicks, renameMap, targetNames);

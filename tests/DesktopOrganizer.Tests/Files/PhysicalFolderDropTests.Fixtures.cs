@@ -236,7 +236,7 @@ public sealed partial class PhysicalFolderDropTests
 
         public void Rebuild()
         {
-            Invoke("RebuildDesktopIconsCore", new HashSet<string>(), false);
+            Invoke("RebuildDesktopIconsCore", false);
             Window.RootGrid.Measure(new Size(1200, 800));
             Window.RootGrid.Arrange(new Rect(0, 0, 1200, 800));
         }

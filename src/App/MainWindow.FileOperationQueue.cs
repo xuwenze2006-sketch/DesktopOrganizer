@@ -63,7 +63,10 @@ namespace DesktopOrganizer
 
             _fileOperationCount = Math.Max(0, _fileOperationCount - 1);
             if (reservedKeys.Contains(RecycleBinWidgetLocation)) _isRecycleBinEmptying = false;
-            if (!_isClosing && !Dispatcher.HasShutdownStarted) UpdateFileOperationButtons();
+            if (_isClosing || Dispatcher.HasShutdownStarted) return;
+            UpdateFileOperationButtons();
+            if (!HasPendingFileOperations && _retryDesktopAutomation)
+                RequestRefreshAfterFileChange(statusMessage: null);
         }
 
         private void UpdateFileOperationButtons()
@@ -71,6 +74,7 @@ namespace DesktopOrganizer
             UpdateUndoFileMoveButton();
             UpdateEmptyRecycleBinCommands();
             UpdateSmartLayoutUndoButton();
+            UpdateAutoClassificationControls();
         }
 
         private string FormatFileOperationStatus(string message) =>

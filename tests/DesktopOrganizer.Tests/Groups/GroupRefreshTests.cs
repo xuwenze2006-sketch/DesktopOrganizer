@@ -759,7 +759,7 @@ public sealed class GroupRefreshTests
         public T Field<T>(string name) => (T)typeof(MainWindow).GetField(name, PrivateInstance)!.GetValue(Window)!;
         public void Set(string name, object value) => typeof(MainWindow).GetField(name, PrivateInstance)!.SetValue(Window, value);
         public void Invoke(string name, params object[] args) => typeof(MainWindow).GetMethod(name, PrivateInstance)!.Invoke(Window, args);
-        public void Rebuild() => Invoke("RebuildDesktopIconsCore", new HashSet<string>(), false);
+        public void Rebuild() => Invoke("RebuildDesktopIconsCore", false);
 
         public void Dispose()
         {
