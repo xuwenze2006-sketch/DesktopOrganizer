@@ -88,7 +88,7 @@ namespace DesktopOrganizer
             try
             {
                 DesktopScanSnapshot snapshot = await Task.Run(
-                    () => ScanDesktopSnapshot(_lifetimeCts.Token),
+                    () => DesktopScanSnapshot.Read(_desktopPathResolver, _lifetimeCts.Token),
                     _lifetimeCts.Token);
 
                 if (!ValidateDesktopSnapshot(snapshot, DesktopSnapshotUse.ClassificationPreview))
@@ -133,7 +133,7 @@ namespace DesktopOrganizer
                 Dictionary<string, string> acceptedItems = _desktopItems;
                 KeyValuePair<string, string>[] acceptedEntries = acceptedItems.ToArray();
                 DesktopScanSnapshot verifiedSnapshot = await Task.Run(
-                    () => ScanDesktopSnapshot(_lifetimeCts.Token),
+                    () => DesktopScanSnapshot.Read(_desktopPathResolver, _lifetimeCts.Token),
                     _lifetimeCts.Token);
                 if (!ValidateDesktopSnapshot(verifiedSnapshot, DesktopSnapshotUse.ClassificationConfirmation))
                 {
@@ -144,8 +144,8 @@ namespace DesktopOrganizer
                     BuildAutoClassificationPreviewPlan(verifiedSnapshot);
                 if (snapshot.Paths.Revision != verifiedSnapshot.Paths.Revision ||
                     !ReferenceEquals(acceptedItems, _desktopItems) || !acceptedEntries.SequenceEqual(_desktopItems) ||
-                    !DesktopSnapshotMatches(snapshot.Items, snapshot.Categories, snapshot.ReliableCategoryNames, verifiedSnapshot) ||
-                    !DesktopIdentityMapsEqual(snapshot.Identities, verifiedSnapshot.Identities) ||
+                    !verifiedSnapshot.MatchesContent(snapshot.Items, snapshot.Categories,
+                        snapshot.ReliableCategoryNames, snapshot.Identities) ||
                     plan.Count != verifiedPlan.Count || plan.Any(pair =>
                         !verifiedPlan.TryGetValue(pair.Key, out List<string>? names) ||
                         !pair.Value.SequenceEqual(names, StringComparer.Ordinal)))

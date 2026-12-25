@@ -30,7 +30,7 @@ namespace DesktopOrganizer
                 RejectIncompleteDesktopSnapshot(snapshot);
                 return false;
             }
-            if (HasUnreadableKnownDesktopIdentity(snapshot.Identities))
+            if (snapshot.HasUnreadableKnownIdentity(_appLayout.ItemIdentities))
             {
                 RejectIncompleteDesktopSnapshot(snapshot, identityReadIncomplete: true);
                 return false;
@@ -108,7 +108,7 @@ namespace DesktopOrganizer
                 else
                 {
                     snapshot.Identities[displayName] =
-                        CreateShellDesktopItemIdentity(location, parsingName, isFolder);
+                        DesktopItemIdentityReader.FromShell(location, parsingName, isFolder);
                 }
             }
         }

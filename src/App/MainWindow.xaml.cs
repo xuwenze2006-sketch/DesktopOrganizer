@@ -216,18 +216,6 @@ namespace DesktopOrganizer
         private string? _pushPreviewDraggedName;
         private string? _pushPreviewTargetName;
 
-        private sealed record DesktopScanSnapshot(
-            Dictionary<string, string> Items,
-            Dictionary<string, DesktopCategoryDefinition> Categories,
-            HashSet<string> ReliableCategoryNames,
-            Dictionary<string, DesktopItemIdentityInfo> Identities,
-            bool PhysicalScanComplete,
-            bool ShellScanComplete,
-            DesktopPathSnapshot Paths)
-        {
-            public Dictionary<string, bool> KnownFileSystemTypes { get; init; } = new(StringComparer.OrdinalIgnoreCase);
-        }
-
         private sealed record DesktopRenameOperation(
             string OldFullPath,
             string NewFullPath);

@@ -1,5 +1,4 @@
 using System.Collections;
-using System.Reflection;
 using Microsoft.VisualStudio.TestTools.UnitTesting;
 
 namespace DesktopOrganizer.Tests;
@@ -7,11 +6,6 @@ namespace DesktopOrganizer.Tests;
 [TestClass]
 public sealed class DesktopSnapshotComparisonTests
 {
-    private static readonly MethodInfo CompareSnapshot = typeof(MainWindow).GetMethod(
-        "DesktopSnapshotMatches", BindingFlags.Static | BindingFlags.NonPublic)!;
-    private static readonly Type SnapshotType = typeof(MainWindow).GetNestedType(
-        "DesktopScanSnapshot", BindingFlags.NonPublic)!;
-
     public TestContext TestContext { get; set; } = null!;
 
     [TestMethod]
@@ -78,6 +72,7 @@ public sealed class DesktopSnapshotComparisonTests
     [DataRow("items")]
     [DataRow("categories")]
     [DataRow("reliability")]
+    [DataRow("identities")]
     public void DifferentCounts_ReturnWithoutEnumeratingNames(string changedCollection)
     {
         var current = new Snapshot();
@@ -89,6 +84,7 @@ public sealed class DesktopSnapshotComparisonTests
             case "items": next.Items.Clear(); break;
             case "categories": next.Categories.Clear(); break;
             case "reliability": next.Reliable.Clear(); break;
+            case "identities": next.Identities.Clear(); break;
         }
         var countedItems = new CountingDictionary(current.Items);
 
@@ -127,29 +123,46 @@ public sealed class DesktopSnapshotComparisonTests
         Assert.IsFalse(Matches(current, next));
     }
 
-    private static bool Matches(
-        Snapshot current, Snapshot next, IReadOnlyDictionary<string, string>? currentItems = null)
+    [TestMethod]
+    [DataRow("replacement", false)]
+    [DataRow("unreadable", true)]
+    [DataRow("different-path", false)]
+    [DataRow("previously-unknown", false)]
+    public void SameName_RequiresIdentityComparisonAndRejectsLossOfKnownId(string change, bool reject)
     {
-        var unavailable = new DesktopPathState(null, null, false, null);
-        object scan = Activator.CreateInstance(SnapshotType,
-            next.Items, next.Categories, next.Reliable,
-            new Dictionary<string, DesktopItemIdentityInfo>(StringComparer.OrdinalIgnoreCase),
-            true, true, new DesktopPathSnapshot(unavailable, unavailable, 1))!;
-        return (bool)CompareSnapshot.Invoke(null,
-            [currentItems ?? current.Items, current.Categories, current.Reliable, scan])!;
+        var current = new Snapshot();
+        var next = new Snapshot();
+        const string name = "Report.txt";
+        current.Add(name, @"C:\Desktop\Report.txt");
+        next.Add(name, change == "different-path" ? @"D:\Desktop\Report.txt" : @"c:\DESKTOP\Report.txt");
+        next.Identities[name].FileId = change == "replacement" ? "new-id" : null;
+        if (change == "previously-unknown") current.Identities[name].FileId = null;
+
+        Assert.AreEqual(change == "previously-unknown", Matches(current, next));
+        Assert.AreEqual(reject, next.Scan.HasUnreadableKnownIdentity(current.Identities));
     }
+
+    private static bool Matches(
+        Snapshot current, Snapshot next, IReadOnlyDictionary<string, string>? currentItems = null) =>
+        next.Scan.MatchesContent(currentItems ?? current.Items, current.Categories, current.Reliable, current.Identities);
 
     private sealed class Snapshot
     {
-        public Dictionary<string, string> Items { get; } = new(StringComparer.OrdinalIgnoreCase);
-        public Dictionary<string, DesktopCategoryDefinition> Categories { get; } =
-            new(StringComparer.OrdinalIgnoreCase);
-        public HashSet<string> Reliable { get; } = new(StringComparer.OrdinalIgnoreCase);
+        private static readonly DesktopPathState Unavailable = new(null, null, false, null);
+        public DesktopScanSnapshot Scan { get; } = new(
+            new(StringComparer.OrdinalIgnoreCase), new(StringComparer.OrdinalIgnoreCase),
+            new(StringComparer.OrdinalIgnoreCase), new(StringComparer.OrdinalIgnoreCase),
+            true, true, new(Unavailable, Unavailable, 1), new(StringComparer.OrdinalIgnoreCase));
+        public Dictionary<string, string> Items => Scan.Items;
+        public Dictionary<string, DesktopCategoryDefinition> Categories => Scan.Categories;
+        public HashSet<string> Reliable => Scan.ReliableCategoryNames;
+        public Dictionary<string, DesktopItemIdentityInfo> Identities => Scan.Identities;
 
         public void Add(string name, string path, string category = "documents", bool reliable = true)
         {
             Items.Add(name, path);
             Categories.Add(name, new DesktopCategoryDefinition(category, category, 0));
+            Identities.Add(name, new DesktopItemIdentityInfo { LastKnownPath = path, FileId = name });
             if (reliable) Reliable.Add(name);
         }
     }

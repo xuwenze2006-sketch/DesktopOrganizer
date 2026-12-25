@@ -21,7 +21,7 @@ public sealed class DesktopPathRefreshTests
         File.WriteAllText(Path.Combine(fixture.Common, "report.txt"), "public");
         var scan = fixture.Scan();
 
-        Assert.IsTrue(scan.Complete);
+        Assert.IsTrue(scan.PhysicalScanComplete);
         Assert.AreEqual(userPath, scan.Items["report.txt"]);
         Assert.AreEqual("Report.TXT", scan.Items.Keys.Single());
     }
@@ -31,10 +31,9 @@ public sealed class DesktopPathRefreshTests
     {
         using var source = new CancellationTokenSource();
         using var fixture = new Fixture(beforePathRead: source.Cancel);
-        var error = Assert.ThrowsExactly<TargetInvocationException>(() =>
-            fixture.Invoke("ScanDesktopSnapshot", source.Token));
-        Assert.IsInstanceOfType<OperationCanceledException>(error.InnerException);
-        Assert.AreEqual(source.Token, ((OperationCanceledException)error.InnerException).CancellationToken);
+        var error = Assert.ThrowsExactly<OperationCanceledException>(() =>
+            DesktopScanSnapshot.Read(fixture.Resolver, source.Token));
+        Assert.AreEqual(source.Token, error.CancellationToken);
     }
 
     [STATestMethod]
@@ -155,13 +154,10 @@ public sealed class DesktopPathRefreshTests
         string path = Path.Combine(fixture.UserA, "subject.txt");
         if (kind == "file") File.WriteAllText(path, "file");
         else if (kind == "folder") Directory.CreateDirectory(path);
-        object?[] arguments = [path, null];
+        DesktopItemIdentityReader.ReadFile(path, out FileAttributes? attributes);
 
-        typeof(MainWindow).GetMethod("CreateDesktopItemIdentity", BindingFlags.Static | BindingFlags.NonPublic)!
-            .Invoke(null, arguments);
-
-        if (kind == "missing") Assert.IsNull(arguments[1]);
-        else Assert.AreEqual(File.GetAttributes(path), arguments[1]);
+        if (kind == "missing") Assert.IsNull(attributes);
+        else Assert.AreEqual(File.GetAttributes(path), attributes);
     }
 
     [STATestMethod]
@@ -172,13 +168,13 @@ public sealed class DesktopPathRefreshTests
         File.WriteAllText(Path.Combine(fixture.UserB, "new.txt"), "new");
         File.WriteAllText(Path.Combine(fixture.Common, "public.txt"), "public");
 
-        ScanResult before = fixture.Scan();
-        Assert.IsTrue(before.Complete);
+        DesktopScanSnapshot before = fixture.Scan();
+        Assert.IsTrue(before.PhysicalScanComplete);
         CollectionAssert.AreEquivalent(new[] { "old.txt", "public.txt" }, before.Items.Keys.ToArray());
         fixture.UserPath = fixture.UserB;
-        ScanResult after = fixture.Scan();
+        DesktopScanSnapshot after = fixture.Scan();
 
-        Assert.IsTrue(after.Complete);
+        Assert.IsTrue(after.PhysicalScanComplete);
         CollectionAssert.AreEquivalent(new[] { "new.txt", "public.txt" }, after.Items.Keys.ToArray());
         Assert.AreEqual(Path.Combine(fixture.UserB, "new.txt"), after.Items["new.txt"]);
         Assert.IsTrue(after.Paths.Revision > before.Paths.Revision);
@@ -191,9 +187,9 @@ public sealed class DesktopPathRefreshTests
         File.WriteAllText(Path.Combine(fixture.Common, "public.txt"), "public");
         fixture.UserPath = string.Empty;
 
-        ScanResult scan = fixture.Scan();
+        DesktopScanSnapshot scan = fixture.Scan();
 
-        Assert.IsFalse(scan.Complete);
+        Assert.IsFalse(scan.PhysicalScanComplete);
         Assert.IsFalse(scan.Paths.UserDesktop.IsAvailable);
         Assert.IsNull(scan.Paths.UserDesktop.Path);
         Assert.IsEmpty(scan.Items, "用户路径未确定时，不用公共桌面的部分项目替代完整快照。");
@@ -854,11 +850,6 @@ public sealed class DesktopPathRefreshTests
         fixture.WaitForItem("after-recovery.txt");
     }
 
-    internal sealed record ScanResult(
-        Dictionary<string, string> Items,
-        bool Complete,
-        DesktopPathSnapshot Paths);
-
     internal sealed class Fixture : IDisposable
     {
         private const BindingFlags PrivateInstance = BindingFlags.NonPublic | BindingFlags.Instance;
@@ -942,13 +933,7 @@ public sealed class DesktopPathRefreshTests
             Field<int>("_refreshWorkerRunning") == 0 && Field<int>("_refreshRequested") == 0,
             "监听恢复及其刷新尚未结束。");
 
-        public ScanResult Scan()
-        {
-            object snapshot = Invoke("ScanDesktopSnapshot", CancellationToken.None)!;
-            T Property<T>(string name) => (T)snapshot.GetType().GetProperty(name)!.GetValue(snapshot)!;
-            return new ScanResult(Property<Dictionary<string, string>>("Items"),
-                Property<bool>("PhysicalScanComplete"), Property<DesktopPathSnapshot>("Paths"));
-        }
+        public DesktopScanSnapshot Scan() => DesktopScanSnapshot.Read(Resolver, CancellationToken.None);
 
         public void Refresh(bool clearIconCache = false)
         {

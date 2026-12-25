@@ -5,16 +5,12 @@ namespace DesktopOrganizer
     {
         private sealed record PendingPhysicalMove(
             string DisplayName,
-            string SourcePath,
-            string TargetFolderPath,
-            bool AllowAutoRename,
+            PhysicalFolderMoveRequest Move,
             string? SourceGroupId,
             GroupInfo? SourceGroupSnapshot,
             int SourceGroupItemIndex,
             IconPosition? FreePosition,
-            IconPosition? AutoClassificationOriginalPosition,
-            string SourceIdentity,
-            string TargetFolderIdentity);
+            IconPosition? AutoClassificationOriginalPosition);
 
         private sealed record PhysicalMoveCompletion(
             bool Success,
@@ -82,17 +78,14 @@ namespace DesktopOrganizer
             }
 
             if (!FileOperationIdentityGuard.Matches(
-                    pending.SourcePath,
-                    pending.SourceIdentity))
+                    pending.Move.SourcePath,
+                    pending.Move.SourceIdentity))
             {
                 StatusText.Text = $"无法确认“{pending.DisplayName}”仍是当前项目，未排队移动";
                 return PhysicalFolderMoveResult.Rejected;
             }
 
-            if (!TryPlanPhysicalFolderMove(
-                    pending,
-                    out string destinationPath,
-                    out string planningError))
+            if (!pending.Move.TryPlan(out string destinationPath, out string planningError))
             {
                 StatusText.Text = $"未能移动“{pending.DisplayName}”：{planningError}";
                 return PhysicalFolderMoveResult.Rejected;
@@ -104,24 +97,24 @@ namespace DesktopOrganizer
             {
                 Kind = FileOperationJournalKind.MoveIntoFolder,
                 DisplayName = pending.DisplayName,
-                SourcePath = pending.SourcePath,
+                SourcePath = pending.Move.SourcePath,
                 DestinationPath = destinationPath,
-                ExpectedIdentity = pending.SourceIdentity,
+                ExpectedIdentity = pending.Move.SourceIdentity,
                 LayoutSnapshot = snapshot
             };
 
             if (!FileOperationIdentityGuard.Matches(
-                    pending.TargetFolderPath,
-                    pending.TargetFolderIdentity))
+                    pending.Move.TargetFolderPath,
+                    pending.Move.TargetFolderIdentity))
             {
                 StatusText.Text = "无法确认目标文件夹身份，未排队移动";
                 return PhysicalFolderMoveResult.Rejected;
             }
 
             return TryQueueFileOperation(
-                [journalEntry], [pending.SourcePath, pending.TargetFolderPath, destinationPath],
+                [journalEntry], [pending.Move.SourcePath, pending.Move.TargetFolderPath, destinationPath],
                 $"“{pending.DisplayName}”或目标文件夹已有文件操作正在进行", $"移动“{pending.DisplayName}”",
-                token => ExecuteJournaledPhysicalFolderMove(pending, journalEntry, token),
+                token => ExecuteJournaledPhysicalFolderMove(pending.Move, journalEntry, token),
                 result => CompletePhysicalFolderMove(pending, result),
                 () => ShowQueuedPhysicalMove(pending, journalEntry)) is not null
                 ? PhysicalFolderMoveResult.Queued : PhysicalFolderMoveResult.Rejected;
@@ -129,11 +122,11 @@ namespace DesktopOrganizer
 
         private void ShowQueuedPhysicalMove(PendingPhysicalMove pending, FileOperationJournalEntry entry)
         {
-            StatusText.Text = $"已排队：正在把“{pending.DisplayName}”移入“{Path.GetFileName(pending.TargetFolderPath)}”…";
+            StatusText.Text = $"已排队：正在把“{pending.DisplayName}”移入“{Path.GetFileName(pending.Move.TargetFolderPath)}”…";
             // 在 MouseUp 清理完成后再重建。沿用同一路径的新任务不应被旧提示覆盖。
             _ = Dispatcher.BeginInvoke(DispatcherPriority.Background, new Action(() =>
             {
-                if (!_isClosing && IsFileOperationPending(pending.SourcePath) &&
+                if (!_isClosing && IsFileOperationPending(pending.Move.SourcePath) &&
                     _fileMoveHistory.Entries.Any(item => item.Id == entry.Id &&
                         item.State is FileOperationJournalState.Queued or FileOperationJournalState.Running))
                     RebuildIconsKeepingFileOperationStatus();
@@ -148,7 +141,7 @@ namespace DesktopOrganizer
             {
                 bool recorded = completion.JournalPersisted && completion.JournalEntry is { } move &&
                     _fileMoveHistory.StatusOf(move.Id) == FileMoveUndoStatus.Candidate;
-                if (RemoveDesktopItemAfterPhysicalOperation(pending.DisplayName, pending.SourcePath, pending.SourceIdentity))
+                if (RemoveDesktopItemAfterPhysicalOperation(pending.DisplayName, pending.Move.SourcePath, pending.Move.SourceIdentity))
                 {
                     _selectedItemNames.Remove(pending.DisplayName);
                     RebuildDesktopIconsAndSaveLayout();
@@ -157,9 +150,9 @@ namespace DesktopOrganizer
                     RebuildDesktopIcons();
                 StatusText.Text = FormatFileOperationStatus(
                     recorded
-                        ? $"已将“{pending.DisplayName}”移入真实文件夹“{Path.GetFileName(pending.TargetFolderPath)}”，已记入撤销历史"
+                        ? $"已将“{pending.DisplayName}”移入真实文件夹“{Path.GetFileName(pending.Move.TargetFolderPath)}”，已记入撤销历史"
                         : $"已移动“{pending.DisplayName}”，但账本终态未能可靠确认；不可自动撤销，请在操作中心核对");
-                _diagnostics.Log($"MOVE success source={pending.SourcePath}, destination={operation.DestinationPath}, journalPersisted={completion.JournalPersisted}");
+                _diagnostics.Log($"MOVE success source={pending.Move.SourcePath}, destination={operation.DestinationPath}, journalPersisted={completion.JournalPersisted}");
                 RequestDesktopRefresh(clearIconCache: false, statusMessage: null);
                 return;
             }
@@ -175,7 +168,7 @@ namespace DesktopOrganizer
                 ? "文件或目标文件夹的状态已经改变"
                 : operation.ErrorMessage;
             StatusText.Text = FormatFileOperationStatus($"未能移动“{pending.DisplayName}”");
-            _diagnostics.Log($"MOVE failed source={pending.SourcePath}, target={pending.TargetFolderPath}, error={error}");
+            _diagnostics.Log($"MOVE failed source={pending.Move.SourcePath}, target={pending.Move.TargetFolderPath}, error={error}");
             MessageBox.Show(
                 $"无法移动该项目：{error}",
                 "移动失败",
@@ -185,7 +178,7 @@ namespace DesktopOrganizer
         }
 
         private JournaledPhysicalMoveCompletion ExecuteJournaledPhysicalFolderMove(
-            PendingPhysicalMove pending,
+            PhysicalFolderMoveRequest move,
             FileOperationJournalEntry journalEntry,
             CancellationToken cancellationToken)
         {
@@ -195,7 +188,7 @@ namespace DesktopOrganizer
                 () =>
                 {
                     operationCompletion = ExecutePhysicalFolderMove(
-                        pending,
+                        move,
                         journalEntry.DestinationPath!,
                         cancellationToken);
                     if (operationCompletion.Canceled)
@@ -216,7 +209,7 @@ namespace DesktopOrganizer
                             operationCompletion.DestinationPath!,
                             out string resultIdentity) ||
                         !string.Equals(
-                            pending.SourceIdentity,
+                            move.SourceIdentity,
                             resultIdentity,
                             StringComparison.Ordinal))
                     {
@@ -236,7 +229,7 @@ namespace DesktopOrganizer
             operationCompletion ??= new PhysicalMoveCompletion(
                 Success: false,
                 Canceled: dispatch.Entry.State == FileOperationJournalState.Canceled,
-                SourcePath: pending.SourcePath,
+                SourcePath: move.SourcePath,
                 DestinationPath: null,
                 ErrorMessage: dispatch.ErrorMessage ?? "操作账本未能写入，真实移动没有执行。");
             return new JournaledPhysicalMoveCompletion(
@@ -246,101 +239,24 @@ namespace DesktopOrganizer
                 dispatch.ErrorMessage);
         }
 
-        private static bool TryPlanPhysicalFolderMove(
-            PendingPhysicalMove pending,
-            out string destinationPath,
-            out string errorMessage)
-        {
-            destinationPath = string.Empty;
-            errorMessage = string.Empty;
-            bool sourceIsDirectory = Directory.Exists(pending.SourcePath);
-            bool sourceIsFile = File.Exists(pending.SourcePath);
-            if (!sourceIsDirectory && !sourceIsFile)
-            {
-                errorMessage = "源项目已不存在";
-                return false;
-            }
-
-            if (!FileOperationIdentityGuard.Matches(pending.SourcePath, pending.SourceIdentity))
-            {
-                errorMessage = "源项目已被替换，未执行移动";
-                return false;
-            }
-
-            if (!Directory.Exists(pending.TargetFolderPath))
-            {
-                errorMessage = "目标文件夹已不存在";
-                return false;
-            }
-
-            if (!FileOperationIdentityGuard.Matches(
-                    pending.TargetFolderPath,
-                    pending.TargetFolderIdentity))
-            {
-                errorMessage = "目标文件夹已被替换，未执行移动";
-                return false;
-            }
-
-            string sourceName = Path.GetFileName(Path.TrimEndingDirectorySeparator(pending.SourcePath));
-            destinationPath = Path.Combine(pending.TargetFolderPath, sourceName);
-            if (File.Exists(destinationPath) || Directory.Exists(destinationPath))
-            {
-                if (!pending.AllowAutoRename)
-                {
-                    errorMessage = "目标文件夹中已存在同名项目";
-                    return false;
-                }
-
-                destinationPath = GetUniqueDestinationPath(
-                    pending.TargetFolderPath,
-                    sourceName,
-                    sourceIsDirectory);
-            }
-
-            return true;
-        }
-
         private static PhysicalMoveCompletion ExecutePhysicalFolderMove(
-            PendingPhysicalMove pending,
+            PhysicalFolderMoveRequest move,
             string destinationPath,
             CancellationToken cancellationToken)
         {
-            cancellationToken.ThrowIfCancellationRequested();
-            bool sourceIsDirectory = Directory.Exists(pending.SourcePath);
-            bool sourceIsFile = File.Exists(pending.SourcePath);
-            if (!sourceIsDirectory && !sourceIsFile)
-            {
-                return new PhysicalMoveCompletion(false, false, pending.SourcePath, null, "源项目已不存在");
-            }
-
-            cancellationToken.ThrowIfCancellationRequested();
-            if (!FileOperationIdentityGuard.Matches(pending.SourcePath, pending.SourceIdentity))
-            {
-                return new PhysicalMoveCompletion(false, false, pending.SourcePath, null, "源项目已被替换，未执行移动");
-            }
-
-            if (!FileOperationIdentityGuard.Matches(
-                    pending.TargetFolderPath,
-                    pending.TargetFolderIdentity))
-            {
-                return new PhysicalMoveCompletion(false, false, pending.SourcePath, null, "目标文件夹已被替换，未执行移动");
-            }
-
-            if (File.Exists(destinationPath) || Directory.Exists(destinationPath))
-            {
-                return new PhysicalMoveCompletion(false, false, pending.SourcePath, null, "预定目标位置已被占用，未执行移动");
-            }
+            if (move.CheckBeforeMove(destinationPath, cancellationToken, out bool sourceIsDirectory) is { } error)
+                return new PhysicalMoveCompletion(false, false, move.SourcePath, null, error);
 
             if (sourceIsDirectory)
             {
-                Directory.Move(pending.SourcePath, destinationPath);
+                Directory.Move(move.SourcePath, destinationPath);
             }
             else
             {
-                File.Move(pending.SourcePath, destinationPath);
+                File.Move(move.SourcePath, destinationPath);
             }
 
-            return new PhysicalMoveCompletion(true, false, pending.SourcePath, destinationPath, null);
+            return new PhysicalMoveCompletion(true, false, move.SourcePath, destinationPath, null);
         }
 
         private void QueueRecycleOperation(IReadOnlyList<RecycleRequest> requests)
@@ -574,7 +490,7 @@ namespace DesktopOrganizer
         private bool RestoreLayoutAfterUndoCore(FileMoveUndoRecord record, out bool handled)
         {
             handled = false;
-            DesktopItemIdentityInfo restoredIdentity = CreateDesktopItemIdentity(
+            DesktopItemIdentityInfo restoredIdentity = DesktopItemIdentityReader.ReadFile(
                 record.SourcePath, out FileAttributes? knownAttributes);
             if (!knownAttributes.HasValue || string.IsNullOrWhiteSpace(restoredIdentity.FileId) ||
                 !string.Equals(restoredIdentity.FileId, record.ItemIdentity, StringComparison.Ordinal))

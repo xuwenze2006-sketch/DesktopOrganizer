@@ -1,5 +1,4 @@
 // 自由图标拖拽与真实文件夹投放
-// 本文件由 v1.12 完整功能重构拆分；行为逻辑保持自 v1.11.6 不变。
 namespace DesktopOrganizer
 {
     public partial class MainWindow
@@ -178,7 +177,7 @@ namespace DesktopOrganizer
                     !visual.IsVisible ||
                     IsCoveredByLightDesktopDrawer(visual, canvasPoint) ||
                     draggedElement?.Tag is IconTag draggedTag &&
-                    PhysicalPathsEqual(draggedTag.FullPath, folderPath))
+                    PhysicalFolderMoveRequest.SamePath(draggedTag.FullPath, folderPath))
                 {
                     continue;
                 }
@@ -493,21 +492,18 @@ namespace DesktopOrganizer
                 return PhysicalFolderMoveResult.Rejected;
             }
 
-            bool sourceIsDirectory = Directory.Exists(sourcePath);
-            bool sourceIsFile = File.Exists(sourcePath);
-            if (!sourceIsDirectory && !sourceIsFile)
+            if (!Path.Exists(sourcePath))
             {
                 StatusText.Text = $"“{displayName}”已不存在，正在刷新桌面";
                 RequestDesktopRefresh(clearIconCache: false, statusMessage: null);
                 return PhysicalFolderMoveResult.Rejected;
             }
 
-            string normalizedSource;
+            PhysicalFolderTarget target;
             string normalizedTargetFolder;
             try
             {
-                normalizedSource = NormalizePathForComparison(sourcePath);
-                normalizedTargetFolder = NormalizePathForComparison(targetFolderPath);
+                target = PhysicalFolderMoveRequest.ClassifyTarget(sourcePath, targetFolderPath, out normalizedTargetFolder);
             }
             catch (Exception exception)
             {
@@ -515,13 +511,13 @@ namespace DesktopOrganizer
                 return PhysicalFolderMoveResult.Rejected;
             }
 
-            if (PhysicalPathsEqual(normalizedSource, normalizedTargetFolder))
+            if (target == PhysicalFolderTarget.Self)
             {
                 StatusText.Text = "不能把文件夹拖入它自己";
                 return PhysicalFolderMoveResult.Rejected;
             }
 
-            if (sourceIsDirectory && IsSameOrDescendantPath(normalizedTargetFolder, normalizedSource))
+            if (target == PhysicalFolderTarget.Descendant)
             {
                 MessageBox.Show(
                     "不能把文件夹移动到它自己或它的子文件夹中。",
@@ -531,9 +527,7 @@ namespace DesktopOrganizer
                 return PhysicalFolderMoveResult.Rejected;
             }
 
-            string? sourceRoot = Path.GetPathRoot(normalizedSource);
-            string? targetRoot = Path.GetPathRoot(normalizedTargetFolder);
-            if (!string.Equals(sourceRoot, targetRoot, StringComparison.OrdinalIgnoreCase))
+            if (target == PhysicalFolderTarget.OtherRoot)
             {
                 MessageBox.Show(
                     "为避免大文件跨磁盘移动长时间占用后台队列，本程序只处理同一磁盘内的拖入。\n\n请使用资源管理器完成跨磁盘复制或移动。",
@@ -556,15 +550,13 @@ namespace DesktopOrganizer
                 return PhysicalFolderMoveResult.Rejected;
             }
 
-            string sourceName = Path.GetFileName(Path.TrimEndingDirectorySeparator(sourcePath));
-            string destinationPath = Path.Combine(targetFolderPath, sourceName);
-            bool allowAutoRename = File.Exists(destinationPath) || Directory.Exists(destinationPath);
+            var move = new PhysicalFolderMoveRequest(sourcePath, targetFolderPath, sourceIdentity, targetFolderIdentity);
             string confirmationMessage =
                 $"确定将“{displayName}”移入以下真实文件夹？\n\n{normalizedTargetFolder}\n\n这会移动真实文件。";
-            if (allowAutoRename)
+            if (move.AllowAutoRename)
             {
                 confirmationMessage +=
-                    $"\n\n目标已存在同名项目“{sourceName}”。确认后将自动生成不重复的名称，不覆盖已有项目。";
+                    $"\n\n目标已存在同名项目“{move.SourceName}”。确认后将自动生成不重复的名称，不覆盖已有项目。";
             }
 
             confirm ??= MessageBox.Show;
@@ -597,40 +589,12 @@ namespace DesktopOrganizer
 
             return QueuePhysicalFolderMove(new PendingPhysicalMove(
                 displayName,
-                sourcePath,
-                targetFolderPath,
-                allowAutoRename,
+                move,
                 originalGroup?.Id,
                 CreateUndoGroupSnapshot(originalGroup, displayName),
                 originalGroupItemIndex,
                 originalFreePosition,
-                autoClassificationOriginalPosition,
-                sourceIdentity,
-                targetFolderIdentity));
-        }
-
-        private static string GetUniqueDestinationPath(
-            string targetFolderPath,
-            string sourceName,
-            bool isDirectory)
-        {
-            string baseName = isDirectory
-                ? sourceName
-                : Path.GetFileNameWithoutExtension(sourceName);
-            string extension = isDirectory ? string.Empty : Path.GetExtension(sourceName);
-            for (int index = 2; index < 10_000; index++)
-            {
-                string candidateName = $"{baseName} ({index}){extension}";
-                string candidatePath = Path.Combine(targetFolderPath, candidateName);
-                if (!File.Exists(candidatePath) && !Directory.Exists(candidatePath))
-                {
-                    return candidatePath;
-                }
-            }
-
-            return Path.Combine(
-                targetFolderPath,
-                $"{baseName}-{DateTime.Now:yyyyMMdd-HHmmss}{extension}");
+                autoClassificationOriginalPosition));
         }
 
         private void RestoreDraggedIconAfterRejectedDrop(UIElement dragged, GroupInfo? sourceGroup)
@@ -655,28 +619,6 @@ namespace DesktopOrganizer
             Canvas.SetLeft(dragged, _dragOriginalPosition.X);
             Canvas.SetTop(dragged, _dragOriginalPosition.Y);
             Panel.SetZIndex(dragged, 200);
-        }
-
-        private static string NormalizePathForComparison(string path) =>
-            Path.TrimEndingDirectorySeparator(Path.GetFullPath(path));
-
-        private static bool PhysicalPathsEqual(string first, string second) =>
-            string.Equals(
-                NormalizePathForComparison(first),
-                NormalizePathForComparison(second),
-                StringComparison.OrdinalIgnoreCase);
-
-        private static bool IsSameOrDescendantPath(string candidatePath, string parentPath)
-        {
-            string candidate = NormalizePathForComparison(candidatePath);
-            string parent = NormalizePathForComparison(parentPath);
-            if (string.Equals(candidate, parent, StringComparison.OrdinalIgnoreCase))
-            {
-                return true;
-            }
-
-            string parentWithSeparator = parent + Path.DirectorySeparatorChar;
-            return candidate.StartsWith(parentWithSeparator, StringComparison.OrdinalIgnoreCase);
         }
 
         private void Icon_LostMouseCapture(object sender, MouseEventArgs e)

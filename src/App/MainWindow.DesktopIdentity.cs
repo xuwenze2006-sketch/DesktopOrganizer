@@ -10,102 +10,11 @@ namespace DesktopOrganizer
             string NewFullPath,
             string Source);
 
-        private static DesktopItemIdentityInfo CreateDesktopItemIdentity(string fullPath, out FileAttributes? knownAttributes)
-        {
-            knownAttributes = null;
-            string normalizedPath = NormalizePersistedPath(fullPath);
-            bool isDirectory = false;
-            long? creationTimeUtcTicks = null;
-            long? lastWriteTimeUtcTicks = null;
+        private static string NormalizePersistedPath(string? path) =>
+            DesktopItemIdentityReader.NormalizePersistedPath(path);
 
-            try
-            {
-                // 只缓存本次调用的元数据，避免类型和两个时间分别查询文件系统。
-                var metadata = new FileInfo(fullPath);
-                metadata.Refresh();
-                FileAttributes attributes = metadata.Attributes;
-                // FileInfo 对缺失路径返回 -1；其中包含 Directory 位，不能当作已知目录。
-                if (attributes != (FileAttributes)(-1))
-                {
-                    isDirectory = attributes.HasFlag(FileAttributes.Directory);
-                    knownAttributes = attributes;
-                    DateTime creationTimeUtc = metadata.CreationTimeUtc;
-                    if (creationTimeUtc > DateTime.UnixEpoch)
-                    {
-                        creationTimeUtcTicks = creationTimeUtc.Ticks;
-                    }
-                    DateTime lastWriteTimeUtc = metadata.LastWriteTimeUtc;
-                    if (lastWriteTimeUtc > DateTime.UnixEpoch)
-                    {
-                        lastWriteTimeUtcTicks = lastWriteTimeUtc.Ticks;
-                    }
-                }
-            }
-            catch (Exception exception) when (
-                exception is IOException or UnauthorizedAccessException or ArgumentException or NotSupportedException)
-            {
-                // Shell 可能正在替换文件；FileId 仍可独立尝试，下一次刷新会补齐元数据。
-            }
-
-            _ = NativeMethods.TryGetFileIdentity(fullPath, out string? fileId);
-            return new DesktopItemIdentityInfo
-            {
-                Kind = DesktopItemKind.FileSystem,
-                LastKnownPath = normalizedPath,
-                FileId = fileId,
-                CreationTimeUtcTicks = creationTimeUtcTicks,
-                LastWriteTimeUtcTicks = lastWriteTimeUtcTicks,
-                IsDirectory = isDirectory
-            };
-        }
-
-
-        private static DesktopItemIdentityInfo CreateShellDesktopItemIdentity(
-            string encodedLocation,
-            string parsingName,
-            bool isFolder)
-        {
-            return new DesktopItemIdentityInfo
-            {
-                Kind = DesktopItemKind.ShellNamespace,
-                LastKnownPath = encodedLocation,
-                ShellParsingName = parsingName,
-                IsDirectory = isFolder
-            };
-        }
-
-        private static string NormalizePersistedPath(string? path)
-        {
-            if (string.IsNullOrWhiteSpace(path))
-            {
-                return string.Empty;
-            }
-
-            string trimmed = path.Trim();
-            if (ShellItemLocation.TryDecode(trimmed, out _, out _))
-            {
-                return trimmed;
-            }
-
-            try
-            {
-                return Path.GetFullPath(trimmed);
-            }
-            catch (Exception exception) when (
-                exception is ArgumentException or NotSupportedException or PathTooLongException)
-            {
-                return trimmed;
-            }
-        }
-
-        private static bool PathsEqual(string? first, string? second)
-        {
-            if (string.Equals(first, second, StringComparison.Ordinal))
-                return true;
-            string normalizedFirst = NormalizePersistedPath(first);
-            string normalizedSecond = NormalizePersistedPath(second);
-            return ShellItemLocation.AreEquivalent(normalizedFirst, normalizedSecond);
-        }
+        private static bool PathsEqual(string? first, string? second) =>
+            DesktopItemIdentityReader.PathsEqual(first, second);
 
         private void QueueDesktopRename(string? oldFullPath, string? newFullPath)
         {
@@ -565,81 +474,10 @@ namespace DesktopOrganizer
                    first.CreationTimeUtcTicks.Value == second.CreationTimeUtcTicks.Value;
         }
 
-        private static bool DesktopIdentityMapsEqual(
-            IReadOnlyDictionary<string, DesktopItemIdentityInfo> current,
-            IReadOnlyDictionary<string, DesktopItemIdentityInfo> next)
-        {
-            if (current.Count != next.Count)
-            {
-                return false;
-            }
-
-            var currentByName = GetSnapshotNameLookup(current);
-            foreach ((string name, DesktopItemIdentityInfo nextIdentity) in next)
-            {
-                if (!currentByName.TryGetValue(name, out string? originalName, out var currentIdentity) ||
-                    !string.Equals(originalName, name, StringComparison.Ordinal) ||
-                    !IdentityMetadataEquals(currentIdentity, nextIdentity))
-                {
-                    return false;
-                }
-            }
-
-            return true;
-        }
-
-        // 忽略大小写查找时也取回键的原始拼写，避免漏掉仅大小写变化的重命名。
-        private static Dictionary<string, TValue>.AlternateLookup<ReadOnlySpan<char>> GetSnapshotNameLookup<TValue>(
-            IReadOnlyDictionary<string, TValue> source)
-        {
-            if (source is Dictionary<string, TValue> dictionary && dictionary.Comparer == StringComparer.OrdinalIgnoreCase)
-                return dictionary.GetAlternateLookup<ReadOnlySpan<char>>();
-
-            // 其他比较器和只读集合沿用首次匹配的语义，并保留原键和值。
-            var byName = new Dictionary<string, TValue>(source.Count, StringComparer.OrdinalIgnoreCase);
-            foreach (var entry in source)
-                byName.TryAdd(entry.Key, entry.Value);
-            return byName.GetAlternateLookup<ReadOnlySpan<char>>();
-        }
-
-        private static bool IdentityMetadataEquals(
-            DesktopItemIdentityInfo first,
-            DesktopItemIdentityInfo second)
-        {
-            return first.Kind == second.Kind &&
-                   PathsEqual(first.LastKnownPath, second.LastKnownPath) &&
-                   string.Equals(first.FileId, second.FileId, StringComparison.OrdinalIgnoreCase) &&
-                   string.Equals(first.ShellParsingName, second.ShellParsingName, StringComparison.OrdinalIgnoreCase) &&
-                   first.CreationTimeUtcTicks == second.CreationTimeUtcTicks &&
-                   first.LastWriteTimeUtcTicks == second.LastWriteTimeUtcTicks &&
-                   first.IsDirectory == second.IsDirectory;
-        }
-
-        private bool HasUnreadableKnownDesktopIdentity(
-            IReadOnlyDictionary<string, DesktopItemIdentityInfo> identities)
-        {
-            foreach ((string name, DesktopItemIdentityInfo identity) in identities)
-            {
-                if (identity.Kind == DesktopItemKind.FileSystem &&
-                    string.IsNullOrWhiteSpace(identity.FileId) &&
-                    _appLayout.ItemIdentities.TryGetValue(name, out DesktopItemIdentityInfo? previous) &&
-                    previous is { Kind: DesktopItemKind.FileSystem } &&
-                    !string.IsNullOrWhiteSpace(previous.FileId) &&
-                    PathsEqual(previous.LastKnownPath, identity.LastKnownPath))
-                {
-                    // A replacement can remain enumerable while its identity cannot be read.
-                    // Accepting old ID -> no ID -> new ID would bridge two different files by path.
-                    return true;
-                }
-            }
-
-            return false;
-        }
-
         private bool ReplacePersistedDesktopIdentities(
             IReadOnlyDictionary<string, DesktopItemIdentityInfo> identities)
         {
-            if (DesktopIdentityMapsEqual(_appLayout.ItemIdentities, identities))
+            if (DesktopScanSnapshot.IdentityMapsEqual(_appLayout.ItemIdentities, identities))
             {
                 return false;
             }

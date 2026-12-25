@@ -28,97 +28,6 @@ namespace DesktopOrganizer
             _undoItemsAwaitingScan.Clear();
         }
 
-        private DesktopScanSnapshot ScanDesktopSnapshot(CancellationToken cancellationToken)
-        {
-            cancellationToken.ThrowIfCancellationRequested();
-            DesktopPathSnapshot paths = _desktopPathResolver.Refresh();
-            var (items, physicalScanComplete) = DesktopDirectoryScanner.Scan(paths, cancellationToken);
-            var categories = new Dictionary<string, DesktopCategoryDefinition>(StringComparer.OrdinalIgnoreCase);
-            var reliableCategoryNames = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
-            var identities = new Dictionary<string, DesktopItemIdentityInfo>(StringComparer.OrdinalIgnoreCase);
-            var knownFileSystemTypes = new Dictionary<string, bool>(StringComparer.OrdinalIgnoreCase);
-
-            foreach ((string name, string fullPath) in items)
-            {
-                cancellationToken.ThrowIfCancellationRequested();
-                if (ShellItemLocation.TryDecode(fullPath, out string parsingName, out bool isFolder))
-                {
-                    categories[name] = DesktopCategoryClassifier.ClassifyShellNamespace();
-                    reliableCategoryNames.Add(name);
-                    identities[name] = CreateShellDesktopItemIdentity(fullPath, parsingName, isFolder);
-                }
-                else
-                {
-                    var identity = CreateDesktopItemIdentity(fullPath, out FileAttributes? attributes);
-                    identities[name] = identity;
-                    if (attributes.HasValue)
-                    {
-                        knownFileSystemTypes[fullPath] = identity.IsDirectory;
-                    }
-                    DesktopCategoryClassification classification = DesktopCategoryClassifier.ClassifyWithReliability(
-                        fullPath, identity.FileId != null ? attributes : null);
-                    categories[name] = classification.Category;
-                    if (classification.IsReliable)
-                    {
-                        reliableCategoryNames.Add(name);
-                    }
-                }
-            }
-
-            cancellationToken.ThrowIfCancellationRequested();
-            return new DesktopScanSnapshot(
-                items,
-                categories,
-                reliableCategoryNames,
-                identities,
-                physicalScanComplete,
-                ShellScanComplete: true,
-                paths)
-            {
-                KnownFileSystemTypes = knownFileSystemTypes
-            };
-        }
-
-        private static bool DesktopSnapshotMatches(
-            IReadOnlyDictionary<string, string> currentItems,
-            IReadOnlyDictionary<string, DesktopCategoryDefinition> currentCategories,
-            IReadOnlySet<string> currentReliableCategoryNames,
-            DesktopScanSnapshot next)
-        {
-            if (currentItems.Count != next.Items.Count ||
-                currentCategories.Count != next.Categories.Count ||
-                currentReliableCategoryNames.Count != next.ReliableCategoryNames.Count)
-            {
-                return false;
-            }
-
-            var currentByName = GetSnapshotNameLookup(currentItems);
-            foreach ((string name, string path) in next.Items)
-            {
-                if (!currentByName.TryGetValue(name, out string? currentActualName, out string? currentPath) ||
-                    !string.Equals(currentActualName, name, StringComparison.Ordinal) ||
-                    !ShellItemLocation.AreEquivalent(currentPath, path))
-                {
-                    return false;
-                }
-
-                if (!next.Categories.TryGetValue(name, out DesktopCategoryDefinition? nextCategory) ||
-                    !currentCategories.TryGetValue(name, out DesktopCategoryDefinition? currentCategory) ||
-                    !string.Equals(currentCategory.Key, nextCategory.Key, StringComparison.OrdinalIgnoreCase))
-                {
-                    return false;
-                }
-
-                if (currentReliableCategoryNames.Contains(name) !=
-                    next.ReliableCategoryNames.Contains(name))
-                {
-                    return false;
-                }
-            }
-
-            return true;
-        }
-
         internal static GroupRangeSelectionAnchor? ReconcileSelectionForNewDesktopItems(
             HashSet<string> selectedItemNames,
             GroupRangeSelectionAnchor? rangeSelectionAnchor,
@@ -950,7 +859,7 @@ namespace DesktopOrganizer
                     () =>
                     {
                         using var scanMeasurement = recorder?.Start("scan");
-                        return ScanDesktopSnapshot(cancellationToken);
+                        return DesktopScanSnapshot.Read(_desktopPathResolver, cancellationToken);
                     },
                     cancellationToken).ConfigureAwait(false);
                 scanStopwatch.Stop();
@@ -967,12 +876,8 @@ namespace DesktopOrganizer
 
                     uiMeasurement?.Next("compare");
                     bool snapshotChanged = !_desktopSnapshotInitialized || _undoItemsAwaitingScan.Count != 0 ||
-                        !DesktopSnapshotMatches(
-                            _desktopItems,
-                            _desktopCategories,
-                            _reliableDesktopCategoryNames,
-                            snapshot) ||
-                        !DesktopIdentityMapsEqual(_appLayout.ItemIdentities, snapshot.Identities);
+                        !snapshot.MatchesContent(_desktopItems, _desktopCategories,
+                            _reliableDesktopCategoryNames, _appLayout.ItemIdentities);
 
                     // 可靠性可能变化而身份字段相同；未变化快照也必须替换运行时类型。
                     _desktopItemTypes.ReplaceSnapshot(snapshot.KnownFileSystemTypes);

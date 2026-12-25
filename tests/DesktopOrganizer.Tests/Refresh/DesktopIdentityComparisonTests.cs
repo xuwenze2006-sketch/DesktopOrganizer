@@ -1,15 +1,11 @@
 using System.Collections;
 using System.Diagnostics;
-using System.Reflection;
 
 namespace DesktopOrganizer.Tests;
 
 [TestClass]
 public sealed class DesktopIdentityComparisonTests
 {
-    private static readonly MethodInfo Compare = typeof(MainWindow).GetMethod(
-        "DesktopIdentityMapsEqual", BindingFlags.Static | BindingFlags.NonPublic)!;
-
     public TestContext TestContext { get; set; } = null!;
 
     [TestMethod]
@@ -157,7 +153,7 @@ public sealed class DesktopIdentityComparisonTests
     private static bool Matches(
         IReadOnlyDictionary<string, DesktopItemIdentityInfo> current,
         IReadOnlyDictionary<string, DesktopItemIdentityInfo> next) =>
-        (bool)Compare.Invoke(null, [current, next])!;
+        DesktopScanSnapshot.IdentityMapsEqual(current, next);
 
     private sealed class CountingDictionary(IReadOnlyDictionary<string, DesktopItemIdentityInfo> entries)
         : IReadOnlyDictionary<string, DesktopItemIdentityInfo>

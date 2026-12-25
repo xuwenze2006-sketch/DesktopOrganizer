@@ -1,14 +1,11 @@
 using Microsoft.VisualStudio.TestTools.UnitTesting;
 using System.IO;
-using System.Reflection;
 
 namespace DesktopOrganizer.Tests;
 
 [TestClass]
 public sealed class DesktopIdentityMetadataTests
 {
-    private static readonly MethodInfo CaptureMethod = typeof(MainWindow).GetMethod("CreateDesktopItemIdentity",
-        BindingFlags.Static | BindingFlags.NonPublic)!;
     private static readonly DateTime Created = new(2025, 1, 2, 3, 4, 5, DateTimeKind.Utc);
     private static readonly DateTime Written = new(2025, 4, 5, 6, 7, 8, DateTimeKind.Utc);
 
@@ -118,11 +115,49 @@ public sealed class DesktopIdentityMetadataTests
             "当前 Windows 运行库对缺失路径返回 -1，调用方须显式保持未知类型。");
     }
 
+    [TestMethod]
+    public void Read_UsesOneScanForIdentityCategoryAndTypeWithoutMutatingPreviousResult()
+    {
+        using var fixture = new Fixture();
+        string directory = Path.GetDirectoryName(fixture.Item)!;
+        string path = Path.Combine(directory, "Report.txt");
+        var resolver = new DesktopPathResolver(_ => directory);
+        File.WriteAllText(path, "document");
+        DesktopScanSnapshot before = DesktopScanSnapshot.Read(resolver, CancellationToken.None);
+
+        File.Delete(path);
+        Directory.CreateDirectory(path);
+        DesktopScanSnapshot after = DesktopScanSnapshot.Read(resolver, CancellationToken.None);
+
+        Assert.AreEqual(before.Paths.Revision, after.Paths.Revision);
+        Assert.IsTrue(before.PhysicalScanComplete && after.PhysicalScanComplete);
+        Assert.IsFalse(before.KnownFileSystemTypes[path]);
+        Assert.IsFalse(before.Identities["Report.txt"].IsDirectory);
+        Assert.AreEqual("documents", before.Categories["Report.txt"].Key);
+        Assert.IsTrue(after.KnownFileSystemTypes[path]);
+        Assert.IsTrue(after.Identities["Report.txt"].IsDirectory);
+        Assert.AreEqual("folders", after.Categories["Report.txt"].Key);
+        Assert.IsTrue(after.ReliableCategoryNames.Contains("report.TXT"));
+        Assert.IsFalse(after.MatchesContent(before.Items, before.Categories, before.ReliableCategoryNames, before.Identities));
+    }
+
+    [TestMethod]
+    public void Read_AlreadyCanceledSkipsPathQueries()
+    {
+        using var source = new CancellationTokenSource();
+        source.Cancel();
+        var resolver = new DesktopPathResolver(_ => throw new InvalidOperationException("不应探测路径。"));
+
+        var error = Assert.ThrowsExactly<OperationCanceledException>(() => DesktopScanSnapshot.Read(resolver, source.Token));
+
+        Assert.AreEqual(source.Token, error.CancellationToken);
+        Assert.AreEqual(0L, resolver.Current.Revision);
+    }
+
     private static (DesktopItemIdentityInfo Identity, bool? KnownDirectory) Capture(string path)
     {
-        object?[] args = [path, null];
-        var identity = (DesktopItemIdentityInfo)CaptureMethod.Invoke(null, args)!;
-        return (identity, ((FileAttributes?)args[1])?.HasFlag(FileAttributes.Directory));
+        var identity = DesktopItemIdentityReader.ReadFile(path, out FileAttributes? attributes);
+        return (identity, attributes?.HasFlag(FileAttributes.Directory));
     }
 
     private sealed class Fixture : IDisposable
