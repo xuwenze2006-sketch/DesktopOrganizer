@@ -257,6 +257,16 @@ namespace DesktopOrganizer
             ArgumentNullException.ThrowIfNull(inbox);
             ArgumentNullException.ThrowIfNull(currentIdentities);
             ArgumentNullException.ThrowIfNull(groups);
+            return PlanAcceptance(inbox, currentIdentities, ManualGroupMembership.Index(groups), displayName, out plan);
+        }
+
+        private static InboxActionResult PlanAcceptance(
+            IReadOnlyDictionary<string, InboxItemInfo> inbox,
+            IReadOnlyDictionary<string, DesktopItemIdentityInfo> currentIdentities,
+            IReadOnlyDictionary<string, GroupInfo> protectedItems,
+            string displayName,
+            out InboxAcceptancePlan? plan)
+        {
             plan = null;
 
             if (!TryGetCurrentEntry(
@@ -276,14 +286,7 @@ namespace DesktopOrganizer
                 return new InboxActionResult(InboxActionOutcome.Unreliable, Changed: false);
             }
 
-            if (groups.Any(group =>
-                    group is not null &&
-                    ((!group.IsAutoCategory &&
-                      string.IsNullOrWhiteSpace(group.UserRuleId) &&
-                      group.ItemNames?.Contains(actualName!, StringComparer.OrdinalIgnoreCase) == true) ||
-                     group.ManuallyAssignedItemNames?.Contains(
-                         actualName!,
-                         StringComparer.OrdinalIgnoreCase) == true)))
+            if (protectedItems.ContainsKey(actualName!))
             {
                 return new InboxActionResult(
                     InboxActionOutcome.ManualGroupProtected,
@@ -304,7 +307,8 @@ namespace DesktopOrganizer
             IReadOnlyDictionary<string, InboxItemInfo> inbox,
             IReadOnlyDictionary<string, DesktopItemIdentityInfo> currentIdentities,
             IEnumerable<GroupInfo> groups,
-            bool paused)
+            bool paused,
+            IReadOnlySet<string>? candidates = null)
         {
             ArgumentNullException.ThrowIfNull(inbox);
             ArgumentNullException.ThrowIfNull(currentIdentities);
@@ -314,9 +318,10 @@ namespace DesktopOrganizer
                 return Array.Empty<InboxAcceptancePlan>();
             }
 
-            List<GroupInfo> groupList = groups.Where(group => group is not null).ToList();
+            var protectedItems = ManualGroupMembership.Index(groups);
             var plans = new List<InboxAcceptancePlan>();
             foreach ((string displayName, InboxItemInfo entry) in inbox
+                         .Where(pair => candidates == null || candidates.Contains(pair.Key))
                          .OrderBy(pair => pair.Key, StringComparer.CurrentCultureIgnoreCase))
             {
                 if (entry is null || entry.ReviewState != InboxReviewState.Pending)
@@ -324,10 +329,10 @@ namespace DesktopOrganizer
                     continue;
                 }
 
-                InboxActionResult result = TryCreateAcceptancePlan(
+                InboxActionResult result = PlanAcceptance(
                     inbox,
                     currentIdentities,
-                    groupList,
+                    protectedItems,
                     displayName,
                     out InboxAcceptancePlan? plan);
                 if (result.Outcome == InboxActionOutcome.Planned && plan is not null)
@@ -786,10 +791,18 @@ namespace DesktopOrganizer
 
         private static string? FindActualKey<T>(
             IEnumerable<KeyValuePair<string, T>> dictionary,
-            string key) =>
-            string.IsNullOrWhiteSpace(key)
-                ? null
-                : dictionary.Select(pair => pair.Key).FirstOrDefault(candidate =>
-                    candidate.Equals(key, StringComparison.OrdinalIgnoreCase));
+            string key)
+        {
+            if (string.IsNullOrWhiteSpace(key)) return null;
+            // 批量审阅时按键取原始拼写。区分大小写的外部字典仍按枚举顺序选首项。
+            if (dictionary.GetType() == typeof(Dictionary<string, T>) &&
+                dictionary is Dictionary<string, T> indexed && indexed.Comparer == StringComparer.OrdinalIgnoreCase)
+                return indexed.GetAlternateLookup<ReadOnlySpan<char>>().TryGetValue(key, out var actual, out _)
+                    ? actual : null;
+
+            foreach (var pair in dictionary)
+                if (pair.Key.Equals(key, StringComparison.OrdinalIgnoreCase)) return pair.Key;
+            return null;
+        }
     }
 }
