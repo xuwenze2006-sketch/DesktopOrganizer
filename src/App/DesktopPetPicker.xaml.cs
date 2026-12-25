@@ -7,9 +7,16 @@ namespace DesktopOrganizer
         {
             public string FavoriteGlyph => Favorite ? "★" : "☆";
             public string FavoriteHint => Favorite ? "取消收藏" : "收藏素材";
-            public string Badge => InUse ? (Hidden ? "桌面使用 · 已隐藏" : "桌面正在使用") : Hidden ? "已隐藏" : "";
+            public string TileColor => Id switch
+            {
+                "pixelpaws" => "#E8E5F2", "pink-haired" => "#F9EDEB", "vpet" => "#F3EDE0",
+                "black-haired" => "#EBF1E2", DesktopPetCatalog.RealtimePartnerId => "#E1EEEE",
+                DesktopPetCatalog.SunsetDuoId => "#F9EFDF", _ => "#F0F3EF"
+            };
+            public string Badge => InUse ? (Hidden ? "使用中 · 已隐藏" : "使用中") : Hidden ? "已隐藏" : "";
         }
-        private sealed record Draft(string? Character, string? Scene, bool Visible, bool ShowScene, double Scale, double X, double Y);
+        private sealed record Draft(string? Character, string? Scene, bool Visible, bool ShowScene,
+            double Scale, double X, double Y, PetTemperament Temperament, bool Voice);
         internal event Action? ApplyRequested;
         internal event Action? CancelRequested;
         internal event Action? LibraryChanged;
@@ -18,6 +25,8 @@ namespace DesktopOrganizer
         internal bool SceneSelected => ShowScene.IsChecked == true;
         internal string? SelectedSceneId => _sceneId;
         internal bool HasUnappliedChanges => _initial is not null && CaptureDraft() != _initial;
+        internal bool HasAppearanceChanges => _initial is not null &&
+            (CaptureDraft() with { Temperament = _initial.Temperament, Voice = _initial.Voice }) != _initial;
         private readonly DesktopPetWidget _preview = new();
         private string? _characterId;
         private string? _sceneId;
@@ -29,9 +38,11 @@ namespace DesktopOrganizer
         private CancellationTokenSource? _importCancellation;
         internal void CancelImport() => _importCancellation?.Cancel();
 
-        internal DesktopPetPicker(string characterId, bool visible, bool scene, DesktopPetLayoutInfo? composition = null)
+        internal DesktopPetPicker(string characterId, bool visible, bool scene, DesktopPetLayoutInfo? composition = null,
+            PetPersonality? personality = null)
         {
             InitializeComponent();
+            InitializeRehearsal(personality ?? PetPersonality.Default, composition?.ReadRepliesAloud == true);
             Characters.SelectedValuePath = Scenes.SelectedValuePath = nameof(Card.Id);
             _characterId = DesktopPetCatalog.Find(characterId).Id;
             _sceneId = DesktopPetScene.ResolveId(composition?.SceneId, _characterId);
@@ -43,19 +54,20 @@ namespace DesktopOrganizer
             _sceneChosen = _initialSceneChosen = composition?.SceneId is not null;
             _initial = CaptureDraft();
             _preview.HorizontalAlignment = HorizontalAlignment.Center;
-            _preview.VerticalAlignment = VerticalAlignment.Bottom;
+            _preview.VerticalAlignment = VerticalAlignment.Center;
             PreviewStage.Children.Add(_preview);
+            InitializeStageGestures();
             _ready = true;
             RefreshPresets();
             RefreshCards();
             Loaded += (_, _) => { _preview.SetActive(true); UpdatePreview(); };
-            Unloaded += (_, _) => { _preview.SetActive(false); CancelImport(); };
+            Unloaded += (_, _) => { CancelStageDrag(); _trialVoice.Dispose(); _preview.SetActive(false); CancelImport(); };
             UpdatePreview();
             if (DesktopPetLibrary.Shared.LoadWarning is string warning) LibraryNotice.Text = warning;
         }
 
         private Draft CaptureDraft() => new(_characterId, _sceneId, ShowOnDesktop, SceneSelected,
-            CharacterScale.Value, CharacterX.Value, CharacterY.Value);
+            CharacterScale.Value, CharacterX.Value, CharacterY.Value, TrialPersona.Temperament, ReadReplies.IsChecked == true);
 
         private void RefreshCards()
         {
@@ -92,7 +104,7 @@ namespace DesktopOrganizer
         {
             if (!_ready) return;
             LibraryNotice.Text = LibraryFilter.SelectedIndex == 2 ? "已隐藏素材仅供管理；点 ⋯ 恢复后可重新试选"
-                : "点卡片试选，点 ⋯ 或按 F2 管理素材";
+                : "点卡片试选，按 F2 改名。收藏与隐藏立即保存。";
             RefreshCards();
         }
         private void LibraryTab_Changed(object sender, SelectionChangedEventArgs e)
@@ -101,6 +113,7 @@ namespace DesktopOrganizer
         }
         private void UpdateEmptyState()
         {
+            UpdateCardColumns();
             CharactersTab.Header = $"角色 · {Characters.Items.Count}";
             ScenesTab.Header = $"背景 · {Scenes.Items.Count}";
             ClearSearchButton.Visibility = SearchBox.Text.Length > 0 ? Visibility.Visible : Visibility.Collapsed;
@@ -110,6 +123,11 @@ namespace DesktopOrganizer
                 : LibraryFilter.SelectedIndex == 2 ? "没有隐藏的素材" : LibraryFilter.SelectedIndex == 1
                 ? "还没有收藏\n点击卡片上的 ☆ 即可收藏" : "素材库为空\n可添加素材，或在「已隐藏」中恢复";
         }
+        private void UpdateCardColumns()
+        {
+            foreach (var list in new[] { Characters, Scenes })
+                list.ItemsPanel = (ItemsPanelTemplate)Resources[ActualWidth >= 895 && list.Items.Count > 4 ? "ThreeCards" : "TwoCards"];
+        }
         private void ClearSearch_Click(object sender, RoutedEventArgs e)
         {
             SearchBox.Clear();
@@ -118,6 +136,7 @@ namespace DesktopOrganizer
         private void Characters_SelectionChanged(object sender, SelectionChangedEventArgs e)
         {
             if (!_ready || _refreshing || Characters.SelectedItem is not Card card || card.Hidden) return;
+            CancelStageDrag();
             _characterId = card.Id;
             if (!_sceneChosen)
             {
@@ -136,6 +155,7 @@ namespace DesktopOrganizer
         private void Scenes_SelectionChanged(object sender, SelectionChangedEventArgs e)
         {
             if (!_ready || _refreshing || Scenes.SelectedItem is not Card card || card.Hidden) return;
+            CancelStageDrag();
             _sceneId = card.Id;
             _sceneChosen = true;
             ShowScene.IsChecked = true;
@@ -153,6 +173,9 @@ namespace DesktopOrganizer
             _preview.SetCharacter(SelectedCharacterId);
             _preview.SetComposition(_sceneId, CharacterScale.Value, CharacterX.Value, CharacterY.Value);
             _preview.SetSceneEnabled(SceneSelected && _sceneId is not null);
+            PreviewStage.Width = PreviewStage.Height = _preview.SceneEnabled
+                ? DesktopPetScene.Size : DesktopPetWidget.GetCharacterSize(SelectedCharacterId) * 1.12;
+            UpdateRehearsal();
             PlacementControls.IsEnabled = _preview.SceneEnabled;
             PlacementHint.Visibility = _preview.SceneEnabled ? Visibility.Collapsed : Visibility.Visible;
             ScaleReadout.Text = CharacterScale.Value.ToString("0%", System.Globalization.CultureInfo.InvariantCulture);
@@ -182,18 +205,28 @@ namespace DesktopOrganizer
             : (value < 0 ? negative : positive) + " " + Math.Abs(value).ToString("0", System.Globalization.CultureInfo.InvariantCulture);
         internal void CopyCompositionTo(DesktopPetLayoutInfo layout)
         {
+            layout.ReadRepliesAloud = ReadReplies.IsChecked == true;
+            if (!HasAppearanceChanges) return;
             layout.SceneId = _sceneId;
             layout.CharacterScale = CharacterScale.Value;
             layout.CharacterShiftX = CharacterX.Value;
             layout.CharacterShiftY = CharacterY.Value;
         }
-        private void Visibility_Changed(object sender, RoutedEventArgs e) => UpdatePreview();
+        private void Visibility_Changed(object sender, RoutedEventArgs e)
+        {
+            if (_ready && !_refreshing) CancelStageDrag();
+            UpdatePreview();
+        }
         private void Placement_Changed(object sender, RoutedPropertyChangedEventArgs<double> e) => UpdatePreview();
         private void ResetPlacement_Click(object sender, RoutedEventArgs e)
         { CharacterScale.Value = 1; CharacterX.Value = CharacterY.Value = 0; }
         private void RestoreComposition_Click(object sender, RoutedEventArgs e)
         {
             if (_initial is null) return;
+            CancelStageDrag();
+            _trialVoice.Stop();
+            _lastTrial = null;
+            _preview.StopGesture();
             _refreshing = true;
             try
             {
@@ -201,14 +234,12 @@ namespace DesktopOrganizer
                 ShowPet.IsChecked = _initial.Visible; ShowScene.IsChecked = _initial.ShowScene;
                 CharacterScale.Value = _initial.Scale; CharacterX.Value = _initial.X; CharacterY.Value = _initial.Y;
                 _sceneChosen = _initialSceneChosen;
+                RehearsalPersona.SelectedValue = _initial.Temperament;
+                ReadReplies.IsChecked = _initial.Voice;
             }
             finally { _refreshing = false; }
             RefreshCards();
         }
-        private void Wave_Click(object sender, RoutedEventArgs e) => _preview.Wave();
-        private void Touch_Click(object sender, RoutedEventArgs e) => _preview.ReactToTouch();
-        private void Rest_Click(object sender, RoutedEventArgs e) => _preview.Rest();
-        private void Wake_Click(object sender, RoutedEventArgs e) => _preview.WakeUp();
 
         private void Picker_SizeChanged(object sender, SizeChangedEventArgs e) => UpdateResponsiveLayout();
         private void NarrowView_Click(object sender, RoutedEventArgs e) => UpdateResponsiveLayout();
@@ -216,6 +247,11 @@ namespace DesktopOrganizer
         {
             if (!_ready) return;
             bool wide = ActualWidth >= 720;
+            UpdateCardColumns();
+            Grid.SetRow(DesktopStatus, wide ? 0 : 1);
+            Grid.SetColumn(DesktopStatus, wide ? 1 : 0);
+            Grid.SetColumnSpan(DesktopStatus, wide ? 1 : 3);
+            DesktopStatus.Margin = new Thickness(wide ? 12 : 0, 0, 0, 0);
             bool compact = ActualHeight < 500;
             WorkshopTitle.Visibility = compact ? Visibility.Collapsed : Visibility.Visible;
             IntroText.Visibility = compact ? Visibility.Collapsed : Visibility.Visible;
@@ -226,18 +262,20 @@ namespace DesktopOrganizer
             bool preview = wide || PreviewView.IsChecked == true;
             LibraryPanel.Visibility = wide || !preview ? Visibility.Visible : Visibility.Collapsed;
             CompositionPanel.Visibility = preview ? Visibility.Visible : Visibility.Collapsed;
-            PreviewColumn.Width = new GridLength(wide ? 350 : 0);
+            PreviewColumn.Width = new GridLength(wide ? Math.Clamp(ActualWidth * .44, 358, 490) : 0);
             Grid.SetColumn(CompositionPanel, wide ? 1 : 0);
             CompositionPanel.Margin = new Thickness(wide ? 14 : 0, 0, 0, 0);
-            bool scrollWhole = !wide || ActualHeight < 560;
+            bool scrollWhole = !wide || ActualHeight < 578;
             CompositionScroll.VerticalScrollBarVisibility = scrollWhole ? ScrollBarVisibility.Auto : ScrollBarVisibility.Disabled;
             PlacementScroll.VerticalScrollBarVisibility = scrollWhole ? ScrollBarVisibility.Disabled : ScrollBarVisibility.Auto;
-            CompositionContent.MinHeight = scrollWhole ? 390 : 0;
-            PreviewViewbox.Height = wide ? Math.Clamp(ActualHeight - 465, 95, 230) : 150;
+            PreviewViewbox.Height = scrollWhole ? Math.Clamp(ActualHeight - 390, 145, 230)
+                : Math.Clamp(ActualHeight - 474, 110, 333);
+            UpdateStageMode(scrollWhole);
         }
         private void Apply_Click(object sender, RoutedEventArgs e)
         {
-            if (_importCancellation is not null) return;
+            if (_importCancellation is not null || CancelStageDrag()) return;
+            _trialVoice.Stop();
             if (HasUnappliedChanges) ApplyRequested?.Invoke();
             else CancelRequested?.Invoke();
         }
@@ -246,6 +284,8 @@ namespace DesktopOrganizer
         private void Preview_Click(object sender, RoutedEventArgs e)
         {
             if (_characterId is null) return;
+            CancelStageDrag();
+            _trialVoice.Stop();
             var pet = new DesktopPetWidget();
             pet.SetCharacter(SelectedCharacterId);
             pet.SetComposition(SelectedSceneId, CharacterScale.Value, CharacterX.Value, CharacterY.Value);

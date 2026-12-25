@@ -101,6 +101,20 @@ internal sealed class StudyAssistantSettings
         }
     }
 
+    // 作坊只负责语气。保留在另一处更新的角色背景，避免用旧试选覆盖新性格。
+    internal void SetTemperament(PetTemperament original, PetTemperament next)
+    {
+        if (!Enum.IsDefined(next)) throw new ArgumentOutOfRangeException(nameof(next));
+        lock (Gate)
+        {
+            var current = Read();
+            if (current.Personality.Temperament == next) return;
+            if (current.Personality.Temperament != original)
+                throw new InvalidOperationException("性格已在别处更改，请重新打开作坊。");
+            Write(current with { Personality = current.Personality with { Temperament = next } });
+        }
+    }
+
     internal void SetRemindersEnabled(bool enabled)
     {
         lock (Gate)

@@ -32,25 +32,40 @@ namespace DesktopOrganizer
         private void DesktopPetPicker_Click(object sender, RoutedEventArgs e)
         {
             var picker = new DesktopPetPicker(_appLayout.DesktopPet.CharacterId,
-                _appLayout.DesktopPet.IsVisible, _appLayout.DesktopPet.ShowScene, _appLayout.DesktopPet);
+                _appLayout.DesktopPet.IsVisible, _appLayout.DesktopPet.ShowScene, _appLayout.DesktopPet, CurrentPetPersonality);
             var dialog = new Window { Title = "桌宠作坊", Content = picker, Width = Math.Min(920, SystemParameters.WorkArea.Width), Height = Math.Min(730, SystemParameters.WorkArea.Height),
                 MinWidth = 410, MinHeight = 360, MaxHeight = Math.Max(360, SystemParameters.WorkArea.Height),
                 WindowStartupLocation = WindowStartupLocation.CenterScreen, Background = new SolidColorBrush(Color.FromRgb(250, 248, 243)) };
             if (!_isAttachedToDesktop) dialog.Owner = this;
             picker.ApplyRequested += () =>
             {
+                if (!picker.TryApplyPersonality(_studySettings)) return;
+                bool wasReading = _appLayout.DesktopPet.ReadRepliesAloud;
                 picker.CopyCompositionTo(_appLayout.DesktopPet);
-                ApplyDesktopPetSelection(picker.SelectedCharacterId, picker.ShowOnDesktop, picker.SceneSelected);
+                if (picker.HasAppearanceChanges)
+                    ApplyDesktopPetSelection(picker.SelectedCharacterId, picker.ShowOnDesktop, picker.SceneSelected);
+                else if (wasReading != _appLayout.DesktopPet.ReadRepliesAloud)
+                    SaveLayout();
                 dialog.Close();
             };
             picker.CancelRequested += () => dialog.Close();
             picker.LibraryChanged += UpdateDesktopPetDescription;
             dialog.Closing += (_, _) => picker.CancelImport();
-            dialog.ShowDialog();
+            // 模态作坊期间聊天窗仍可见，迟到的在线回复也不能与试听重叠。
+            var chat = _studyChat;
+            chat?.SetReplyVoice(false);
+            try { dialog.ShowDialog(); }
+            finally
+            {
+                if (chat != null && ReferenceEquals(chat, _studyChat))
+                    chat.SetReplyVoice(_appLayout.DesktopPet.ReadRepliesAloud);
+            }
         }
 
         private void ApplyDesktopPetSelection(string id, bool visible, bool scene)
         {
+            _studyChat?.ResetGestures();
+            _studyChat?.InterruptReplyVoice();
             PetSpeech.Dismiss();
             CompleteDesktopPetDrag(commit: false);
             Point characterPosition = GetDesktopPetPosition() +
@@ -118,6 +133,8 @@ namespace DesktopOrganizer
         {
             string normalized = DesktopPetWidget.NormalizeCharacterId(id);
             if (_appLayout.DesktopPet.CharacterId == normalized) return;
+            _studyChat?.ResetGestures();
+            _studyChat?.InterruptReplyVoice();
             PetSpeech.Dismiss();
             CompleteDesktopPetDrag(commit: false);
             _appLayout.DesktopPet.CharacterId = normalized;
@@ -317,6 +334,8 @@ namespace DesktopOrganizer
             bool visible = _appLayout.DesktopPet.IsVisible && !_organizerPaused && !_isSafeModeActive && !_isClosing;
             if (!visible)
             {
+                _studyChat?.ResetGestures();
+                _studyChat?.InterruptReplyVoice();
                 PetSpeech.Dismiss();
                 if (_studyChat is { IsBubbleMode: true, IsVisible: true } bubble) bubble.Hide();
                 CompleteDesktopPetDrag(commit: false);

@@ -90,6 +90,8 @@ public partial class DesktopPetPicker
     private async void Import_Click(object sender, RoutedEventArgs e)
     {
         if (_importCancellation is not null) return;
+        CancelStageDrag();
+        _trialVoice.Stop();
         bool scene = LibraryTabs.SelectedIndex == 1;
         var dialog = new Microsoft.Win32.OpenFileDialog
         {

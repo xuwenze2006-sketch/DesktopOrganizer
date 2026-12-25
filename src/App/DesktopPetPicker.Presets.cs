@@ -20,7 +20,7 @@ public partial class DesktopPetPicker
         PresetControls.IsEnabled = _importCancellation is null;
         PresetPlaceholder.Visibility = SelectedPreset is null ? Visibility.Visible : Visibility.Collapsed;
         LoadPresetButton.IsEnabled = PresetMenuButton.IsEnabled = SelectedPreset is not null;
-        PresetNotice.Text = SelectedPreset is not { } preset ? "保存喜欢的搭配，之后可随时载入。"
+        PresetNotice.Text = SelectedPreset is not { } preset ? "搭配保存角色、背景和位置。性格与语音全局共用。"
             : preset.Composition == CaptureComposition() ? "试选与所选搭配一致；保存不会应用到桌面。"
             : "点「载入」试选；点 ⋯ 可用当前试选更新它。";
     }
@@ -34,6 +34,7 @@ public partial class DesktopPetPicker
         string? problem = preset is null ? "这个搭配已不存在，请重新选择。" : DesktopPetLibrary.Shared.GetCompositionProblem(preset.Composition);
         if (problem is not null) { PresetNotice.Text = problem; return false; }
         var composition = preset!.Composition;
+        CancelStageDrag();
         _refreshing = true;
         try
         {
