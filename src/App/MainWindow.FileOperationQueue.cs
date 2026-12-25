@@ -126,7 +126,7 @@ namespace DesktopOrganizer
         private Task? TryStartFileTask<T>(
             IEnumerable<string> paths, string busyMessage, string description,
             Func<CancellationToken, T> execute, Action<T> complete, Action queued,
-            IReadOnlyList<FileOperationJournalEntry>? entries)
+            IReadOnlyList<FileOperationJournalEntry>? entries, Func<CancellationToken, Task>? prepare = null)
         {
             if (!TryReserveFileOperation(paths, busyMessage, out var keys))
                 return null;
@@ -139,19 +139,23 @@ namespace DesktopOrganizer
                 return null;
             }
 
-            return RunFileOperationAsync(entries, keys, description, execute, complete, queued);
+            return RunFileOperationAsync(entries, keys, description, execute, complete, queued, prepare);
         }
 
         private async Task RunFileOperationAsync<T>(
             IReadOnlyList<FileOperationJournalEntry>? entries, IReadOnlyList<string> keys, string description,
-            Func<CancellationToken, T> execute, Action<T> complete, Action queued)
+            Func<CancellationToken, T> execute, Action<T> complete, Action queued,
+            Func<CancellationToken, Task>? prepare)
         {
             T result;
             Exception? failure = null;
             try
             {
                 queued();
-                result = await _fileOperationService.Enqueue(execute, _lifetimeCts.Token);
+                var token = _lifetimeCts.Token;
+                if (prepare != null) await prepare(token);
+                token.ThrowIfCancellationRequested();
+                result = await _fileOperationService.Enqueue(execute, token);
             }
             catch (Exception error)
             {

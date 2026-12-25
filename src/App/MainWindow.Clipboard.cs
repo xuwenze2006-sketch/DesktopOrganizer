@@ -64,8 +64,21 @@ public partial class MainWindow
                     return InvokeShellPaste(target, owner, sequence);
                 },
                 message => FinishFileCommand(message, refresh: true),
-                () => ShowQueuedFileCommand("已排队：正在调用 Windows 粘贴文件…"),
-                entries: null);
+                () => ShowQueuedFileCommand(request.IsBatch
+                    ? $"正在核对 {request.Count} 个粘贴项目…" : "已排队：正在调用 Windows 粘贴文件…"),
+                entries: null, prepare: async token =>
+                {
+                    var preparation = request.PrepareAsync(token);
+                    if (request.IsBatch)
+                        await System.Windows.Threading.Dispatcher.Yield(DispatcherPriority.Background);
+                    await preparation;
+                    if (!request.IsBatch) return;
+                    token.ThrowIfCancellationRequested();
+                    if (!IsCurrentDesktop(paths)) throw new IOException(DesktopChangedMessage);
+                    if (_desktopFileClipboard.Sequence != sequence)
+                        throw new IOException("剪贴板已变化，请重新执行粘贴。");
+                    StatusText.Text = $"已核对 {request.Count} 个项目，正在调用 Windows 粘贴…";
+                });
         }
         catch (Exception error)
         {
