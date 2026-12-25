@@ -67,7 +67,7 @@
 | `Search/` | 查找、筛选、结果定位与计算器。过期显示行、翻页与筛选条件见 `DesktopSearchContinuityTests.cs`，刷新、异步操作及定位后右键和标签流程见 `DesktopSearchActionTests.cs` |
 | `Focus/` | 计时、方案、提示音、工作台与专注记录 |
 | `Study/` | 学习计划、日程、提醒、助手与排程对话 |
-| `Pet/` | 桌宠素材、动作、气泡、陪读和三维渲染 |
+| `Pet/` | 桌宠素材、动作、气泡、陪读和三维渲染。作坊试演与摆放见 `PetWorkshopTests.cs`、`PetWorkshopPlacementTests.cs`，短时接话及朗读见 `PetGestureSessionTests.cs`、`PetSpeechReaderTests.cs` |
 | `Persistence/` | 布局读写、旧版迁移、退出恢复与工作区。快照代次与写入错误见 `LayoutBackgroundWriterTests.cs`，工作区切换及确认期间的变化见 `WorkspaceTransitionTests.cs` |
 | `Build/` | 构建、发布、清理脚本与源码定位工具。桌宠资源发布边界见 `RealtimePetPackageTests.cs`，备份索引核对见 `BackupIndexTests.cs` |
 

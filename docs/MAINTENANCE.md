@@ -209,6 +209,8 @@
 
 二维桌宠用单计时器绘制背景、角色和前景，并按透明像素命中。三维黑发伙伴由 WebView2 加载随包的 `desktop.html`。排查三维显示时，同时检查发布目录中的资源、渲染器初始化和失败后的二维回退。
 
+作坊交互从 `DesktopPetPicker.Rehearsal.cs` 和 `DesktopPetPicker.Placement.cs` 排查。桌面气泡和完整聊天共用 `StudyPetChatWindow`，动作指令先于在线对话处理。核对朗读时分别检查开关、`PetReplyVoice` 的播放归属、`PetSpeechReader` 的 STA 和渲染器的 `speaking` 状态。离线测试使用模拟语音，不播放系统声音。
+
 ### 文件夹入口的读取与刷新
 
 入口只读，复核根身份后只枚举当前目录的直属项，最多显示 500 项。禁止越界、进入重解析点和写入。`FolderPortalRuntimeState.BeginRead` 取消旧命令并记录选择。主窗口核对请求归属后才调用 `ApplyRead`。只有成功切换目录才需要保存新路径，失败时保留最近一次成功的列表并标为过期。
