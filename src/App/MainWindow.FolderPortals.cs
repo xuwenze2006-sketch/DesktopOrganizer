@@ -14,15 +14,6 @@ namespace DesktopOrganizer
         private readonly FolderPortalRefreshCoordinator _folderPortalRefresh;
         private bool IsFolderPortalListFocused => _folderPortalRefresh.IsListFocused;
 
-        private FolderPortalInfo? _draggedFolderPortal;
-        private FrameworkElement? _draggedFolderPortalVisual;
-        private FrameworkElement? _folderPortalDragCaptureElement;
-        private Point _folderPortalDragStartMousePoint;
-        private Point _folderPortalDragStartPosition;
-        private Point _folderPortalDragOffset;
-        private bool _folderPortalDragMoved;
-        private bool _isCompletingFolderPortalDrag;
-
         private FolderPortalRuntimeState? FindFolderPortalState(FolderPortalInfo portal) =>
             _folderPortalRefresh.Find(portal);
 
@@ -59,12 +50,18 @@ namespace DesktopOrganizer
                     string.Equals(oldFingerprint, fingerprint, StringComparison.Ordinal) &&
                     IconCanvas.Children.Contains(visual);
 
-                if (!reusable)
+                if (!reusable || visual == null)
                 {
                     RefreshFolderPortalVisual(portal);
                     visual = _folderPortalVisuals[portal.Id];
                 }
 
+                if (ReferenceEquals(visual, _draggedFolderPortalVisual))
+                {
+                    // 同一卡片重用时保留拖动预览。布局已重排时，以新位置为准。
+                    if (CanFinishFolderPortalDrag(portal, visual)) continue;
+                    CancelFolderPortalDrag(commit: false);
+                }
                 Canvas.SetLeft(visual, portal.X);
                 Canvas.SetTop(visual, portal.Y);
                 Panel.SetZIndex(visual, FolderPortalNormalZIndex);
@@ -912,6 +909,8 @@ namespace DesktopOrganizer
 
         private void RemoveFolderPortalVisual(string portalId, bool removeRuntimeState)
         {
+            if (string.Equals(_draggedFolderPortal?.Id, portalId, StringComparison.OrdinalIgnoreCase))
+                CancelFolderPortalDrag(commit: false);
             if (_folderPortalVisuals.Remove(portalId, out FrameworkElement? visual) &&
                 IconCanvas.Children.Contains(visual))
             {
@@ -971,178 +970,6 @@ namespace DesktopOrganizer
         {
             e.Effects = DragDropEffects.None;
             e.Handled = true;
-        }
-
-        private void FolderPortalHeader_MouseLeftButtonDown(object sender, MouseButtonEventArgs e)
-        {
-            if (!_appLayout.IsEditMode ||
-                e.ChangedButton != MouseButton.Left ||
-                sender is not FrameworkElement header ||
-                header.Tag is not FolderPortalInfo portal ||
-                !IsCurrentFolderPortal(portal) ||
-                _draggedElement != null ||
-                _draggedFolderPortal != null ||
-                IsFolderPortalButtonSource(e.OriginalSource as DependencyObject))
-            {
-                return;
-            }
-
-            if (!_folderPortalVisuals.TryGetValue(portal.Id, out FrameworkElement? visual))
-            {
-                return;
-            }
-
-            _draggedFolderPortal = portal;
-            _draggedFolderPortalVisual = visual;
-            _folderPortalDragCaptureElement = header;
-            _folderPortalDragStartMousePoint = e.GetPosition(IconCanvas);
-            _folderPortalDragStartPosition = new Point(portal.X, portal.Y);
-            _folderPortalDragOffset = e.GetPosition(visual);
-            _folderPortalDragMoved = false;
-            if (!Mouse.Capture(header, CaptureMode.Element))
-            {
-                ResetFolderPortalDragState();
-                return;
-            }
-
-            e.Handled = true;
-        }
-
-        private void FolderPortalHeader_MouseMove(object sender, MouseEventArgs e)
-        {
-            if (_draggedFolderPortal == null ||
-                _draggedFolderPortalVisual == null ||
-                _folderPortalDragCaptureElement == null ||
-                e.LeftButton != MouseButtonState.Pressed)
-            {
-                return;
-            }
-
-            Point current = e.GetPosition(IconCanvas);
-            if (!_folderPortalDragMoved)
-            {
-                Vector delta = current - _folderPortalDragStartMousePoint;
-                if (Math.Abs(delta.X) < SystemParameters.MinimumHorizontalDragDistance &&
-                    Math.Abs(delta.Y) < SystemParameters.MinimumVerticalDragDistance)
-                {
-                    return;
-                }
-                _folderPortalDragMoved = true;
-                Panel.SetZIndex(_draggedFolderPortalVisual, 600);
-            }
-
-            Point clamped = ClampRectToUsableDesktop(
-                current.X - _folderPortalDragOffset.X,
-                current.Y - _folderPortalDragOffset.Y,
-                _draggedFolderPortal.Width,
-                FolderPortalPlacementPolicy.DisplayHeight(_draggedFolderPortal));
-            Canvas.SetLeft(_draggedFolderPortalVisual, clamped.X);
-            Canvas.SetTop(_draggedFolderPortalVisual, clamped.Y);
-            e.Handled = true;
-        }
-
-        private void FolderPortalHeader_MouseLeftButtonUp(object sender, MouseButtonEventArgs e)
-        {
-            if (_draggedFolderPortal == null)
-            {
-                return;
-            }
-
-            CancelFolderPortalDrag(commit: _folderPortalDragMoved);
-            e.Handled = true;
-        }
-
-        private void FolderPortalHeader_LostMouseCapture(object sender, MouseEventArgs e)
-        {
-            if (_isCompletingFolderPortalDrag ||
-                _draggedFolderPortal == null ||
-                !ReferenceEquals(sender, _folderPortalDragCaptureElement))
-            {
-                return;
-            }
-            CancelFolderPortalDrag(commit: false);
-        }
-
-        private void CancelFolderPortalDrag(bool commit)
-        {
-            if (_draggedFolderPortal == null || _draggedFolderPortalVisual == null)
-            {
-                ResetFolderPortalDragState();
-                return;
-            }
-
-            FolderPortalInfo portal = _draggedFolderPortal;
-            FrameworkElement visual = _draggedFolderPortalVisual;
-            bool moved = _folderPortalDragMoved;
-            _isCompletingFolderPortalDrag = true;
-            try
-            {
-                if (_folderPortalDragCaptureElement != null &&
-                    ReferenceEquals(Mouse.Captured, _folderPortalDragCaptureElement))
-                {
-                    Mouse.Capture(null);
-                }
-            }
-            finally
-            {
-                _isCompletingFolderPortalDrag = false;
-            }
-
-            bool saved = false;
-            if (commit && moved)
-            {
-                double x = SafeCanvasCoordinate(Canvas.GetLeft(visual));
-                double y = SafeCanvasCoordinate(Canvas.GetTop(visual));
-                var candidate = new Rect(
-                    x,
-                    y,
-                    portal.Width,
-                    FolderPortalPlacementPolicy.DisplayHeight(portal));
-                if (IsFolderPortalPlacementAvailable(candidate, portal.Id))
-                {
-                    portal.X = x;
-                    portal.Y = y;
-                    SaveLayout();
-                    StatusText.Text = $"已移动只读入口“{portal.Name}”";
-                    saved = true;
-                }
-                else
-                {
-                    StatusText.Text = "入口与现有桌面项目重叠，已恢复原位置";
-                }
-            }
-
-            if (!saved)
-            {
-                portal.X = _folderPortalDragStartPosition.X;
-                portal.Y = _folderPortalDragStartPosition.Y;
-            }
-            Canvas.SetLeft(visual, portal.X);
-            Canvas.SetTop(visual, portal.Y);
-            Panel.SetZIndex(visual, FolderPortalNormalZIndex);
-            ResetFolderPortalDragState();
-        }
-
-        private void ResetFolderPortalDragState()
-        {
-            _draggedFolderPortal = null;
-            _draggedFolderPortalVisual = null;
-            _folderPortalDragCaptureElement = null;
-            _folderPortalDragMoved = false;
-        }
-
-        private static bool IsFolderPortalButtonSource(DependencyObject? source)
-        {
-            DependencyObject? current = source;
-            while (current != null)
-            {
-                if (current is ButtonBase)
-                {
-                    return true;
-                }
-                current = VisualTreeHelper.GetParent(current) ?? LogicalTreeHelper.GetParent(current);
-            }
-            return false;
         }
 
         private Point FindInitialFolderPortalPosition(double width, double height)
