@@ -5,7 +5,79 @@ uses the same seam coordinates as the folds, so the lines follow the fabric.
 """
 import numpy as np
 
-from sculpt import bell, grid, mix, shell, spline, tint, xyz
+from sculpt import bell, grid, mix, shell, spline, tint, unit, xyz
+
+
+def _ramp(x, start, end):
+    t = np.clip((x-start)/(end-start),0,1)
+    return t*t*(3-2*t)
+
+
+def _arm_folds(side, vertices, bones):
+    """Local sleeve corrections before skinning. Keep the ribbing seated."""
+    sign = 1 if side == "left" else -1
+    elbow = bones[side+"LowerArm"]
+    fore = unit(bones[side+"Hand"]-elbow)
+    upper = unit(bones[side+"UpperArm"]-elbow)
+    p = (vertices-elbow)*1000
+    h = p @ unit(upper-fore)
+    along = np.where(h[:,None]>0,upper,-fore)
+    radial = unit(p-along*np.sum(p*along,axis=1,keepdims=True))
+    # The inside of the bending arm shortens. Fold cloth on the bias
+    # there, keeping the outside and the point of the elbow rounded.
+    inner = np.clip(radial @ np.array([.41*sign,0,.91]),-1,1)
+    cross = radial[:,0]*sign*.91-radial[:,2]*.41
+    edge = h-15*cross+4*inner
+    valley = bell((edge+8)/10)+.66*bell((edge-32)/10)
+    ridge = bell((edge-12)/13)+.76*bell((edge+32)/12)
+    gather = (6.5*ridge-6.2*valley)*(.24+.76*_ramp(inner,-.63,.68))
+    volume = (4.3-7.1*inner)*bell(h/47)
+    # The hanging cloth slides toward the elbow as the cuff rises.
+    excess = 4.3*bell((h+71-11*cross)/16)-3.4*bell((h+91-9*cross)/11)
+    excess += 3.9*bell((h-60-18*inner)/16)-2.4*bell((h-77-16*inner)/12)
+    bend = radial*(volume+gather+excess)[:,None]
+    bend += upper*(7*bell((h+84)/36)-4*bell((h-62)/26))[:,None]
+    bend *= (_ramp(h,-140,-108)*(1-_ramp(h,99,130)))[:,None]
+    return {"clothBend"+side.title(): bend*.001}
+
+
+def folds(name, vertices, bones):
+    """Pose-space tailoring for the fitted mesh, in bind coordinates."""
+    if name in ("left sleeve","right sleeve"):
+        return _arm_folds(name.split()[0],vertices,bones)
+    x,y,z = vertices.T*1000
+    if name == "Knit pullover":
+        # Tension runs from the lifting armpit to the opposite waist.
+        u = (x-12)/112
+        front = _ramp(z,-12,59)
+        flank = _ramp(-u,-.15,.99)
+        free = _ramp(y,849,908)*(1-_ramp(y,1108,1162))
+        bias = y+65*u-970-10*np.sin(3*u)
+        pleat = (6*bell((bias-19)/17)-5*bell(bias/14)+
+                 4.2*bell((bias+33)/19)-3*bell((bias+53)/15))
+        pull = pleat*_ramp(-u,-.7,.45)*free
+        drape = xyz(-5.5*flank*free+.67*pull*u,
+                    (5+10*free)*flank*(1-_ramp(y,1108,1162))+.36*pull*front,
+                    pull*(2*front-1)+7*flank*free)
+        # Accumulate cloth above the waistband as the wearer leans forward.
+        line = y-937-16*u-12*np.cos(3*u)
+        ripple = 6.2*bell((line-19)/16)-5.4*bell(line/13)+4.8*bell((line+21)/17)
+        ease = ripple*free*front
+        lean = xyz(2.6*u*free*bell(line/52),-8.2*front*free*bell((y-961)/62),
+                   ease-1.8*(1-front)*free)
+        return {"clothReach": drape*.001, "clothLean": lean*.001}
+    if name == "Skirt folds":
+        # Move both sides of each tucked pleat together. The inside return
+        # and the outer rim share a continuous field, fixed at the waist.
+        a = np.arctan2((x-12)/170,(z-11)/100)
+        s,c = np.sin(a),np.cos(a)
+        slack = (1-_ramp(y,539,829))**1.35
+        bias = np.sin(2*a+.36)+.37*np.sin(5*a-.57)
+        flare = 4.2*np.cos(3*a-.24)+2.3*np.cos(2*a)
+        return {
+            "clothSweep": xyz(5*c+3*s*bias, 4.6*bias, -6*s+4*c*bias)*slack[:,None]*.001,
+            "clothDrape": xyz(s*flare, 4.6*c-3.4*s*s, c*flare+3*c*c)*slack[:,None]*.001,
+        }
 
 
 def skirt(add):
@@ -61,7 +133,7 @@ def _knit(add, name, bone, controls, stripes, side=0):
     phase = np.array([-.5,-.29,-.12,-.032,-.014,.014,.032,.12,.29])
     theta = (np.arange(stripes)[:,None]+phase).reshape(1,-1)*2*np.pi/stripes
     thread = np.tile([0,0,0,0,.92,.92,0,0,0],stripes)[None,:]
-    v = np.linspace(0,1,57)[:,None]
+    v = np.linspace(0,1,89 if side else 73)[:,None]
     y, cx, cz, w, d = np.moveaxis(spline(controls,v),-1,0)
     if side:
         # Sleeves turn slightly inwards at the wrist. Let the long folds
@@ -70,12 +142,22 @@ def _knit(add, name, bone, controls, stripes, side=0):
         h = y-controls[0][0]
         gather = bell((h-23)/33)
         fold = np.cos(6*a+.024*h+side)+.46*np.sin(9*a-.015*h)
-        seam = 133+14*np.sin(a+.7*side)
+        seam = controls[6][0]-controls[0][0]-17+17*np.sin(a+.7*side)
         pinch = bell((h-seam)/9)*(.5+.5*np.cos(a-1.8*side))
         radius = (2.12*gather+.87*bell((h-105)/102))*fold-2.65*pinch
+        # Loose knit gathers into short diagonal ridges above the ribbing.
+        crease = h-37+8*np.sin(a*2+.65*side)+4*np.sin(a*4)
+        radius += 2.7*bell((crease-11)/10)-3.1*bell(crease/7)
         radius *= np.minimum(1,w/34)
         drape = 2.3*gather*np.sin(5*a)+3.7*np.sin(a*side+.4)*bell((h-39)/65)
         shadow = .22*bell((h-1.5)/6)+.118*pinch+.049*gather*(1-fold)
+        # Tapered fabric tension lines run away from the outer elbow.
+        seam_h = h-controls[6][0]+controls[0][0]
+        tuck = seam_h-21*np.cos(a-.3*side)
+        fold_side = np.maximum(0,.56-.44*np.cos(a+side))**2
+        radius += fold_side*(2.2*bell((tuck-13)/15)-2.9*bell(tuck/9))
+        shadow += .13*bell(crease/7)+.14*fold_side*bell(tuck/9)
+        shadow += .11*bell((seam_h-30*np.sin(a-.4*side))/24)*np.maximum(0,np.cos(a))
         shadow += .17*bell((y-1125)/80)*np.maximum(-side*np.sin(a),0)**3
         shadow += .16*bell((y-1171)/35)
     else:
@@ -100,9 +182,13 @@ def _knit(add, name, bone, controls, stripes, side=0):
                          .18*bell((np.abs(x)-34)/22)*bell((y-960)/30))
         shadow += .24*front*bell((np.abs(x)-91)/20)*bell((y-967)/69)
         shadow += .13*flank*bell((h-145)/92)
+        # A sewn band at the waist and compressed ribbing at either side.
+        band = bell((h-24-1.9*np.sin(4*theta))/2.8)
+        shadow += .136*band+.036*(.5+.5*np.cos(32*theta))*bell((h-11)/14)
+        radius -= 1.45*band
     x = cx+(w+radius)*np.sin(a)
     z = cz+(d+radius)*np.cos(a)
-    colors = mix([255,243,235],[222,151,139],thread)
+    colors = mix([251,237,226],[216,142,129],thread)
     colors = mix(colors,[155,95,88],np.clip(shadow,0,.68))
     shell(add,name,bone,xyz(x,y+drape,z),colors)
 
@@ -227,24 +313,45 @@ def sweater(add):
 
 
 def sleeve(add,side,s,wrist,elbow,shoulder):
-    cx,cy,cz = wrist*1000
-    ex,ey,ez = elbow*1000
-    ax,ay,az = shoulder*1000
-    _knit(add,side+' sleeve',side+'UpperArm',[
-        (cy+35,cx,cz,30,29),(cy+40,cx,cz,35,34),
-        (cy+48,cx-s,cz-3,41,39),(cy+66,cx-3*s,cz-9,43,41),
-        (cy+96,cx-10*s,cz*.61+ez*.39,40,40),
-        (ey-45,ex+8*s,ez*.76+cz*.24,38,39),
-        (ey,ex,ez,37,39),(ey+39,ex-4*s,ez*.83+az*.17,38,41),
-        (ay-71,ax+18*s,ez*.48+az*.52,39,45),(ay-30,ax+8*s,az,41,47),
-        (ay,ax,az,39,43),(ay+13,ax-3*s,az,31,34),
-        (ay+27,ax-6*s,az,16,19),(ay+30,ax-7*s,az,4,5)
+    # Cut the sleeve along the actual arm, not in horizontal slices.
+    # Match the cuff to the forearm axis and ease around the elbow.
+    fore, upper = elbow-wrist, shoulder-elbow
+    length = np.linalg.norm(fore)
+    fore, upper = unit(fore), unit(upper)
+    cy = wrist[1]*1000
+
+    def wrap(name, vertices, *args, **kwargs):
+        x,y,z = vertices.T
+        h = y-wrist[1]
+        t = np.clip((h-length+.058)/.116,0,1)
+        turn = .058*t*t+np.maximum(0,h-length-.058)
+        centre = wrist+h[:,None]*fore+turn[:,None]*(upper-fore)
+        # Shortest rotation from +Y to the tangent transports every ring.
+        axis = unit(mix(fore,upper,t))
+        dx,dy,dz = axis.T
+        across = x*dx+z*dz
+        k = across/(1+dy)
+        add(name,centre+xyz(x-k*dx,-across,z-k*dz),*args,**kwargs)
+
+    ey = cy+1000*length
+    ay = ey+1000*np.linalg.norm(shoulder-elbow)
+    _knit(wrap,side+' sleeve',side+'UpperArm',[
+        (cy+33,0,0,30,29),(cy+40,0,0,35,34),
+        (cy+50,2*s,-1,43,42),(cy+72,3*s,-2,45,44),
+        (cy+99,2*s,-2,42,41),(ey-47,2*s,-1,39,40),
+        (ey,0,0,39,40),(ey+41,0,0,40,42),
+        (ay-71,0,1,41,44),(ay-31,0,0,43,46),
+        (ay,0,0,39,43),(ay+13,0,0,31,34),
+        (ay+26,0,0,16,19),(ay+29,0,0,4,5)
     ],8,s)
     a = np.arange(48)[None,:]*np.pi/24
     h = np.array([-5,-3,0,4,23,24,30,31,37,40,42])[:,None]
     w = np.interp(h,[-5,-3,0,22,38,42],[29,34,35,34,36,31])
-    y = cy+h+4.6*s*np.sin(a)-2.3*np.cos(a)
+    y = cy+h+1.4*s*np.sin(a)-1.1*np.cos(a)
     colors = tint(h,(-5,[141,83,77]),(-3,[215,172,154]),(0,[255,238,225]),
                   (23,[255,240,230]),(24,[171,64,69]),(30,[165,53,62]),
                   (31,[255,234,222]),(37,[239,211,202]),(42,[180,121,113]))
-    shell(add,side+' cuff',side+'LowerArm',xyz(cx+w*np.sin(a),y,cz+1.04*w*np.cos(a)),colors)
+    rib = np.cos(a*16)
+    colors = colors*(.968+.032*rib)[...,None]
+    w = w+.46*rib
+    shell(wrap,side+' cuff',side+'LowerArm',xyz(w*np.sin(a),y,1.04*w*np.cos(a)),colors)

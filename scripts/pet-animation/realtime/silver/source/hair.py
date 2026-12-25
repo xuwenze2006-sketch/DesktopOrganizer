@@ -231,17 +231,19 @@ def waterfall(model):
         # Leave air between the returning edge and a finer outer strand.
         # Their extrema are offset vertically, so they separate in profile.
         drift = 14*side
+        behind = 1 if side > 0 else 0
         strand([(132,227,38,10,8,57),(144,131,31,18,18,60),
-                (151,12,4,22,17,57),(166,-49,-78-2*side,20,16,65),
-                (188,-99,-109-3*side,23,16,64),
+                (151,12,4,22,17,57),(166,-49,-81+.5*side,20,16,65),
+                (188,-99,-112-.5*side,23,16,64),
                 (212,-171,-120-7*side,27,18,67),(260+drift,-340,-114,31,16,55),
                 (289+drift,-441,-94,26,12,43),(294+drift,-500,-74,21,9,35),
-                (281+drift,-549,-58,13,6,27),(252+drift,-577,-49,5,3,19),
+                (281+drift,-549,-58-4*behind,13,6,27),(252+drift,-577,-49-4*behind,5,3,19),
                 (226+drift,-587,-45,.1,.1,15)])
+        # Leave space for the gathered sleeve when the left arm swings back.
         strand([(141,129,19,4,3,46),(153,14,9,7,6,53),(187,-92,-97-3*side,8,5,57),
                 (230,-185,-109,8,5,61),(281+drift,-332,-107,8,4,57),
-                (321+drift,-444,-72,7,3,50),(324+drift,-516,-45,5,2.5,45),
-                (305+drift,-556,-32,3,1.5,34),(283+drift,-570,-22,.1,.1,25)],fine=True)
+                (321+drift,-444,-72-9*behind,7,3,50),(324+drift,-516,-45-23*behind,5,2.5,45),
+                (305+drift,-556,-32-26*behind,3,1.5,34),(283+drift,-570,-22-26*behind,.1,.1,25)],fine=True)
         strand([(159,-28,-72,3,2,55),(198,-157,-116,5,3,61),
                 (271+drift,-296,-130,4,2,65),(321+drift,-395,-106,3,1.5,56),
                 (346+drift,-479+12*side,-83,2,1,49),

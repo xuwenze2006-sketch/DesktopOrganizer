@@ -10,6 +10,16 @@ const raw = gunzipSync(Buffer.from(window.StudyPet3D.avatarGzip, "base64"));
 const model = JSON.parse(raw.toString("utf8", 20, 20 + raw.readUInt32LE(12)));
 const point = (bone, y = 0) => bone.localToWorld(new T.Vector3(0,y,0));
 
+// Only the four garment meshes need actual skinned vertices for these
+// tests. Read their tightly packed accessors straight from the shipped GLB.
+function attribute(index) {
+  const a = model.accessors[index], view = model.bufferViews[a.bufferView];
+  const width = {VEC3:3,VEC4:4}[a.type];
+  const type = {5121:Uint8Array,5126:Float32Array}[a.componentType];
+  const offset = raw.byteOffset+28+raw.readUInt32LE(12)+view.byteOffset;
+  return new T.BufferAttribute(new type(raw.buffer,offset,a.count*width),width,a.normalized);
+}
+
 function rig() {
   const scene = new T.Group();
   const bones = {};
@@ -21,6 +31,26 @@ function rig() {
     bone.position.fromArray(joint.translation);
     (parent ? bones[parent.name] : scene).add(bone);
   }
+  const clothes = {};
+  scene.updateMatrixWorld(true);
+  const skeleton = new T.Skeleton(model.skins[0].joints.map(node => bones[model.nodes[node].name]));
+  for (const mesh of model.meshes) {
+    const names = mesh.extras?.targetNames;
+    if (!names?.some(name => name.startsWith("cloth"))) continue;
+    const p = mesh.primitives[0], g = new T.BufferGeometry();
+    g.setAttribute("position",attribute(p.attributes.POSITION));
+    g.setAttribute("skinIndex",attribute(p.attributes.JOINTS_0));
+    g.setAttribute("skinWeight",attribute(p.attributes.WEIGHTS_0));
+    g.morphTargetsRelative = true;
+    g.morphAttributes.position = p.targets.map((target,i) => {
+      const a = attribute(target.POSITION);
+      a.name = names[i];
+      return a;
+    });
+    const node = clothes[mesh.name] = new T.SkinnedMesh(g);
+    node.bind(skeleton,new T.Matrix4());
+    scene.add(node);
+  }
   const values = {};
   const motion = window.StudyPet3D.createSilverMotion(T, {
     scene, humanoid: {getRawBoneNode: name => bones[name]},
@@ -28,7 +58,7 @@ function rig() {
   });
   motion.select(false, "neutral", true);
   motion.advance(0);
-  return {bones, values, motion};
+  return {bones, values, motion, clothes};
 }
 
 module.exports = {T, rig, point};

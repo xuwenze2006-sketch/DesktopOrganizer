@@ -4,7 +4,7 @@ import numpy as np
 from hands import hand
 from sculpt import CHIN, HEAD_SCALE, xyz
 from shoes import ankle_height, leg
-from uniform import skirt, sleeve, sweater
+from uniform import folds, skirt, sleeve, sweater
 
 
 def balance(points):
@@ -30,8 +30,8 @@ for side, s in (("left", 1), ("right", -1)):
     # Weight over the left foot, right knee forward and right heel lifted.
     BONES.update({
         side + "UpperArm": (.105*s, 1.157, 0),
-        side + "LowerArm": (.14*s, .984, -.013 if s>0 else -.023),
-        side + "Hand": (.17*s+.008, .793-.016*s, .034 if s>0 else .085),
+        side + "LowerArm": (.14*s, .984, -.013 if s>0 else -.007),
+        side + "Hand": (.178 if s>0 else -.181, .793-.016*s, .034 if s>0 else .060),
         side + "UpperLeg": (.009+.07*s, .792, 0),
         side + "LowerLeg": (.046, .481, .012) if s>0 else (-.042, .477, .04),
         side + "Foot": (.009 if s>0 else -.158, ankle_height(s), .009 if s>0 else -.128),
@@ -41,13 +41,16 @@ BONES = {name: balance(p) for name,p in BONES.items()}
 
 
 def build(add):
+    def tailored(name, vertices, *args, **kwargs):
+        add(name, vertices, *args, cloth=folds(name,vertices,BONES), **kwargs)
+
     def drape(name, vertices, *args, **kwargs):
-        add(name, balance(vertices), *args, **kwargs)
+        tailored(name, balance(vertices), *args, **kwargs)
 
     sweater(drape)
     skirt(drape)
     for side, s in (("left", 1), ("right", -1)):
         wrist = BONES[side+"Hand"]
-        sleeve(add, side, s, wrist, BONES[side+"LowerArm"], BONES[side+"UpperArm"])
+        sleeve(tailored, side, s, wrist, BONES[side+"LowerArm"], BONES[side+"UpperArm"])
         hand(add, side, s, wrist)
         leg(add, side, s, BONES)

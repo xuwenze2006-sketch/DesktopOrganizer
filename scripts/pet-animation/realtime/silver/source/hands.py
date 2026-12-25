@@ -17,7 +17,7 @@ def _surface(add, name, side, wrist, sign, twist, points, colors, opened=None):
     c,s = np.cos(twist), np.sin(twist)
     # The forward wrist flexes a little, the trailing hand settles back
     # toward the skirt. Apply the same rotation to the shading normals.
-    pitch = -.03 if sign>0 else .055
+    pitch = -.03 if sign>0 else .16
     cp,sp = np.cos(pitch),np.sin(pitch)
 
     def flex(x,y,z):

@@ -229,6 +229,35 @@ def check_details(doc, data):
         i = mesh["extras"]["targetNames"].index(cue)
         return pos+read(surface["targets"][i]["POSITION"], "<f4", 3)
 
+    # Garment keys must stay independent of facial expressions. Check the
+    # actual displacements, cuff seating, and normals used by the GPU.
+    cloth = {
+        "left sleeve": ["clothBendLeft"], "right sleeve": ["clothBendRight"],
+        "Knit pullover": ["clothReach","clothLean"], "Skirt folds": ["clothSweep","clothDrape"]
+    }
+    for mesh in doc["meshes"]:
+        name = mesh["name"]
+        if name not in cloth:
+            continue
+        surface = mesh["primitives"][0]
+        attrs = surface["attributes"]
+        base = read(attrs["POSITION"],"<f4",3)
+        normals = read(attrs["NORMAL"],"<f4",3)
+        assert mesh["extras"]["targetNames"] == cloth[name]
+        assert len(surface["targets"]) == len(cloth[name])
+        for cue,target in zip(cloth[name],surface["targets"]):
+            delta = read(target["POSITION"],"<f4",3)
+            tilt = read(target["NORMAL"],"<f4",3)
+            assert .004 < np.linalg.norm(delta,axis=1).max() < .027, cue
+            assert np.allclose(np.linalg.norm(normals+tilt,axis=1),1,atol=1e-5), cue
+            assert np.linalg.norm(tilt,axis=1).max() > .01, cue
+            if name.endswith(" sleeve"):
+                assert not delta[:72].any(), "Sleeve separates from cuff"
+            elif name == "Skirt folds":
+                assert not delta[base[:,1]>.83].any(), "Skirt waistband moves"
+            else:
+                assert not delta[base[:,1]>1.165].any(), "Neckline moves"
+
     locks = set()
     for mesh in doc["meshes"]:
         surface = mesh["primitives"][0]

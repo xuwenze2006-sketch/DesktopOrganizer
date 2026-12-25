@@ -104,6 +104,18 @@
     };
   }
 
+  // Shape keys carry cloth volume and matching normal changes. Cache
+  // their slots once, independently of the VRM facial expression mixer.
+  function clothControls(scene) {
+    const slots = {};
+    scene.traverse(node => {
+      if (!node.isSkinnedMesh) return;
+      for (const [key,index] of Object.entries(node.morphTargetDictionary || {}))
+        if (key.startsWith("cloth")) slots[key] = value => { node.morphTargetInfluences[index] = value; };
+    });
+    return slots;
+  }
+
   function secondaryMotion(scene) {
     const joints = [];
     function pair(name, omega, damping, gain, limit) {
@@ -124,7 +136,7 @@
     }));
     const tuft = pair("Hair_Tuft",19,.48,26,.18);
     const bang = pair("Hair_Fringe",27,.74,10,.045);
-    const hem = pair("Hem",14,.76,9,.034);
+    const hem = pair("Hem",13,.67,12,.043);
     return {
       step(spine, chest, neck, head, shift) {
         const roll = spine.z+chest.z, lean = spine.x+chest.x;
@@ -152,7 +164,8 @@
         bang.z.step(-.06*tilt, -.7*yaw-tilt);
         tuft.x.step(0, -nod-lean);
         tuft.z.step(0, .55*yaw-tilt-roll);
-        hem.z.step(0, -4.6*shift);
+        hem.x.step(-.18*lean,-1.38*lean);
+        hem.z.step(-.29*roll,-7.1*shift-.86*roll);
       },
       draw(fraction) {
         for (const {bone,x,z} of joints) bone.rotation.set(x.read(fraction),0,z.read(fraction));
@@ -167,10 +180,12 @@
     const other = bone("leftUpperArm"), elbow = bone("leftLowerArm"), hand = bone("leftHand");
     const stance = plantedStance(bone);
     const secondary = secondaryMotion(vrm.scene);
+    const cloth = clothControls(vrm.scene);
+    const hem = vrm.scene.getObjectByName("Hem");
     const axis = wrist.position.clone().normalize();
     const twist = new T.Quaternion();
     // Bind-space right palm direction from the wrist in source/hands.py.
-    const palmAxis = new T.Vector3(1,0,0).applyEuler(new T.Euler(-.055,.51,0));
+    const palmAxis = new T.Vector3(1,0,0).applyEuler(new T.Euler(-.16,.51,0));
     const chinDelay = .106;
     const tilt = channel(.43);
     const poses = Object.fromEntries(faces.map(key => [key,channel(.29)]));
@@ -201,7 +216,7 @@
     // the old gesture from its current velocity while starting the new one.
     const timings = {
       wave: {greet:[.93,.06,2.98], tip:[.96,.16,2.78], lift:[.85,.17,2.66],
-        bend:[.86,.24,2.57], palm:[.66,.40,2.54], roll:[.64,.48,2.56],
+        bend:[.92,.07,2.68], palm:[.66,.40,2.54], roll:[.64,.48,2.56],
         swing:[.43,.73,2.16], smile:[.29,1.38,1.87]},
       listen: {lean:[.91,.05,2.76], curious:[.43,.02,2.75],
         nod:[.35,1.01,1.39], echo:[.32,1.72,2.07], lids:[.135,1.15,1.33]}
@@ -305,18 +320,31 @@
       const settleArm = cues.lift.read(time-.17)-lift;
       const release = settleArm*settleArm*ease(settleArm,0,.10)*.52;
       const sway = .024*balance-.012*breath+.58*weight(time-.18);
-      upper.rotation.set(-lift+beatAt(0,"shoulder")+.084*settleArm+.031*lean+sway+.053*right, .26*lift,
-        -.26*lift-.17*lead-.83*release-.025*lean-.017*breath-.046*right, "YXZ");
-      lower.rotation.set(-1.28*bend-.039*lean-.042*settleArm-.34*release-.163*right, -.025*bend, -.182*bend+lead, "YXZ");
-      lower.quaternion.multiply(twist.setFromAxisAngle(axis,-.38*roll));
-      wrist.rotation.set(-.34*roll+.52*release+.031*breath+.074*right, .46*roll,
-        -.65*roll+.027*balance+.063*right, "YXZ");
-      wrist.quaternion.multiply(twist.setFromAxisAngle(palmAxis,-follow));
+      // Fold before the shoulder opens so the hand travels in a close arc.
+      // Extend after lowering, rather than reaching straight out on release.
+      const arcLift = 4*lift*(1-lift);
+      upper.rotation.set(-.851*lift+.11*arcLift+beatAt(0,"shoulder")+.084*settleArm+.031*lean+sway+.053*right, .166*lift-.22*arcLift,
+        -.597*lift+.14*arcLift-.418*lead-.83*release-.025*lean-.017*breath-.046*right, "YXZ");
+      lower.rotation.set(-1.542*bend-.039*lean-.042*settleArm-.34*release-.163*right, .366*bend, -.523*bend+.982*lead, "YXZ");
+      lower.quaternion.multiply(twist.setFromAxisAngle(axis,-.299*roll));
+      wrist.rotation.set(-.299*roll+.52*release+.031*breath+.074*right, .228*roll,
+        -.517*roll+.027*balance+.063*right, "YXZ");
+      wrist.quaternion.multiply(twist.setFromAxisAngle(palmAxis,-.868*follow));
       // Keep the resting fingertips just outside the pleats as the elbow relaxes.
       other.rotation.set(-sway+.067*greet+.035*lean+.048*left, 0,
         .016*idle+.021*breath+.053*greet+.032*lean+.044*left, "YXZ");
       elbow.rotation.x = -.057*greet-.073*lean-.026*breath-.16*left;
       hand.rotation.z = -.031*balance-.086*greet+.067*left;
+
+      // Shorten the inner elbow while the underarm pulls the side seam.
+      // On release the torso and loose pleats settle after the hand.
+      const lag = cues.lift.read(time-.12);
+      cloth.clothBendRight?.(.77*bend+.23*cues.bend.read(time-.075)+.09*right+.025*lean*(1-bend));
+      cloth.clothBendLeft?.(.12*left+.06*lean+.055*greet);
+      cloth.clothReach?.(.69*lift+.31*lag);
+      cloth.clothLean?.(.73*lean+.19*cues.lean.read(time-.10)+.08*nod+.28*study+.05*breath);
+      cloth.clothSweep?.(Math.tanh(21*hem.rotation.z+.47*lag-13*transfer+.16*balance));
+      cloth.clothDrape?.(Math.tanh(19*hem.rotation.x+.81*lean+.39*study+.43*lag+.13*breath));
 
       // The blink and smile shapes already include the eyelids. Spend
       // only the open fraction on gaze, and honour manual expressions.

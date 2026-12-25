@@ -162,19 +162,26 @@ function checkWave() {
   motion.play("wave");
   const {rightHand: hand, rightLowerArm: forearm, rightUpperArm: shoulder} = bones;
   const start = point(bones.hips);
+  const resting = point(forearm).sub(point(shoulder)).angleTo(point(hand).sub(point(forearm)));
+  assert(T.MathUtils.radToDeg(resting) < 26, "Arm is already folded at rest");
   let previous = point(hand,-.115), velocity = new T.Vector3();
   const turns = [], extremes = [];
   for (let i=1; i<=480; i++) {
     motion.advance(1/120);
     const tip = point(hand,-.115), v = tip.clone().sub(previous).multiplyScalar(120);
     assert(v.distanceTo(velocity)*120 < 14, "Fingertip acceleration spike");
+    const palm = new T.Vector3(0,-1,0).applyEuler(new T.Euler(-.16,0,0));
+    palm.applyQuaternion(hand.getWorldQuaternion(new T.Quaternion()));
+    assert(T.MathUtils.radToDeg(palm.angleTo(point(hand).sub(point(forearm)))) < 25, "Bent wrist");
+    assert(point(hand).z+.115*palm.z < .33, "Wave reaches too far forward");
     if (i === 180) assert(point(bones.hips).x-start.x > .007);
     if (i >= 134 && i <= 288) {
       const arm = point(forearm).sub(point(shoulder));
       const bend = T.MathUtils.radToDeg(arm.angleTo(point(hand).sub(point(forearm))));
       assert(bend > 90 && bend < 111);
+      assert(arm.x < -.08 && arm.z < .12, "Elbow lifted straight ahead");
       // Inverse of the back-of-hand direction in hands.py, right wrist.
-      const normal = new T.Vector3(1,0,0).applyEuler(new T.Euler(-.055,.51,0));
+      const normal = new T.Vector3(1,0,0).applyEuler(new T.Euler(-.16,.51,0));
       normal.applyQuaternion(hand.getWorldQuaternion(new T.Quaternion()));
       assert(normal.z > .98 && tip.y > 1.27, "Palm turned away or hand dropped");
       if (v.x*velocity.x < 0) {
@@ -194,6 +201,43 @@ function checkWave() {
     const frequency = 120/(turns[i]-turns[i-2]);
     assert(frequency > 1 && frequency < 2, "Uneven waving rhythm");
   }
+}
+
+function checkClothing() {
+  const {bones, motion, clothes} = rig();
+  const sleeve = clothes["right sleeve"], knit = clothes["Knit pullover"], skirt = clothes["Skirt folds"];
+  function amount(item, key) {
+    return item.morphTargetInfluences[item.morphTargetDictionary[key]];
+  }
+  // The knit has eight stripes, with nine samples per repeat. Check both
+  // triangles on each panel through the bend, after morphing and skinning.
+  const cols = 8*9, rings = Array.from({length:16*cols},() => new T.Vector3());
+  const x = new T.Vector3(), y = new T.Vector3(), a = new T.Vector3(), b = new T.Vector3();
+  motion.play("wave");
+  for (let frame=1; frame<=240; frame++) {
+    motion.advance(1/60);
+    bones.hips.updateMatrixWorld(true);
+    rings.forEach((v,i) => sleeve.getVertexPosition(33*cols+i,v));
+    for (let i=0; i<rings.length-cols; i++) {
+      const j = i%cols===cols-1 ? i-cols+1 : i+1;
+      const p = rings[i], q = rings[j], r = rings[i+cols], s = rings[j+cols];
+      a.crossVectors(x.subVectors(q,p),y.subVectors(r,p));
+      b.crossVectors(x.subVectors(r,s),y.subVectors(q,s));
+      assert(a.dot(b)>0, "Inverted elbow fold at frame "+frame);
+    }
+    if (frame===90) {
+      assert(amount(sleeve,"clothBendRight")>.95 && amount(knit,"clothReach")>.95);
+      assert(amount(skirt,"clothSweep")>.4);
+    }
+  }
+  assert.equal(amount(knit,"clothReach"),0);
+  assert.equal(amount(sleeve,"clothBendRight"),0);
+  motion.play("listen");
+  motion.advance(1.47);
+  assert(amount(knit,"clothLean")>.8 && amount(skirt,"clothDrape")>.18);
+  const pose = Object.values(clothes).flatMap(node => node.morphTargetInfluences);
+  motion.advance(0);
+  assert.deepEqual(Object.values(clothes).flatMap(node => node.morphTargetInfluences),pose);
 }
 
 // Compare to an idle control to remove the ongoing breathing and sway.
@@ -219,6 +263,7 @@ function checkSettling() {
   }
 }
 
+checkClothing();
 checkSettling();
 checkTracking();
 checkWave();
@@ -234,4 +279,4 @@ motion.advance(1.33);
 const stopped = point(bones.head);
 motion.advance(0);
 assert(point(bones.head).equals(stopped));
-console.log("PASS: 30–144 Hz joint paths, hair settling, planted shoes, wrist rhythm, palm orientation, gaze response, interrupted and repeated gestures, 75 s idle, expression blend and pause.");
+console.log("PASS: 30–144 Hz joint paths, elbow folds, wrist alignment, knit and pleat response, hair settling, planted shoes, wrist rhythm, palm orientation, gaze response, interrupted and repeated gestures, 75 s idle, expression blend and pause.");

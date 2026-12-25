@@ -154,7 +154,7 @@ class Avatar:
         return self.materials[key]
 
     def add(self, name, vertices, triangles, color, bone="hips", colors=None,
-            morphs=None, normals=None, unlit=False, uv=None, normal_morphs=None):
+            morphs=None, normals=None, unlit=False, uv=None, normal_morphs=None, cloth=None):
         """Attach one indexed surface. Expressions use position and optional normal deltas."""
         v = np.asarray(vertices, dtype=float)
         f = np.asarray(triangles, dtype=int)
@@ -195,8 +195,11 @@ class Avatar:
             inset = (shoulder[0]-v[:,0])*np.sign(shoulder[0])
             joints[:,1] = self.joints[forearm]
             joints[:,2] = self.joints["chest"]
-            weights[:,1] = 255-_fade(v[:,1]-elbow[1],-.052,.052)
+            # Spread the turn over both sides of the elbow. A narrow blend
+            # folds the inside of the sleeve through itself at full flexion.
+            weights[:,1] = 255-_fade(v[:,1]-elbow[1],-.104,.104)
             weights[:,2] = _fade(v[:,1]-shoulder[1]+.65*inset,-.054,.027)
+            weights[:,2] = np.minimum(weights[:,2],255-weights[:,1])
             weights[:,0] = 255-weights[:,1]-weights[:,2]
         elif name == "Skirt folds":
             joints[:,1] = self.joints["Hem"]
@@ -220,9 +223,15 @@ class Avatar:
                 joints[:,1] = self.joints[lock]
                 weights[:,1] = _fade(uv[:,1],.12,1.)
                 weights[:,0] = 255-weights[:,1]
+        normal = _normals(v,f,normals)
+        if cloth:
+            # Standard glTF shape keys, deliberately outside VRM expressions.
+            # Change the lit surface along with the displaced knit and pleats.
+            morphs = cloth
+            normal_morphs = {key: _normals(v+delta,f,None)-normal for key,delta in cloth.items()}
         attrs = {
             "POSITION": self._store(v, "VEC3", bounds=True),
-            "NORMAL": self._store(_normals(v, f, normals), "VEC3"),
+            "NORMAL": self._store(normal, "VEC3"),
             "JOINTS_0": self._store(joints, "VEC4", component=5121),
             "WEIGHTS_0": self._store(weights, "VEC4", component=5121, normalized=True),
         }
@@ -256,6 +265,8 @@ class Avatar:
                         raise ValueError(f"Invalid {cue} normal deltas for {name}")
                     target["NORMAL"] = self._store(change, "VEC3")
                 primitive["targets"].append(target)
+                if cloth:
+                    continue
                 group = "preset" if cue in ("happy", "blink", "surprised", "relaxed") else "custom"
                 entry = self.expressions.setdefault(group, {}).setdefault(cue, {"morphTargetBinds": []})
                 entry["morphTargetBinds"].append({"node": node, "index": i, "weight": 1})
