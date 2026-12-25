@@ -81,6 +81,58 @@
     `);
   }
 
+  // Keep yarn coordinates on the original cut, even as the fabric moves.
+  // Pass a circular direction so there is no UV seam down the back.
+  function fabricFinish(T, node) {
+    const keys = node.morphTargetDictionary;
+    if (!keys || !node.material?.isMeshStandardMaterial) return;
+    const skirt = "clothSweep" in keys;
+    const cols = skirt ? 224 : "clothReach" in keys ? 144 :
+      ("clothBendRight" in keys || "clothBendLeft" in keys) ? 72 : 0;
+    if (!cols) return;
+    const geometry = node.geometry, pos = geometry.attributes.position;
+    const count = pos.count-2*(cols+1);
+    const yarn = new T.BufferAttribute(new Float32Array(pos.count*3),3);
+    const centre = new T.Vector3(), previous = new T.Vector3(), p = new T.Vector3();
+    let height = 0;
+    for (let row=0; row<count; row+=cols) {
+      centre.set(0,0,0);
+      for (let j=row; j<row+cols; j++) centre.add(p.fromBufferAttribute(pos,j));
+      centre.divideScalar(cols);
+      if (row) height += centre.distanceTo(previous);
+      previous.copy(centre);
+      for (let j=row; j<row+cols; j++) {
+        p.fromBufferAttribute(pos,j).sub(centre);
+        const radius = Math.hypot(p.x,p.z);
+        yarn.setXYZ(j,p.x/radius,p.z/radius,height+.38*p.y);
+      }
+    }
+    geometry.setAttribute("yarn",yarn);
+    const material = node.material = node.material.clone();
+    material.defines = {...material.defines, THREADS: skirt ? 296 : cols===144 ? 164 : 62};
+    material.onBeforeCompile = program => {
+      const varying = "varying vec3 vYarn;\n";
+      program.vertexShader = varying+"attribute vec3 yarn;\n"+program.vertexShader.replace(
+        "#include <begin_vertex>", "#include <begin_vertex>\n vYarn = yarn;");
+      program.fragmentShader = varying+program.fragmentShader.replace("#include <color_fragment>", `
+        #include <color_fragment>
+        float scale = float(THREADS) / 6.2831853;
+        float u = atan(vYarn.x, vYarn.y + 0.000001) * scale;
+        float v = vYarn.z * (THREADS == 296 ? 351.0 : 255.0);
+        float pixelWidth = max(length(fwidth(vYarn.xy))*scale, fwidth(v));
+        float fade = (1.0-smoothstep(0.23,0.47,pixelWidth))*smoothstep(.90,.99,length(vYarn.xy));
+        #if THREADS == 296
+          float yarnLight = 0.028*cos(6.2831853*(u+.36*v));
+        #else
+          float rib = cos(6.2831853*u);
+          float loop = cos(6.2831853*(v+.94*abs(fract(u)-.5)));
+          float yarnLight = .023*rib+.039*loop-.011*loop*rib;
+        #endif
+        diffuseColor.rgb *= 1.0 + fade*yarnLight;
+      `);
+    };
+  }
+
   // Let just a trace of the actual brow show through the near fringe.
   // Share the animated vertices, and draw only fragments behind the hair.
   function softBrows(T, vrm) {
@@ -119,6 +171,7 @@
     try {
       vrm = await window.StudyPet3D.loadAvatar(T);
       vrm.scene.traverse(node => {
+        fabricFinish(T, node);
         // Silver and skin carry hand-authored vertex colour gradients.
         for (const m of [].concat(node.material || [])) {
           if (!m.isMToonMaterial || !node.geometry?.attributes.color) continue;
@@ -205,6 +258,8 @@
     let frame = initialFrame, span = frames[frame].span;
     const view = params.get("view");
     const motion = window.StudyPet3D.createSilverMotion(T, vrm);
+    let fabric = params.get("cloth") !== "0";
+    motion.setCloth(fabric);
     const fixed = params.has("t") || params.get("motion") === "0";
     let playing = !fixed && !clean && !matchMedia("(prefers-reduced-motion: reduce)").matches;
     let slow = false, lastFrame, lastProof = -Infinity, nextFrame;
@@ -256,6 +311,7 @@
       byId("motion").setAttribute("aria-pressed", playing);
       byId("motion-label").textContent = playing ? "暂停" : "播放";
       byId("slow").setAttribute("aria-pressed", slow);
+      byId("cloth").setAttribute("aria-pressed", fabric);
       for (const b of buttons) {
         if (b.dataset.action) b.setAttribute("aria-pressed", b.dataset.action === motion.action);
       }
@@ -383,6 +439,13 @@
           motion.play(data.action);
           playing = true;
           if (lastFrame === undefined) playback();
+        } else if (button.id === "cloth") {
+          motion.setCloth(fabric = !fabric);
+        } else if (button.id === "gust") {
+          motion.setCloth(fabric = true);
+          motion.gust();
+          playing = true;
+          if (lastFrame === undefined) playback();
         } else if (button.id === "motion") {
           playing = !playing;
           lastProof = -Infinity;
@@ -417,7 +480,7 @@
         }
         const poseChanged = Boolean(data.expression || button.id === "reset" || button.id === "tilt");
         if (poseChanged) motion.select(tilt, expression, !playing);
-        refresh(poseChanged || Boolean(data.light));
+        refresh(poseChanged || Boolean(data.light) || button.id === "cloth" || button.id === "gust");
       });
     }
 
@@ -479,6 +542,7 @@
     motion.select(tilt, expression, true);
     if (params.has("action")) motion.play(params.get("action"));
     else if (playing && frame === "body") motion.play("wave", .62);
+    if (params.get("gust") === "1") motion.gust();
     motion.advance(T.MathUtils.clamp(Number(params.get("t")) || 0, 0, 3600));
     refresh(true);
     playback();

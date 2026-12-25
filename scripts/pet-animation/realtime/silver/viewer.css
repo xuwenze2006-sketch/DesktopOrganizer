@@ -121,7 +121,7 @@ main {
 .angles button { min-width: 60px; }
 
 aside { display: flex; flex-direction: column; justify-content: center; }
-aside section { padding-block: clamp(12px, 10vh - 63px, 46px); }
+aside section { padding-block: clamp(10px, 10vh - 68px, 43px); }
 aside section:first-child { padding-top: 0; }
 aside section + section { border-top: 1px solid var(--hairline); }
 h2 { font-weight: 650; font-size: 15px; justify-content: space-between; letter-spacing: .035em; }
@@ -140,6 +140,13 @@ aside button { color: #625955; }
 aside button[aria-pressed=true]:not([data-bg]) { border-color: #eac3bc; color: #963f3b; background: var(--pale); }
 .actions, .lights { grid-template-columns: 1fr 1fr; gap: 10px; }
 .actions { margin-top: 8px; }
+.fabric { display: flex; align-items: center; justify-content: space-between; margin-top: 7px; }
+.fabric button { font-size: 13px; padding: 0 8px; gap: 7px; }
+.fabric #cloth[aria-pressed] { background: transparent; border-color: transparent; padding-left: 2px; color: var(--ink); }
+#cloth span { display: flex; align-items: center; width: 29px; height: 17px; padding: 3px; border-radius: 10px; background: #a39b96; }
+#cloth span::before { content: ""; width: 11px; height: 11px; background: white; border-radius: 50%; }
+#cloth[aria-pressed=true] span { justify-content: flex-end; background: var(--rose); }
+#gust { color: var(--rose); }
 .actions button, .lights button { border-color: #e5dfda; background-color: white; min-height: 45px; }
 .backgrounds { margin-top: 24px; gap: 10px; }
 .backgrounds h2 { margin-right: auto; }
@@ -165,7 +172,7 @@ aside button[aria-pressed=true]:not([data-bg]) { border-color: #eac3bc; color: #
   body { padding-bottom: 14px; }
   header { height: 66px; }
   .stage { min-height: calc(100svh - 80px); }
-  aside section { padding-block: clamp(6px, 10vh - 58px, 14px); }
+  aside section { padding-block: clamp(5px, 10vh - 62px, 12px); }
   .backgrounds { margin-top: 14px; }
   .sample { padding: 0; }
   .expressions, .lights, .sample { margin-top: 10px; }

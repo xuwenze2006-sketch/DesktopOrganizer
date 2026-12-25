@@ -181,6 +181,7 @@
     const stance = plantedStance(bone);
     const secondary = secondaryMotion(vrm.scene);
     const cloth = clothControls(vrm.scene);
+    const fabric = window.StudyPet3D.createSilverCloth(T, vrm.scene, physicsHz);
     const hem = vrm.scene.getObjectByName("Hem");
     const axis = wrist.position.clone().normalize();
     const twist = new T.Quaternion();
@@ -306,12 +307,10 @@
         -.039-.234*study+(look+lookAside)*(1-present)*(1-track.read(time))+.129*lean-.034*tip+.126*followX,
         .037+.071*study+.114*tip+.092*lean+.021*balance-.048*followX+.58*weight(time-.19)+.046*right-.057*left, "YXZ");
 
-      if (step) {
-        secondary.step(spine.rotation, chest.rotation, neck.rotation, head.rotation, transfer);
-        return;
-      }
+      if (step) secondary.step(spine.rotation, chest.rotation, neck.rotation, head.rotation, transfer);
       stance(transfer);
-      secondary.draw(time*physicsHz-tick);
+      const fraction = step ? 0 : Math.max(0,time*physicsHz-tick);
+      secondary.draw(fraction);
       const lift = cues.lift.read(time), bend = cues.bend.read(time);
       const open = cues.palm.read(time), roll = cues.roll.read(time);
       const lead = beatAt(0,"arm"), follow = beatAt(.073,"wrist");
@@ -345,6 +344,12 @@
       cloth.clothLean?.(.73*lean+.19*cues.lean.read(time-.10)+.08*nod+.28*study+.05*breath);
       cloth.clothSweep?.(Math.tanh(21*hem.rotation.z+.47*lag-13*transfer+.16*balance));
       cloth.clothDrape?.(Math.tanh(19*hem.rotation.x+.81*lean+.39*study+.43*lag+.13*breath));
+
+      if (step) {
+        fabric.step(time);
+        return;
+      }
+      fabric.draw(fraction);
 
       // The blink and smile shapes already include the eyelids. Spend
       // only the open fraction on gaze, and honour manual expressions.
@@ -380,11 +385,15 @@
       // A long seek only needs the last few damping periods. No catch-up
       // loop on the live preview after a suspended tab.
       const target = Math.floor(time*physicsHz+1e-8);
-      tick = Math.max(tick, target-2*physicsHz);
+      if (tick < target-2*physicsHz) {
+        tick = target-2*physicsHz;
+        fabric.reset();
+      }
       while (tick < target) sample(++tick/physicsHz, true);
       sample(time, false);
     }
 
-    return {select, play, follow, advance, get action() { return action; }};
+    return {select, play, follow, advance, setCloth:fabric.enable, gust:() => fabric.gust(time),
+      get action() { return action; }};
   };
 })();
