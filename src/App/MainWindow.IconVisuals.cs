@@ -66,7 +66,6 @@ namespace DesktopOrganizer
                 ? (_appLayout.CompactGroupLayout ? 1.5 : 2)
                 : 3;
 
-            bool fileOperationPending = !isShellNamespace && IsFileOperationPending(fullPath);
             var hitTarget = new Border
             {
                 Width = tileWidth,
@@ -77,10 +76,6 @@ namespace DesktopOrganizer
                 BorderBrush = MediaBrushes.Transparent,
                 BorderThickness = new Thickness(0),
                 CornerRadius = new CornerRadius(6),
-                Cursor = fileOperationPending ? Cursors.Wait : Cursors.Hand,
-                Opacity = fileOperationPending ? 0.52 : 1.0,
-                IsHitTestVisible = !fileOperationPending,
-                Focusable = !fileOperationPending,
                 Tag = new IconTag
                 {
                     DisplayName = displayName,
@@ -129,10 +124,7 @@ namespace DesktopOrganizer
             hitTarget.ContextMenuOpening += (_, _) => EnsureIconContextMenu(hitTarget);
             hitTarget.PreviewMouseDown += (_, _) => _lastIconMenuAnchor = displayName;
 
-            if (Directory.Exists(fullPath) && !fileOperationPending)
-            {
-                _physicalFolderDropTargets[fullPath] = hitTarget;
-            }
+            ApplyFileOperationState(hitTarget, fullPath, !isShellNamespace && IsFileOperationPending(fullPath));
 
             if (parentGroup == null)
             {
@@ -150,6 +142,19 @@ namespace DesktopOrganizer
             }
 
             return hitTarget;
+        }
+
+        private void ApplyFileOperationState(FrameworkElement tile, string path, bool pending)
+        {
+            tile.Cursor = pending ? Cursors.Wait : Cursors.Hand;
+            tile.Opacity = pending ? 0.52 : 1.0;
+            tile.IsHitTestVisible = !pending;
+            tile.Focusable = !pending;
+            if (pending)
+                _physicalFolderDropTargets.Remove(path);
+            else if (tile.Tag is IconTag { Kind: DesktopItemKind.FileSystem } &&
+                     _desktopItemTypes.IsFolderLike(path) && Directory.Exists(path))
+                _physicalFolderDropTargets[path] = tile;
         }
 
         private double GetGroupedIconPanelWidth(GroupInfo group)

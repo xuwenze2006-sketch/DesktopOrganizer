@@ -1,4 +1,6 @@
 using System.IO;
+using System.Windows;
+using System.Windows.Input;
 using System.Windows.Threading;
 using Fixture = DesktopOrganizer.Tests.DesktopFileClipboardTests.Fixture;
 
@@ -89,6 +91,51 @@ public sealed class FilePasteBatchTests
         string? reason = request.CheckBeforePaste(f.Clipboard, CancellationToken.None);
         if (replace) StringAssert.Contains(reason!, "源项目已变化");
         else Assert.IsNull(reason);
+    }
+
+    [STATestMethod]
+    [DataRow(false, "success")]
+    [DataRow(true, "success")]
+    [DataRow(false, "failed")]
+    [DataRow(true, "missing")]
+    [DataRow(true, "stopped")]
+    public void PasteVisuals_OnlyUpdatesBusyItemsWithoutRebuildingTheDesktop(bool grouped, string outcome)
+    {
+        using var f = PrepareBatch();
+        if (grouped)
+            f.Field<AppLayoutData>("_appLayout").Groups.Add(new GroupInfo { Name = "批量", ItemNames = ["source.txt"] });
+        f.Rebuild();
+        var tiles = f.Field<Dictionary<string, FrameworkElement>>("_allIconVisuals");
+        var targets = f.Field<Dictionary<string, FrameworkElement>>("_physicalFolderDropTargets");
+        var source = tiles["source.txt"];
+        var folder = tiles["folder"];
+        var recorder = new DesktopRefreshPerformanceRecorder();
+        f.Window.RefreshPerformanceRecorder = recorder;
+        bool busy = false;
+        f.Clipboard.DuringPaste = () => f.Window.Dispatcher.Invoke(() =>
+        {
+            busy = !source.IsHitTestVisible && !folder.IsHitTestVisible &&
+                !source.Focusable && !folder.Focusable && source.Opacity == 0.52 &&
+                folder.Cursor == Cursors.Wait && !targets.ContainsKey(f.Folder);
+        });
+        if (outcome == "failed") f.Clipboard.Fail = true;
+        if (outcome == "missing") f.Clipboard.Sources[^1] += ".missing";
+        if (outcome == "stopped") f.Field<FileOperationService>("_fileOperationService").Dispose();
+        f.Paste(f.Folder);
+
+        Assert.AreEqual(0, recorder.Samples.Count(x => x.Stage == "visuals/targets"),
+            "没有目录变化时，开始与释放都无需整桌面重建。");
+        if (outcome is "success" or "failed") Assert.IsTrue(busy);
+        Assert.AreSame(source, tiles["source.txt"]);
+        Assert.AreSame(folder, tiles["folder"]);
+        Assert.AreSame(folder, targets[f.Folder]);
+        foreach (var tile in new[] { folder, source })
+        {
+            Assert.IsTrue(tile.IsHitTestVisible && tile.Focusable);
+            Assert.AreEqual(Cursors.Hand, tile.Cursor);
+            Assert.AreEqual(1d, tile.Opacity);
+        }
+        AssertReleased(f);
     }
 
     private static Fixture PrepareBatch(int count = 64)

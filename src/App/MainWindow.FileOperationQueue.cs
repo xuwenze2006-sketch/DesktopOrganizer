@@ -24,13 +24,12 @@ namespace DesktopOrganizer
         private bool TryReserveFileOperation(
             IEnumerable<string> paths,
             string busyMessage,
-            out List<string> reservedKeys)
+            out HashSet<string> reservedKeys)
         {
             reservedKeys = paths
                 .Where(path => !string.IsNullOrWhiteSpace(path))
                 .Select(GetFileOperationPathKey)
-                .Distinct(StringComparer.OrdinalIgnoreCase)
-                .ToList();
+                .ToHashSet(StringComparer.OrdinalIgnoreCase);
             if (_isClosing || reservedKeys.Count == 0)
             {
                 return false;
@@ -55,7 +54,7 @@ namespace DesktopOrganizer
             return true;
         }
 
-        private void ReleaseFileOperation(IReadOnlyList<string> reservedKeys)
+        private void ReleaseFileOperation(IReadOnlySet<string> reservedKeys)
         {
             foreach (string key in reservedKeys)
             {
@@ -143,7 +142,7 @@ namespace DesktopOrganizer
         }
 
         private async Task RunFileOperationAsync<T>(
-            IReadOnlyList<FileOperationJournalEntry>? entries, IReadOnlyList<string> keys, string description,
+            IReadOnlyList<FileOperationJournalEntry>? entries, IReadOnlySet<string> keys, string description,
             Func<CancellationToken, T> execute, Action<T> complete, Action queued,
             Func<CancellationToken, Task>? prepare)
         {
@@ -151,6 +150,7 @@ namespace DesktopOrganizer
             Exception? failure = null;
             try
             {
+                if (entries == null) UpdatePasteVisuals(keys, pending: true);
                 queued();
                 var token = _lifetimeCts.Token;
                 if (prepare != null) await prepare(token);
@@ -174,6 +174,8 @@ namespace DesktopOrganizer
             finally
             {
                 ReleaseFileOperation(keys);
+                if (entries == null && !_isClosing && !Dispatcher.HasShutdownStarted)
+                    UpdatePasteVisuals(keys, pending: false);
                 if (failure != null && !_isClosing && !Dispatcher.HasShutdownStarted)
                     ReportStoppedFileOperation(entries?[0].Kind, description, failure);
             }
@@ -182,13 +184,27 @@ namespace DesktopOrganizer
                 complete(result);
         }
 
+        // 粘贴只更新当前已显示的相关图标。预检期间滚动或重建后，释放时按路径重新找当前控件。
+        private void UpdatePasteVisuals(IReadOnlySet<string> keys, bool pending)
+        {
+            if (pending && _activePhysicalFolderDropPath is { } target && keys.Contains(GetFileOperationPathKey(target)))
+                ClearPhysicalFolderDropPreview();
+            foreach (var tile in _allIconVisuals.Values)
+            {
+                if (tile.Tag is IconTag { Kind: DesktopItemKind.FileSystem } tag &&
+                    keys.Contains(GetFileOperationPathKey(tag.FullPath)))
+                    ApplyFileOperationState(tile, tag.FullPath, pending);
+            }
+            UpdateAutoClassificationControls();
+        }
+
         private void ReportStoppedFileOperation(FileOperationJournalKind? kind, string description, Exception error)
         {
             _diagnostics.Log($"{description} queue stopped: {error.Message}");
             if (kind == null)
             {
                 FinishFileCommand(error is OperationCanceledException ? $"已取消{description}" :
-                    $"{description}未完成：{error.Message}", refresh: false);
+                    $"{description}未完成：{error.Message}", refresh: false, rebuild: false);
                 return;
             }
 
@@ -212,9 +228,9 @@ namespace DesktopOrganizer
             StatusText.Text = message;
         }
 
-        private void FinishFileCommand(string message, bool refresh)
+        private void FinishFileCommand(string message, bool refresh, bool rebuild = true)
         {
-            RebuildDesktopIcons();
+            if (rebuild) RebuildDesktopIcons();
             StatusText.Text = FormatFileOperationStatus(message);
             if (refresh) RequestDesktopRefresh(clearIconCache: false, statusMessage: StatusText.Text);
         }

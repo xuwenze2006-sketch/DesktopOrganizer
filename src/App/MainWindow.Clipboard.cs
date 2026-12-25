@@ -63,9 +63,9 @@ public partial class MainWindow
                     token.ThrowIfCancellationRequested();
                     return InvokeShellPaste(target, owner, sequence);
                 },
-                message => FinishFileCommand(message, refresh: true),
-                () => ShowQueuedFileCommand(request.IsBatch
-                    ? $"正在核对 {request.Count} 个粘贴项目…" : "已排队：正在调用 Windows 粘贴文件…"),
+                message => FinishFileCommand(message, refresh: true, rebuild: false),
+                () => StatusText.Text = request.IsBatch
+                    ? $"正在核对 {request.Count} 个粘贴项目…" : "已排队：正在调用 Windows 粘贴文件…",
                 entries: null, prepare: async token =>
                 {
                     var preparation = request.PrepareAsync(token);
