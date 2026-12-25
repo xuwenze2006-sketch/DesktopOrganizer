@@ -129,7 +129,7 @@ public sealed partial class PhysicalFolderDropTests
         fixture.DetachGroupedSource();
         fixture.Complete((_, _, _, _, _) => MessageBoxResult.OK);
         fixture.PumpUntil(() => fixture.Field<int>("_fileOperationCount") == 0 &&
-            fixture.Field<int>("_refreshWorkerRunning") == 0);
+            !fixture.Window.IsDesktopRefreshRunning);
         FileOperationLayoutSnapshot snapshot = fixture.Field<FileOperationJournalData>("_fileOperationJournal")
             .Entries.Single(entry => entry.Kind == FileOperationJournalKind.MoveIntoFolder).LayoutSnapshot!;
         Assert.IsNull(snapshot.SourceWorkspaceId);
@@ -148,10 +148,10 @@ public sealed partial class PhysicalFolderDropTests
             Assert.IsTrue(fixture.Window.TryCreateWorkspace("新工作区", out string createError), createError);
             expectedGroupId = sourceGroup.Id;
         }
-        fixture.PumpUntil(() => fixture.Field<int>("_refreshWorkerRunning") == 0);
+        fixture.PumpUntil(() => !fixture.Window.IsDesktopRefreshRunning);
         Assert.IsTrue((bool)fixture.Invoke("QueueUndoLastFileMove")!);
         fixture.PumpUntil(() => fixture.Field<int>("_fileOperationCount") == 0 &&
-            fixture.Field<int>("_refreshWorkerRunning") == 0);
+            !fixture.Window.IsDesktopRefreshRunning);
 
         Assert.AreEqual("source content", File.ReadAllText(fixture.SourcePath));
         Assert.IsFalse(File.Exists(Path.Combine(fixture.TargetPath, CompletionFixture.SourceName)));

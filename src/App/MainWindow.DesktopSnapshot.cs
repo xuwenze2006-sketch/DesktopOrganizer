@@ -10,7 +10,8 @@ namespace DesktopOrganizer
         }
 
         // 在 UI 线程按顺序验证。旧位置的失败结果也必须丢弃，不能触发当前桌面的故障提示和重试。
-        private bool ValidateDesktopSnapshot(DesktopScanSnapshot snapshot, DesktopSnapshotUse use)
+        private bool ValidateDesktopSnapshot(DesktopScanSnapshot snapshot, DesktopSnapshotUse use,
+            DesktopRefreshRequest? refresh = null)
         {
             if (_isClosing)
                 return false;
@@ -19,7 +20,8 @@ namespace DesktopOrganizer
             {
                 if (use == DesktopSnapshotUse.ClassificationConfirmation)
                     StatusText.Text = "桌面位置已变化，请刷新后重新预览分类";
-                RequestDesktopRefresh(clearIconCache: false, statusMessage: null);
+                if (refresh != null) _pendingRefresh = refresh.Merge(_pendingRefresh);
+                else RequestDesktopRefresh(clearIconCache: false, statusMessage: null);
                 return false;
             }
 
@@ -38,10 +40,14 @@ namespace DesktopOrganizer
             return true;
         }
 
-        private bool PrepareDesktopRefresh(DesktopScanSnapshot snapshot)
+        private bool PrepareDesktopRefresh(DesktopScanSnapshot snapshot, DesktopRefreshRequest request)
         {
-            if (!ValidateDesktopSnapshot(snapshot, DesktopSnapshotUse.Refresh))
+            if (!ValidateDesktopSnapshot(snapshot, DesktopSnapshotUse.Refresh, request))
+            {
+                if (!_isClosing && request.ClearIconCache)
+                    _clearIconsOnRecovery = true;
                 return false;
+            }
 
             if (_desktopScanUnavailable)
             {
@@ -56,16 +62,15 @@ namespace DesktopOrganizer
             }
             else
             {
+                _incompleteScanRetry.Cancel();
                 Interlocked.Exchange(ref _consecutiveIncompleteScans, 0);
             }
 
             // 扫描期间可能开始拖动或打开 Shell 菜单，应用前再次检查。
             RecoverStaleInteractionState();
-            if (IsUserInteractionActive() ||
-                (_isSafeModeActive && Volatile.Read(ref _desktopShellMenuActive) != 0))
+            if (ShouldDeferDesktopRefresh())
             {
-                // 安全模式由下一轮低频巡检补同步，不在持续拖动时反复扫描。
-                if (!_isSafeModeActive) ScheduleDesktopRefresh();
+                _pendingRefresh = request.Merge(_pendingRefresh);
                 return false;
             }
             return true;
@@ -132,50 +137,10 @@ namespace DesktopOrganizer
                 return;
             }
 
-            if (failureCount >= 3 && !_isClosing && !Dispatcher.HasShutdownStarted)
-            {
-                _ = Dispatcher.BeginInvoke(
-                    DispatcherPriority.Background,
-                    new Action(() =>
-                    {
-                        if (!_isClosing)
-                        {
-                            StatusText.Text = "桌面读取暂时不稳定，已保留现有图标并在后台重试";
-                        }
-                    }));
-            }
+            if (failureCount >= 3)
+                StatusText.Text = "桌面读取暂时不稳定，已保留现有图标并在后台重试";
 
-            if (Interlocked.CompareExchange(ref _incompleteScanRetryQueued, 1, 0) == 0)
-            {
-                _ = RetryIncompleteDesktopScanAsync(failureCount);
-            }
-        }
-
-        private async Task RetryIncompleteDesktopScanAsync(int failureCount)
-        {
-            using CancellationTokenSource refreshCancellation =
-                _refreshCancellationEpoch.CreateLinkedTokenSource(_lifetimeCts.Token);
-            try
-            {
-                int delayMilliseconds = Math.Min(5000, 500 + failureCount * 400);
-                await Task.Delay(delayMilliseconds, refreshCancellation.Token).ConfigureAwait(false);
-            }
-            catch (OperationCanceledException)
-            {
-                return;
-            }
-            finally
-            {
-                Interlocked.Exchange(ref _incompleteScanRetryQueued, 0);
-            }
-
-            if (!_isClosing &&
-                !_isSafeModeActive &&
-                !_lifetimeCts.IsCancellationRequested &&
-                !refreshCancellation.IsCancellationRequested)
-            {
-                RequestDesktopRefresh(clearIconCache: false, statusMessage: null);
-            }
+            _incompleteScanRetry.ScheduleRetry(TimeSpan.FromMilliseconds(Math.Min(5000, 500 + failureCount * 400)));
         }
     }
 }

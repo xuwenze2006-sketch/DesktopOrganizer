@@ -259,7 +259,7 @@ public sealed partial class PhysicalFolderDropTests
         }
 
         public void WaitForOperationsAndRefresh() => PumpUntil(() => Field<int>("_fileOperationCount") == 0 &&
-            Field<int>("_refreshWorkerRunning") == 0 && Field<int>("_refreshRequested") == 0);
+            !Window.IsDesktopRefreshRunning);
 
         public void Synchronize()
         {

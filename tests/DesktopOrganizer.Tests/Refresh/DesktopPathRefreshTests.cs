@@ -10,7 +10,7 @@ using System.Windows.Threading;
 namespace DesktopOrganizer.Tests;
 
 [TestClass]
-public sealed class DesktopPathRefreshTests
+public sealed partial class DesktopPathRefreshTests
 {
     [STATestMethod]
     public void Scan_UserDesktopWinsBothDisplayedNameAndPath()
@@ -785,8 +785,8 @@ public sealed class DesktopPathRefreshTests
             Assert.IsTrue(fixture.Field<bool>("_desktopSnapshotInitialized"));
             Assert.IsFalse(fixture.Field<bool>("_desktopScanUnavailable"));
             CollectionAssert.AreEqual(new[] { fixture.Common }, fixture.Watchers.Select(w => w.Path).ToArray());
-            Assert.AreEqual(0, fixture.Field<int>("_watcherRestartQueued"));
-            Assert.AreEqual(0, fixture.Field<int>("_incompleteScanRetryQueued"));
+            Assert.IsFalse(fixture.HasPendingWatcherRestart);
+            Assert.IsFalse(fixture.Window.HasPendingScanRetry);
             Assert.IsFalse(fixture.Items.ContainsKey("before-monitoring.txt"));
         }
         long revision = fixture.Resolver.Current.Revision;
@@ -833,6 +833,25 @@ public sealed class DesktopPathRefreshTests
         // Windows 的非取消监听错误会先停用事件，再通知应用错误。
         fixture.Invoke("DesktopWatcher_Error", previousWatcher,
             new ErrorEventArgs(new System.ComponentModel.Win32Exception(5)));
+        // 只让 Dispatcher 消费监听通知，扫描启动后立即停止泵送，保留回填前的盲区。
+        var frame = new DispatcherFrame();
+        var timeout = Stopwatch.StartNew();
+        void StopAtScan(object? sender, EventArgs args)
+        {
+            if (fixture.Window.IsDesktopRefreshRunning || timeout.Elapsed >= TimeSpan.FromSeconds(8))
+                frame.Continue = false;
+        }
+        var timer = new DispatcherTimer(DispatcherPriority.Background, fixture.Window.Dispatcher)
+            { Interval = TimeSpan.FromMilliseconds(50) };
+        timer.Tick += StopAtScan;
+        fixture.Window.Dispatcher.Hooks.OperationCompleted += StopAtScan;
+        timer.Start();
+        try { Dispatcher.PushFrame(frame); }
+        finally
+        {
+            timer.Stop();
+            fixture.Window.Dispatcher.Hooks.OperationCompleted -= StopAtScan;
+        }
         Assert.IsTrue(SpinWait.SpinUntil(() => recorder.Samples.Any(sample => sample.Stage == "scan"),
             TimeSpan.FromSeconds(8)), "恢复扫描应已完成，UI 尚未开始重绑监听。");
         string gapPath = Path.Combine(fixture.UserA, "during-gap.txt");
@@ -867,7 +886,8 @@ public sealed class DesktopPathRefreshTests
         public MainWindow Window { get; }
         public AppLayoutData Layout => Field<AppLayoutData>("_appLayout");
         public Dictionary<string, string> Items => Field<Dictionary<string, string>>("_desktopItems");
-        public List<FileSystemWatcher> Watchers => Field<List<FileSystemWatcher>>("_watchers");
+        public IReadOnlyList<FileSystemWatcher> Watchers => Field<DesktopWatcherSet>("_desktopWatchers").Snapshot;
+        public bool HasPendingWatcherRestart => Field<DesktopWatcherSet>("_desktopWatchers").RestartPending;
         public bool HasPendingRefresh => Field<DesktopRefreshDebouncer>("_refreshDebouncer").IsPending;
 
         public Fixture(bool safeMode = true, ShellIconLoadService? iconLoadService = null,
@@ -923,14 +943,13 @@ public sealed class DesktopPathRefreshTests
 
         public void WaitForRefreshIdle()
         {
-            PumpUntil(() => Field<int>("_refreshWorkerRunning") == 0 &&
-                Field<int>("_refreshRequested") == 0, "基础同步刷新尚未结束。");
+            PumpUntil(() => !Window.IsDesktopRefreshRunning, "基础同步刷新尚未结束。");
         }
 
         public void WaitForWatcherRecovery() => PumpUntil(() =>
-            Field<int>("_watcherRestartQueued") == 0 &&
+            !HasPendingWatcherRestart &&
             !HasPendingRefresh &&
-            Field<int>("_refreshWorkerRunning") == 0 && Field<int>("_refreshRequested") == 0,
+            !Window.IsDesktopRefreshRunning,
             "监听恢复及其刷新尚未结束。");
 
         public DesktopScanSnapshot Scan() => DesktopScanSnapshot.Read(Resolver, CancellationToken.None);
@@ -1039,15 +1058,16 @@ public sealed class DesktopPathRefreshTests
                 ((DispatcherTimer)field.GetValue(Window)!).Stop();
             Field<CancellationTokenSource>("_lifetimeCts").Cancel();
             Invoke("CancelScheduledDesktopRefresh");
+            Invoke("CancelActiveDesktopRefresh");
             Invoke("StopDesktopWatchers");
             Field<RefreshCancellationEpoch>("_refreshCancellationEpoch").Dispose();
             Invoke("StopAsyncIconLoading");
             Field<FileOperationService>("_fileOperationService").Dispose();
             Field<FolderPortalWatcherCoordinator>("_folderPortalWatcherCoordinator").Dispose();
             PumpUntil(() => _refreshes.All(task => task.IsCompleted) &&
-                Field<int>("_refreshWorkerRunning") == 0 && Field<int>("_layoutWriterRunning") == 0 &&
-                Field<int>("_incompleteScanRetryQueued") == 0 && Field<int>("_desktopPathCheckRunning") == 0 &&
-                Field<int>("_watcherRestartQueued") == 0,
+                !Window.IsDesktopRefreshRunning && Field<int>("_layoutWriterRunning") == 0 &&
+                !Window.HasPendingScanRetry && Field<int>("_desktopPathCheckRunning") == 0 &&
+                !HasPendingWatcherRestart,
                 "fixture 后台任务尚未退出，不能删除测试目录。");
             Field<CancellationTokenSource>("_lifetimeCts").Dispose();
             Field<SemaphoreSlim>("_layoutWriteGate").Dispose();

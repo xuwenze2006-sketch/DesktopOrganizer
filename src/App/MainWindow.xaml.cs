@@ -77,7 +77,6 @@ namespace DesktopOrganizer
         private readonly FileOperationService _fileOperationService;
         private readonly FileOperationJournalStore _fileOperationJournalStore;
         private readonly object _fileOperationJournalGate = new();
-        private readonly object _refreshStatusLock = new();
         private readonly object _desktopRenameLock = new();
         private readonly object _externalEventLock = new();
         private readonly HashSet<IntPtr> _pendingDesktopCompanionWindows = new();
@@ -85,7 +84,6 @@ namespace DesktopOrganizer
         private readonly SemaphoreSlim _layoutWriteGate = new(1, 1);
         private readonly Action<string> _backgroundLayoutWriter;
         private volatile bool _preservePendingExitRecovery;
-        private readonly List<FileSystemWatcher> _watchers = new();
         private readonly List<DesktopRenameOperation> _pendingDesktopRenames = new();
         private readonly Dictionary<string, BitmapSource?> _iconCache = new(StringComparer.OrdinalIgnoreCase);
         private readonly Dictionary<string, int> _iconCacheVersions = new(StringComparer.OrdinalIgnoreCase);
@@ -114,11 +112,6 @@ namespace DesktopOrganizer
         private Dictionary<string, DesktopCategoryDefinition> _desktopCategories = new(StringComparer.OrdinalIgnoreCase);
         private HashSet<string> _reliableDesktopCategoryNames = new(StringComparer.OrdinalIgnoreCase);
         private bool _desktopSnapshotInitialized;
-        private readonly DesktopRefreshDebouncer _refreshDebouncer;
-        private DesktopRefreshStatus? _pendingRefreshStatus;
-        private int _refreshWorkerRunning;
-        private int _refreshRequested;
-        private int _clearIconCacheRequested;
         private bool _layoutDirty;
         private string? _pendingLayoutJson;
         private int _layoutWriterRunning;
@@ -133,8 +126,6 @@ namespace DesktopOrganizer
         private int _desktopSearchDialogReservation;
         private int _displayUpdateQueued;
         private int _desktopLayerGuardFailures;
-        private int _watcherRestartQueued;
-        private int _incompleteScanRetryQueued;
         private int _consecutiveIncompleteScans;
         private int _staleCaptureRecoveryQueued;
         private DispatcherOperation? _pendingPanelClampOperation;
@@ -278,10 +269,9 @@ namespace DesktopOrganizer
             IFocusWorkspaceStore? focusWorkspaceStore = null)
         {
             _startQuietly = startQuietly;
-            _refreshDebouncer = new DesktopRefreshDebouncer(
-                allowInSafeMode => !_isClosing && !_lifetimeCts.IsCancellationRequested &&
-                    (!_isSafeModeActive || allowInSafeMode),
-                () => RequestDesktopRefresh(clearIconCache: false, statusMessage: null));
+            _desktopWatchers = new DesktopWatcherSet(DesktopWatcher_Changed, DesktopWatcher_Renamed, DesktopWatcher_Error);
+            _refreshDebouncer = CreateRefreshTimer();
+            _incompleteScanRetry = CreateRefreshTimer();
             _desktopPathResolver = desktopPathResolver ?? new DesktopPathResolver();
             _desktopFileClipboard = desktopFileClipboard ?? new DesktopFileClipboard();
             _writeClipboardText = writeClipboardText ?? Clipboard.SetText;

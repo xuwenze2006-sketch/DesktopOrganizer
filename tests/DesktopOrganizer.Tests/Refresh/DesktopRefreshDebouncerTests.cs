@@ -53,6 +53,30 @@ public sealed class DesktopRefreshDebouncerTests
     }
 
     [TestMethod]
+    public void Retry_KeepsFirstDeadlineAndChecksCancellationAfterDispatch()
+    {
+        var clock = new ManualClock();
+        int requests = 0;
+        var callbacks = new Queue<Action>();
+        var retry = new DesktopRefreshDebouncer(_ => true, () => requests++, clock, callbacks.Enqueue);
+        retry.ScheduleRetry(TimeSpan.FromMilliseconds(900));
+        retry.ScheduleRetry(TimeSpan.FromMilliseconds(1300));
+        var first = clock.Timers.Single();
+        Assert.AreEqual(TimeSpan.FromMilliseconds(900), first.DueTime);
+        first.FireQueuedCallback();
+        Assert.IsTrue(retry.IsPending);
+        retry.Cancel();
+        retry.ScheduleRetry(TimeSpan.FromSeconds(5));
+        callbacks.Dequeue()();
+        Assert.AreEqual(0, requests);
+        Assert.IsTrue(retry.IsPending);
+        clock.Timers.Last().FireQueuedCallback();
+        callbacks.Dequeue()();
+        Assert.AreEqual(1, requests);
+        Assert.IsFalse(retry.IsPending);
+    }
+
+    [TestMethod]
     public void SafeMode_RechecksAtExpiryAndKeepsExplicitlyAllowedRequest()
     {
         var clock = new ManualClock();

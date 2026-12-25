@@ -122,8 +122,7 @@ public sealed class SafeModeTests
         Assert.IsFalse(f.HasPendingRefresh);
 
         Assert.IsEmpty(f.Items);
-        Assert.AreEqual(0, f.Field<int>("_refreshWorkerRunning"));
-        Assert.AreEqual(0, f.Field<int>("_refreshRequested"));
+        Assert.IsFalse(f.Window.IsDesktopRefreshRunning);
     }
 
     [STATestMethod]

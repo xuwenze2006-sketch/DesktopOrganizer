@@ -1,4 +1,4 @@
-// 桌面扫描、Watcher 与刷新
+// 桌面快照、布局核对与刷新
 namespace DesktopOrganizer
 {
     public partial class MainWindow
@@ -635,217 +635,7 @@ namespace DesktopOrganizer
             return changed;
         }
 
-        private void StartDesktopWatchers()
-        {
-            StopDesktopWatchers();
-            if (_isSafeModeActive || _isClosing)
-            {
-                return;
-            }
-
-            foreach (string path in GetDesktopWatcherPaths())
-            {
-                FileSystemWatcher? watcher = null;
-                try
-                {
-                    watcher = new FileSystemWatcher(path)
-                    {
-                        IncludeSubdirectories = false,
-                        NotifyFilter = NotifyFilters.FileName | NotifyFilters.DirectoryName
-                    };
-
-                    watcher.Created += DesktopWatcher_Changed;
-                    watcher.Deleted += DesktopWatcher_Changed;
-                    watcher.Renamed += DesktopWatcher_Renamed;
-                    watcher.Error += DesktopWatcher_Error;
-                    watcher.EnableRaisingEvents = true;
-                    _watchers.Add(watcher);
-                }
-                catch (Exception exception) when (
-                    exception is IOException or UnauthorizedAccessException or ArgumentException)
-                {
-                    // 从探测到启动之间目录可能消失。保留其他路径的监听，后续巡检再试。
-                    watcher?.Dispose();
-                }
-            }
-        }
-
-        private void StopDesktopWatchers()
-        {
-            foreach (FileSystemWatcher watcher in _watchers)
-            {
-                watcher.EnableRaisingEvents = false;
-                watcher.Created -= DesktopWatcher_Changed;
-                watcher.Deleted -= DesktopWatcher_Changed;
-                watcher.Renamed -= DesktopWatcher_Renamed;
-                watcher.Error -= DesktopWatcher_Error;
-                watcher.Dispose();
-            }
-
-            _watchers.Clear();
-        }
-
-        private void DesktopWatcher_Changed(object sender, FileSystemEventArgs e)
-        {
-            if (!_isSafeModeActive)
-            {
-                ScheduleDesktopRefresh();
-            }
-        }
-
-        private void DesktopWatcher_Renamed(object sender, RenamedEventArgs e)
-        {
-            if (_isSafeModeActive || _isClosing)
-            {
-                return;
-            }
-
-            QueueDesktopRename(e.OldFullPath, e.FullPath);
-            ScheduleDesktopRefresh();
-        }
-
-        private void DesktopWatcher_Error(object sender, ErrorEventArgs e)
-        {
-            if (_isSafeModeActive)
-            {
-                return;
-            }
-
-            ScheduleDesktopRefresh();
-            if (Interlocked.Exchange(ref _watcherRestartQueued, 1) == 0)
-            {
-                _ = RestartDesktopWatchersAfterErrorAsync();
-            }
-        }
-
-        private async Task RestartDesktopWatchersAfterErrorAsync()
-        {
-            try
-            {
-                await Task.Delay(TimeSpan.FromSeconds(2), _lifetimeCts.Token).ConfigureAwait(false);
-                await Dispatcher.InvokeAsync(() =>
-                {
-                    if (!_isClosing && !_isSafeModeActive)
-                    {
-                        StartDesktopWatchers();
-                        // 补上旧扫描完成后、监听重新启用前没有收到事件的文件变化。
-                        RequestDesktopRefresh(clearIconCache: false, statusMessage: null);
-                    }
-                }, DispatcherPriority.Background, _lifetimeCts.Token);
-            }
-            catch (OperationCanceledException) when (_isClosing || _lifetimeCts.IsCancellationRequested)
-            {
-                // 正常退出。
-            }
-            catch (Exception exception)
-            {
-                Debug.WriteLine($"Desktop watcher restart failed: {exception}");
-            }
-            finally
-            {
-                Interlocked.Exchange(ref _watcherRestartQueued, 0);
-            }
-        }
-
-        private void CancelScheduledDesktopRefresh()
-        {
-            _refreshDebouncer.Cancel();
-            lock (_refreshStatusLock)
-            {
-                _pendingRefreshStatus = null;
-            }
-        }
-
-        private void CancelActiveDesktopRefresh()
-        {
-            _refreshCancellationEpoch.Advance();
-            Interlocked.Exchange(ref _refreshRequested, 0);
-            Interlocked.Exchange(ref _clearIconCacheRequested, 0);
-            lock (_refreshStatusLock)
-            {
-                _pendingRefreshStatus = null;
-            }
-        }
-
-        private void ScheduleDesktopRefresh(bool allowInSafeMode = false) =>
-            _refreshDebouncer.Schedule(allowInSafeMode);
-
-        // 带提示的刷新由 UI 发起。扫描期间若已有新提示，重建只保留当前提示。
-        private sealed record DesktopRefreshStatus(string WhenRequested, string OnCompletion)
-        {
-            public string Resolve(string current) => current == WhenRequested ? OnCompletion : current;
-        }
-
-        private void RequestDesktopRefresh(bool clearIconCache, string? statusMessage)
-        {
-            if (_isClosing)
-            {
-                return;
-            }
-
-            if (clearIconCache)
-            {
-                Interlocked.Exchange(ref _clearIconCacheRequested, 1);
-            }
-
-            if (!string.IsNullOrWhiteSpace(statusMessage))
-            {
-                lock (_refreshStatusLock)
-                {
-                    _pendingRefreshStatus = new DesktopRefreshStatus(StatusText.Text, statusMessage);
-                }
-            }
-
-            Interlocked.Exchange(ref _refreshRequested, 1);
-            if (Interlocked.CompareExchange(ref _refreshWorkerRunning, 1, 0) == 0)
-            {
-                _ = RunRefreshWorkerAsync();
-            }
-        }
-
-        private async Task RunRefreshWorkerAsync()
-        {
-            try
-            {
-                while (!_isClosing && Interlocked.Exchange(ref _refreshRequested, 0) == 1)
-                {
-                    bool clearIconCache = Interlocked.Exchange(ref _clearIconCacheRequested, 0) == 1;
-                    DesktopRefreshStatus? statusMessage;
-                    lock (_refreshStatusLock)
-                    {
-                        statusMessage = _pendingRefreshStatus;
-                        _pendingRefreshStatus = null;
-                    }
-
-                    await RefreshDesktopSnapshotAsync(clearIconCache, statusMessage).ConfigureAwait(false);
-                }
-            }
-            catch (OperationCanceledException) when (_isClosing || _lifetimeCts.IsCancellationRequested)
-            {
-                // 正常退出。
-            }
-            catch (Exception exception)
-            {
-                Debug.WriteLine($"Desktop refresh failed: {exception}");
-                if (!_isClosing)
-                {
-                    _ = Dispatcher.BeginInvoke(DispatcherPriority.Background, new Action(() =>
-                        StatusText.Text = "桌面刷新失败，可稍后点击刷新重试"));
-                }
-            }
-            finally
-            {
-                Interlocked.Exchange(ref _refreshWorkerRunning, 0);
-                if (!_isClosing &&
-                    Interlocked.CompareExchange(ref _refreshRequested, 0, 0) == 1 &&
-                    Interlocked.CompareExchange(ref _refreshWorkerRunning, 1, 0) == 0)
-                {
-                    _ = RunRefreshWorkerAsync();
-                }
-            }
-        }
-
-        private async Task RefreshDesktopSnapshotAsync(bool clearIconCache, DesktopRefreshStatus? statusMessage)
+        private async Task ScanAndApplyDesktopAsync(DesktopRefreshRequest request)
         {
             DesktopRefreshPerformanceRecorder? recorder = RefreshPerformanceRecorder;
             using var refreshMeasurement = recorder?.Start("refresh-total", measureAllocations: false);
@@ -869,11 +659,13 @@ namespace DesktopOrganizer
                 {
                     using var uiTotal = recorder?.Start("ui-total");
                     using var uiMeasurement = recorder?.Start("prepare");
-                    if (!PrepareDesktopRefresh(snapshot))
+                    if (!PrepareDesktopRefresh(snapshot, request))
                     {
                         return;
                     }
 
+                    bool clearIconCache = request.ClearIconCache || _clearIconsOnRecovery;
+                    _clearIconsOnRecovery = false;
                     uiMeasurement?.Next("compare");
                     bool snapshotChanged = !_desktopSnapshotInitialized || _undoItemsAwaitingScan.Count != 0 ||
                         !snapshot.MatchesContent(_desktopItems, _desktopCategories,
@@ -886,8 +678,8 @@ namespace DesktopOrganizer
                     // 整棵视觉树，否则持续的无效通知仍会周期性占用 UI 线程。
                     if (!snapshotChanged && !clearIconCache)
                     {
-                        if (statusMessage != null)
-                            StatusText.Text = statusMessage.Resolve(StatusText.Text);
+                        if (ResolveRefreshStatus(request.Status) is { } status)
+                            StatusText.Text = status;
                         recorder?.Complete();
                         return;
                     }
@@ -978,7 +770,7 @@ namespace DesktopOrganizer
                     // 新项目先经过收件箱；只有用户已明确开启“新项目归类”且建议可靠时，
                     // 上面的收件箱接受计划才会把它加入虚拟分类。这里不再绕过审阅队列。
                     uiMeasurement?.Next("visuals");
-                    string? completionStatus = statusMessage?.Resolve(StatusText.Text);
+                    string? completionStatus = ResolveRefreshStatus(request.Status);
                     RebuildDesktopIcons(new HashSet<string>(StringComparer.OrdinalIgnoreCase));
                     uiMeasurement?.Next("save-request");
                     if (identityLayoutChanged || inboxResult.Changed ||
@@ -1004,8 +796,11 @@ namespace DesktopOrganizer
                 Debug.WriteLine($"Desktop snapshot failed: {exception}");
                 if (!_isClosing && !Dispatcher.HasShutdownStarted)
                 {
-                    _ = Dispatcher.BeginInvoke(DispatcherPriority.Background, new Action(() =>
-                        StatusText.Text = "桌面扫描失败，可稍后点击刷新重试"));
+                    await Dispatcher.InvokeAsync(() =>
+                    {
+                        if (!_isClosing && !refreshCancellation.IsCancellationRequested && _pendingRefresh == null)
+                            StatusText.Text = "桌面扫描失败，可稍后点击刷新重试";
+                    }, DispatcherPriority.Background);
                 }
             }
         }

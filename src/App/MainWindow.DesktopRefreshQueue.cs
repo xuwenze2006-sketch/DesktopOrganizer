@@ -1,0 +1,103 @@
+namespace DesktopOrganizer;
+
+public partial class MainWindow
+{
+    // 监听线程只登记定时器。待处理请求、交互检查、取消和应用结果统一在 UI 线程排序。
+    private readonly DesktopRefreshDebouncer _refreshDebouncer;
+    private readonly DesktopRefreshDebouncer _incompleteScanRetry;
+    private DesktopRefreshRequest? _pendingRefresh;
+    private bool _clearIconsOnRecovery;
+    private Task? _refreshWorker;
+    internal bool IsDesktopRefreshRunning => _refreshWorker != null;
+    internal bool HasPendingScanRetry => _incompleteScanRetry.IsPending;
+
+    private sealed record DesktopRefreshStatus(string WhenRequested, string OnCompletion)
+    {
+        public string Resolve(string current) => current == WhenRequested ? OnCompletion : current;
+    }
+
+    private sealed record DesktopRefreshRequest(bool ClearIconCache, DesktopRefreshStatus? Status)
+    {
+        // 旧请求被推迟时也按原先的先后顺序合并，保留最新一次明确的提示。
+        public DesktopRefreshRequest Merge(DesktopRefreshRequest? newer) => newer == null ? this :
+            new(ClearIconCache || newer.ClearIconCache, newer.Status ?? Status);
+    }
+
+    private DesktopRefreshDebouncer CreateRefreshTimer() => new(
+        allowInSafeMode => !_isClosing && !_lifetimeCts.IsCancellationRequested &&
+            (!_isSafeModeActive || allowInSafeMode),
+        () => RequestDesktopRefresh(clearIconCache: false, statusMessage: null),
+        dispatch: callback => Dispatcher.BeginInvoke(DispatcherPriority.Background, callback));
+
+    private void ScheduleDesktopRefresh(bool allowInSafeMode = false) =>
+        _refreshDebouncer.Schedule(allowInSafeMode);
+
+    private void CancelScheduledDesktopRefresh() => _refreshDebouncer.Cancel();
+
+    private void CancelActiveDesktopRefresh()
+    {
+        _pendingRefresh = null;
+        _clearIconsOnRecovery = false;
+        _incompleteScanRetry.Cancel();
+        _refreshCancellationEpoch.Advance();
+    }
+
+    private void RequestDesktopRefresh(bool clearIconCache, string? statusMessage)
+    {
+        _ = RefreshDesktopSnapshotAsync(clearIconCache, string.IsNullOrWhiteSpace(statusMessage)
+            ? null : new DesktopRefreshStatus(StatusText.Text, statusMessage));
+    }
+
+    private Task RefreshDesktopSnapshotAsync(bool clearIconCache, DesktopRefreshStatus? statusMessage)
+    {
+        Dispatcher.VerifyAccess();
+        if (_isClosing || _lifetimeCts.IsCancellationRequested) return Task.CompletedTask;
+        var request = new DesktopRefreshRequest(clearIconCache, statusMessage);
+        _pendingRefresh = _pendingRefresh?.Merge(request) ?? request;
+        return StartPendingDesktopRefresh();
+    }
+
+    private bool ShouldDeferDesktopRefresh() =>
+        Volatile.Read(ref _desktopShellMenuActive) != 0 || _openGroupContextMenu != null || IsUserInteractionActive();
+
+    private string? ResolveRefreshStatus(DesktopRefreshStatus? status) =>
+        _pendingRefresh?.Status != null ? StatusText.Text : status?.Resolve(StatusText.Text);
+
+    private Task StartPendingDesktopRefresh()
+    {
+        if (_refreshWorker != null) return _refreshWorker;
+        if (_pendingRefresh == null || _isClosing || _lifetimeCts.IsCancellationRequested)
+            return Task.CompletedTask;
+
+        if (ShouldDeferDesktopRefresh())
+        {
+            // 只复查交互，不反复枚举目录。安全模式交给下一次低频同步。
+            if (!_isSafeModeActive) ScheduleDesktopRefresh();
+            return Task.CompletedTask;
+        }
+
+        // 只在启动扫描前吸收旧通知。枚举开始后到达的通知仍需下一轮处理。
+        CancelScheduledDesktopRefresh();
+        _incompleteScanRetry.Cancel();
+        DesktopRefreshRequest request = _pendingRefresh;
+        _pendingRefresh = null;
+        return _refreshWorker = RunDesktopRefreshAsync(request);
+    }
+
+    private async Task RunDesktopRefreshAsync(DesktopRefreshRequest request)
+    {
+        try
+        {
+            await ScanAndApplyDesktopAsync(request).ConfigureAwait(false);
+        }
+        finally
+        {
+            // 启动、手动刷新和监听共用收尾。已排队的请求在上一份快照处理完后再开始。
+            await Dispatcher.InvokeAsync(() =>
+            {
+                _refreshWorker = null;
+                _ = StartPendingDesktopRefresh();
+            }, DispatcherPriority.Background);
+        }
+    }
+}

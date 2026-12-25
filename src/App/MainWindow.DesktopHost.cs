@@ -719,6 +719,7 @@ namespace DesktopOrganizer
             _folderPortalWatcherCoordinator.Dispose();
             _lifetimeCts.Cancel();
             CancelScheduledDesktopRefresh();
+            _incompleteScanRetry.Cancel();
 
             _pendingPanelClampOperation?.Abort();
             _pendingPanelClampOperation = null;

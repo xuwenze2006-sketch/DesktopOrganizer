@@ -141,7 +141,7 @@ public sealed partial class PhysicalFolderDropTests
         string[] originalOrder = fixture.Layout.Groups.Single().ItemNames.ToArray();
         IconPosition originalPosition = fixture.Layout.AutoClassificationOriginalPositions[CompletionFixture.SourceName];
         fixture.DetachGroupedSource();
-        Assert.AreEqual(0, fixture.Field<int>("_refreshWorkerRunning"));
+        Assert.IsFalse(fixture.Window.IsDesktopRefreshRunning);
         var recorder = new DesktopRefreshPerformanceRecorder();
         fixture.Window.RefreshPerformanceRecorder = recorder;
 
@@ -165,7 +165,7 @@ public sealed partial class PhysicalFolderDropTests
         // Let the worker capture the missing source, while its Background-priority UI apply stays queued.
         Assert.IsTrue(SpinWait.SpinUntil(() => recorder.Samples.Any(sample => sample.Stage == "scan"), TimeSpan.FromSeconds(8)));
         Assert.IsFalse(File.Exists(fixture.SourcePath));
-        Assert.AreEqual(1, fixture.Field<int>("_refreshWorkerRunning"));
+        Assert.IsTrue(fixture.Window.IsDesktopRefreshRunning);
 
         Assert.IsTrue((bool)fixture.Invoke("QueueUndoLastFileMove")!);
         fixture.PumpForegroundUntil(() => fixture.Field<int>("_fileOperationCount") == 0);
@@ -174,7 +174,7 @@ public sealed partial class PhysicalFolderDropTests
 
         // Drain both the old scan and the fresh scan requested by undo before checking the final layout.
         fixture.PumpUntil(() => fixture.Field<int>("_fileOperationCount") == 0 &&
-            fixture.Field<int>("_refreshWorkerRunning") == 0 && fixture.Field<int>("_refreshRequested") == 0);
+            !fixture.Window.IsDesktopRefreshRunning);
 
         CollectionAssert.AreEqual(originalOrder, immediatelyRestoredOrder, "撤销回调应先正确恢复分组顺序。");
         Assert.IsTrue(immediatelyRestoredManualAssignment);
@@ -200,7 +200,7 @@ public sealed partial class PhysicalFolderDropTests
         fixture.PrepareFreeDragWithNeighborPreview();
         fixture.Complete((_, _, _, _, _) => MessageBoxResult.OK);
         fixture.PumpUntil(() => fixture.Field<int>("_fileOperationCount") == 0 &&
-            fixture.Field<int>("_refreshWorkerRunning") == 0);
+            !fixture.Window.IsDesktopRefreshRunning);
         string destination = Path.Combine(fixture.TargetPath, CompletionFixture.SourceName);
         File.Move(destination, destination + ".original");
         if (destinationReplaced) File.WriteAllText(destination, "replacement destination");

@@ -331,7 +331,7 @@ public sealed class DesktopFileClipboardTests
                 Task task = command();
                 PumpUntil(() => task.IsCompleted);
                 task.GetAwaiter().GetResult();
-                PumpUntil(() => Field<int>("_refreshWorkerRunning") == 0 && Field<int>("_refreshRequested") == 0);
+                PumpUntil(() => !Window.IsDesktopRefreshRunning);
             }
             finally { SynchronizationContext.SetSynchronizationContext(previous); }
         }

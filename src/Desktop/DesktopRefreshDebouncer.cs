@@ -1,10 +1,11 @@
 namespace DesktopOrganizer;
 
-/// <summary>合并桌面监听事件。只负责延迟入队，扫描与失败重试各自管理生命周期。</summary>
+/// <summary>合并延迟请求。监听与失败重试各用独立实例，在实际消费时核对版本。</summary>
 internal sealed class DesktopRefreshDebouncer(
     Func<bool, bool> canRefresh,
     Action requestRefresh,
-    TimeProvider? timeProvider = null)
+    TimeProvider? timeProvider = null,
+    Action<Action>? dispatch = null)
 {
     private static readonly TimeSpan Delay = TimeSpan.FromMilliseconds(850);
     private readonly TimeProvider _clock = timeProvider ?? TimeProvider.System;
@@ -17,16 +18,25 @@ internal sealed class DesktopRefreshDebouncer(
         get { lock (_gate) return _pending != null; }
     }
 
-    public void Schedule(bool allowInSafeMode = false)
+    public void Schedule(bool allowInSafeMode = false) =>
+        Schedule(Delay, allowInSafeMode, replace: true);
+
+    public void ScheduleRetry(TimeSpan delay) => Schedule(delay, allowInSafeMode: false, replace: false);
+
+    private void Schedule(TimeSpan delay, bool allowInSafeMode, bool replace)
     {
         lock (_gate)
         {
-            if (!canRefresh(allowInSafeMode)) return;
+            if (!canRefresh(allowInSafeMode) || (!replace && _pending != null)) return;
 
             _pending?.Dispose();
             long version = ++_version;
             _pending = _clock.CreateTimer(
-                _ => OnElapsed(version, allowInSafeMode), null, Delay, Timeout.InfiniteTimeSpan);
+                _ =>
+                {
+                    if (dispatch == null) OnElapsed(version, allowInSafeMode);
+                    else dispatch(() => OnElapsed(version, allowInSafeMode));
+                }, null, delay, Timeout.InfiniteTimeSpan);
         }
     }
 
@@ -48,8 +58,8 @@ internal sealed class DesktopRefreshDebouncer(
 
             _pending.Dispose();
             _pending = null;
-            // 校验和入队之间不允许取消或替换。回调只投递后台刷新，不等待 UI。
-            if (canRefresh(allowInSafeMode)) requestRefresh();
         }
+        // 主窗口在 Dispatcher 上消费和取消。放开锁后再检查交互状态，避免与监听锁嵌套。
+        if (canRefresh(allowInSafeMode)) requestRefresh();
     }
 }

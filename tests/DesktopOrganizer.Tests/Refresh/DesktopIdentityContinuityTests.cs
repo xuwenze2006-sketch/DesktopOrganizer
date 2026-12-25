@@ -121,7 +121,7 @@ public sealed class DesktopIdentityContinuityTests
             Assert.IsFalse(fixture.Items.ContainsKey("new.txt"));
             Assert.IsFalse(fixture.Layout.ItemTags.ContainsKey(name));
             Assert.IsFalse(fixture.Layout.Groups.Any(group => group.IsAutoCategory));
-            Assert.AreEqual(1, fixture.Field<int>("_incompleteScanRetryQueued"));
+            Assert.IsTrue(fixture.Window.HasPendingScanRetry);
             fixture.Invoke("StopDesktopWatchers");
             fixture.Invoke("CancelScheduledDesktopRefresh");
         }

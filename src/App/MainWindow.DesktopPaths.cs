@@ -14,13 +14,7 @@ namespace DesktopOrganizer
                 .ToArray();
         }
 
-        private bool DesktopWatchersMatchPaths()
-        {
-            string[] wanted = GetDesktopWatcherPaths();
-            return wanted.Length == _watchers.Count &&
-                _watchers.All(watcher => watcher.EnableRaisingEvents &&
-                    wanted.Contains(watcher.Path, StringComparer.OrdinalIgnoreCase));
-        }
+        private bool DesktopWatchersMatchPaths() => _desktopWatchers.Matches(GetDesktopWatcherPaths());
 
         // 所有调用均在 UI 线程；迟到的旧扫描不能覆盖新位置或重绑回旧监听器。
         private bool ApplyDesktopPaths(DesktopPathSnapshot paths) =>
@@ -46,9 +40,8 @@ namespace DesktopOrganizer
                     RequestDesktopRefresh(clearIconCache: false, statusMessage: null);
                 // 扫描先于监听绑定。只在监听完整恢复后补读一次，合并后续事件。
                 // 不完整的监听留给下一轮巡检，避免持续失败时反复触发扫描。
-                // 监听错误恢复流程在重启后已有一次即时刷新。
-                else if (!_isSafeModeActive && paths.IsAvailable &&
-                    Volatile.Read(ref _watcherRestartQueued) == 0 && DesktopWatchersMatchPaths())
+                // 已重绑会取消旧监听的延迟重启，不能依赖旧回调来补读新目录。
+                else if (!_isSafeModeActive && paths.IsAvailable && DesktopWatchersMatchPaths())
                     ScheduleDesktopRefresh();
             }
             return true;
@@ -88,7 +81,7 @@ namespace DesktopOrganizer
                 return CheckDesktopPathChangesAsync();
 
             // 拖动/菜单期间等下一轮巡检，避免低频同步退化成 850ms 的扫描循环。
-            if (!IsUserInteractionActive() && Volatile.Read(ref _desktopShellMenuActive) == 0)
+            if (!ShouldDeferDesktopRefresh())
                 RequestDesktopRefresh(clearIconCache: false, statusMessage: null);
             return Task.CompletedTask;
         }
