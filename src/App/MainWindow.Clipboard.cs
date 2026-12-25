@@ -46,7 +46,7 @@ public partial class MainWindow
     internal static string? GetClipboardDesktopTarget(DesktopPathSnapshot? paths) =>
         paths?.UserDesktop is { IsAvailable: true, Path: { Length: > 0 } path } ? path : null;
 
-    internal async Task PasteDesktopFilesAsync(string? targetFolder = null)
+    internal async Task PasteDesktopFilesAsync(string? targetFolder = null, uint? expectedSequence = null)
     {
         if (_isClosing || HasPendingFileOperations) return;
         Task? operation;
@@ -57,10 +57,16 @@ public partial class MainWindow
                 StatusText.Text = "剪贴板中没有可粘贴的文件";
                 return;
             }
-            string? target = targetFolder ?? GetClipboardDesktopTarget(_desktopPaths);
+            var paths = _desktopPaths;
+            string? target = targetFolder ?? GetClipboardDesktopTarget(paths);
             if (string.IsNullOrEmpty(target) || !Directory.Exists(target))
                 throw new IOException("当前桌面或目标文件夹不可用，请刷新后重试。");
-            uint sequence = _desktopFileClipboard.Sequence;
+            if (paths == null || !IsCurrentDesktop(paths) ||
+                (targetFolder != null && !IsDesktopChild(paths, targetFolder)))
+                throw new IOException(DesktopChangedMessage);
+            uint sequence = expectedSequence ?? _desktopFileClipboard.Sequence;
+            if (sequence != _desktopFileClipboard.Sequence)
+                throw new IOException("剪贴板已变化，请重新执行粘贴。");
             string[] sources = _desktopFileClipboard.ReadFiles();
             if (sources.Length == 0 || sources.Any(path => !File.Exists(path) && !Directory.Exists(path)))
                 throw new IOException("剪贴板中的文件已不可用，请重新复制。");
@@ -70,6 +76,9 @@ public partial class MainWindow
                 sources.Append(target), "相关文件正在操作中，请稍后重试。", "粘贴",
                 token =>
                 {
+                    token.ThrowIfCancellationRequested();
+                    if (_desktopPathResolver.Refresh().Revision != paths.Revision)
+                        return $"已取消粘贴。{DesktopChangedMessage}";
                     token.ThrowIfCancellationRequested();
                     return InvokeShellPaste(target, owner, sequence);
                 },
@@ -103,9 +112,9 @@ public partial class MainWindow
         }
     }
 
-    private bool PasteFilesFromKeyboard()
+    private bool PasteFilesFromKeyboard(uint? expectedSequence)
     {
-        _ = PasteDesktopFilesAsync();
+        _ = PasteDesktopFilesAsync(expectedSequence: expectedSequence);
         return true;
     }
 

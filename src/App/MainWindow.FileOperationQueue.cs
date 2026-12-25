@@ -78,7 +78,20 @@ namespace DesktopOrganizer
                 ? $"{message}（另有 {_fileOperationCount} 个后台文件任务等待或执行）"
                 : message;
 
-        // 输入事件和工作线程只传入已捕获的路径、身份和账本记录。预留与释放均在 UI 线程。
+        // 使用已接纳的桌面路径。位置巡检可能先于 UI 发布新版本，即使目录迁回原处也要重新选择。
+        private const string DesktopChangedMessage = "桌面位置已变化，请刷新后重试。";
+
+        private bool IsCurrentDesktop(DesktopPathSnapshot? paths) =>
+            paths != null && paths.Revision == _desktopPathResolver.Current.Revision;
+
+        private static bool IsDesktopChild(DesktopPathSnapshot paths, string path)
+        {
+            string? parent = Path.GetDirectoryName(Path.TrimEndingDirectorySeparator(path));
+            return parent != null &&
+                ((paths.UserDesktop.IsAvailable && PathsEqual(paths.UserDesktop.Path, parent)) ||
+                 (paths.CommonDesktop.IsAvailable && PathsEqual(paths.CommonDesktop.Path, parent)));
+        }
+
         private bool TryCaptureDisplayedItem(string name, string path, out string identity)
         {
             identity = string.Empty;

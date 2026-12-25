@@ -190,6 +190,104 @@ public sealed class FileOperationCommandTests
         Assert.IsFalse(fixture.Window.StatusText.Text.Contains("操作中心", StringComparison.Ordinal));
     }
 
+    [STATestMethod]
+    [DataRow("scanned-path")]
+    [DataRow("outside-desktop")]
+    [DataRow("during-dialog")]
+    public void RenameTarget_RejectsStaleScanOrDesktopBeforeQueuing(string change)
+    {
+        using var fixture = Prepare();
+        if (change == "scanned-path")
+            fixture.Field<AppLayoutData>("_appLayout").ItemIdentities[SourceName].LastKnownPath =
+                Path.Combine(fixture.Folder, SourceName);
+        if (change == "outside-desktop")
+        {
+            var paths = fixture.Field<DesktopPathSnapshot>("_desktopPaths");
+            fixture.Set("_desktopPaths", paths with { UserDesktop = paths.UserDesktop with { Path = fixture.Folder } });
+        }
+        int prompts = 0;
+        fixture.RunFileCommand(() => fixture.Window.RenameDesktopItemAsync(SourceName, fixture.Source, dialog =>
+        {
+            prompts++;
+            if (change == "during-dialog") ChangeDesktopRevision(fixture);
+            dialog.InputBox.Text = Renamed;
+            return dialog.TryAcceptInput();
+        }));
+        Assert.AreEqual(change == "during-dialog" ? 1 : 0, prompts);
+        Assert.IsTrue(File.Exists(fixture.Source));
+        Assert.IsFalse(File.Exists(fixture.Field<string>("_fileOperationJournalPath")));
+        StringAssert.Contains(fixture.Window.StatusText.Text, "刷新");
+        AssertReleased(fixture);
+    }
+
+    [STATestMethod]
+    [DataRow("rename")]
+    [DataRow("desktop")]
+    [DataRow("folder")]
+    public void FileTarget_DesktopChangedAndReturnedDuringQueueDoesNotRun(string action)
+    {
+        using var fixture = Prepare();
+        fixture.Clipboard.Sources = [fixture.Source];
+        using var hold = new ManualResetEventSlim();
+        var barrier = BlockWorker(fixture, hold);
+        fixture.RunFileCommand(() =>
+        {
+            try
+            {
+                Task task = action == "rename" ? Rename(fixture) :
+                    fixture.Window.PasteDesktopFilesAsync(action == "folder" ? fixture.Folder : null);
+                ChangeDesktopRevision(fixture);
+                return task;
+            }
+            finally { hold.Set(); }
+        });
+        Assert.IsTrue(barrier.IsCompletedSuccessfully);
+        Assert.IsTrue(File.Exists(fixture.Source));
+        Assert.IsNull(fixture.Clipboard.PastedTo);
+        AssertReleased(fixture);
+        if (action == "rename")
+        {
+            var entry = Journal(fixture).Entries.Single();
+            Assert.AreEqual(FileOperationJournalState.Canceled, entry.State);
+            Assert.AreEqual("desktop_changed", entry.ErrorCode);
+        }
+        else AssertPasteHasNoJournal(fixture);
+        StringAssert.Contains(fixture.Window.StatusText.Text, "刷新");
+    }
+
+    [STATestMethod]
+    [DataRow("sequence")]
+    [DataRow("location")]
+    [DataRow("unchanged")]
+    public void PasteShortcut_UsesTheClipboardAndDesktopFromTheKeyPress(string change)
+    {
+        using var fixture = Prepare();
+        fixture.Set("_isSafeModeActive", false);
+        fixture.RunFileCommand(async () =>
+        {
+            Assert.IsTrue((bool)Invoke(fixture, "DesktopKeyboardCommandReceived",
+                NativeMethods.DesktopKeyboardCommand.PasteFiles)!);
+            if (change == "sequence") fixture.Clipboard.Sequence++;
+            if (change == "location") ChangeDesktopRevision(fixture);
+            await fixture.Window.Dispatcher.InvokeAsync(() => { }, System.Windows.Threading.DispatcherPriority.Background);
+            while (fixture.Field<int>("_fileOperationCount") != 0) await Task.Delay(10);
+        });
+        Assert.AreEqual(change == "unchanged" ? fixture.Target : null, fixture.Clipboard.PastedTo);
+        if (change != "unchanged") StringAssert.Contains(fixture.Window.StatusText.Text, "变化");
+        AssertReleased(fixture);
+        AssertPasteHasNoJournal(fixture);
+    }
+
+    private static void ChangeDesktopRevision(Fixture fixture)
+    {
+        var resolver = fixture.Field<DesktopPathResolver>("_desktopPathResolver");
+        string common = resolver.Current.CommonDesktop.Path!;
+        Directory.Move(common, common + ".old");
+        try { resolver.Refresh(); }
+        finally { Directory.Move(common + ".old", common); }
+        resolver.Refresh();
+    }
+
     private static Fixture Prepare()
     {
         var fixture = new Fixture();

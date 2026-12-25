@@ -275,6 +275,10 @@ namespace DesktopOrganizer
             // 键盘命令异步派发；同路径项目也可能在此期间被替换。
             var undoTarget = command == NativeMethods.DesktopKeyboardCommand.UndoFileMove
                 ? CurrentUndoAvailability.History.Next?.Id : null;
+            // 钩子只读取版本号，不枚举文件，也不读取剪贴板内容。
+            bool paste = command == NativeMethods.DesktopKeyboardCommand.PasteFiles;
+            uint pasteSequence = paste ? _desktopFileClipboard.Sequence : 0;
+            long? desktopRevision = _desktopPaths?.Revision;
             (string Path, string Identity)? renameTarget = null;
             if (command == NativeMethods.DesktopKeyboardCommand.RenameItem)
             {
@@ -306,7 +310,18 @@ namespace DesktopOrganizer
                             StatusText.Text = "撤销目标已变化，请核对后再按 Ctrl+Z";
                             return;
                         }
-                        ExecuteDesktopKeyboardCommand(command, desktopSearchReservationHeld, renameTarget);
+                        if ((paste || renameTarget.HasValue) &&
+                            (desktopRevision != _desktopPaths?.Revision || desktopRevision != _desktopPathResolver.Current.Revision))
+                        {
+                            StatusText.Text = DesktopChangedMessage;
+                            return;
+                        }
+                        if (paste && pasteSequence != _desktopFileClipboard.Sequence)
+                        {
+                            StatusText.Text = "剪贴板已变化，请核对后再按 Ctrl+V";
+                            return;
+                        }
+                        ExecuteDesktopKeyboardCommand(command, desktopSearchReservationHeld, renameTarget, paste ? pasteSequence : null);
                     }));
                 return true;
             }
@@ -354,13 +369,14 @@ namespace DesktopOrganizer
         private bool ExecuteDesktopKeyboardCommand(
             NativeMethods.DesktopKeyboardCommand command,
             bool desktopSearchReservationHeld = false,
-            (string Path, string Identity)? renameTarget = null)
+            (string Path, string Identity)? renameTarget = null,
+            uint? pasteSequence = null)
         {
             return command switch
             {
                 NativeMethods.DesktopKeyboardCommand.OpenIconMenu => OpenIconMenuFromKeyboard(),
                 NativeMethods.DesktopKeyboardCommand.CopyFiles when CanRouteFileClipboardShortcut() => CopySelectedDesktopFiles(),
-                NativeMethods.DesktopKeyboardCommand.PasteFiles when CanRouteFileClipboardShortcut() => PasteFilesFromKeyboard(),
+                NativeMethods.DesktopKeyboardCommand.PasteFiles when CanRouteFileClipboardShortcut() => PasteFilesFromKeyboard(pasteSequence),
                 NativeMethods.DesktopKeyboardCommand.RenameItem => RenameDesktopItemFromKeyboard(renameTarget),
                 NativeMethods.DesktopKeyboardCommand.UndoFileMove =>
                     TryUndoLastFileMove(),

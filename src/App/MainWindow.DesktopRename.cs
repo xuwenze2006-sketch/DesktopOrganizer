@@ -19,7 +19,14 @@ public partial class MainWindow
     {
         if (!CanRenameSelectedDesktopItem() || !_selectedItemNames.Contains(displayName) ||
             !PathsEqual(_desktopItems[displayName], fullPath)) return;
+        var paths = _desktopPaths;
+        if (paths is not { IsAvailable: true } || !IsCurrentDesktop(paths) || !IsDesktopChild(paths, fullPath))
+        {
+            StatusText.Text = DesktopChangedMessage;
+            return;
+        }
         if (!_appLayout.ItemIdentities.TryGetValue(displayName, out var item) ||
+            !PathsEqual(item.LastKnownPath, fullPath) ||
             item.FileId is not { Length: > 0 } identity ||
             (expectedIdentity != null && expectedIdentity != identity) ||
             !DesktopItemRename.MatchesIdentity(fullPath, identity))
@@ -49,6 +56,11 @@ public partial class MainWindow
         finally { _renameDialogOpen = false; }
 
         if (string.Equals(oldName, newName, StringComparison.Ordinal)) return;
+        if (!IsCurrentDesktop(paths))
+        {
+            StatusText.Text = DesktopChangedMessage;
+            return;
+        }
         if (!CanRenameSelectedDesktopItem() || !_selectedItemNames.Contains(displayName) ||
             !PathsEqual(_desktopItems[displayName], fullPath) ||
             !DesktopItemRename.MatchesIdentity(fullPath, identity))
@@ -70,6 +82,10 @@ public partial class MainWindow
             [entry], [fullPath, destination, parent], "相关项目正在使用，请稍后重试。", "重命名",
             token => DispatchJournaledOperation(entry, () =>
             {
+                token.ThrowIfCancellationRequested();
+                if (_desktopPathResolver.Refresh().Revision != paths.Revision)
+                    return new FileOperationExecutionOutcome(FileOperationJournalState.Canceled,
+                        ErrorCode: "desktop_changed", ErrorMessage: DesktopChangedMessage);
                 token.ThrowIfCancellationRequested();
                 if (OtherDesktopContainsName(otherDesktops, oldName, newName))
                     return FileOperationExecutionOutcome.Failure("name_occupied", "桌面已有同名项目，请换一个名称。");
@@ -98,7 +114,8 @@ public partial class MainWindow
         else
             message = result.Entry.State switch
             {
-                FileOperationJournalState.Canceled => "已取消重命名",
+                FileOperationJournalState.Canceled => result.Entry.ErrorCode == "desktop_changed"
+                    ? $"已取消重命名。{DesktopChangedMessage}" : "已取消重命名",
                 FileOperationJournalState.Uncertain => "无法确认重命名结果，请核对原位置和新名称",
                 _ => $"重命名未完成：{result.Entry.ErrorMessage ?? result.ErrorMessage}"
             };
