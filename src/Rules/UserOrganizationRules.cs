@@ -62,6 +62,12 @@ namespace DesktopOrganizer
         string Explanation,
         string? Conflict);
 
+    internal sealed record RulePlacementReview(string? GroupId, string? UserRuleId, string? CategoryKey,
+        InboxReviewState? InboxState, DateTime? DetectedUtc);
+
+    internal sealed record RuleReviewContext(UserRuleEditorData Definition, string? WorkspaceId,
+        long? DesktopRevision, string? TargetId, string? TargetName, IReadOnlyList<RulePlacementReview> Placements);
+
     internal sealed record UserRulePreviewView(
         string RuleId,
         string RuleName,
@@ -69,7 +75,8 @@ namespace DesktopOrganizer
         int MatchCount,
         int ConflictCount,
         OrganizationRuleExecutionPlan ExecutionPlan,
-        IReadOnlyDictionary<string, DesktopItemIdentityInfo> ExpectedItemIdentities);
+        IReadOnlyDictionary<string, DesktopItemIdentityInfo> ExpectedItemIdentities,
+        RuleReviewContext Review);
 
     internal sealed class OrganizationDataExport
     {

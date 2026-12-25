@@ -34,19 +34,21 @@ namespace DesktopOrganizer
                 editor = null;
                 return false;
             }
-            editor = new UserRuleEditorData(
-                rule.Id,
-                rule.Name,
-                string.Join("; ", rule.Extensions),
-                rule.NameContains ?? string.Empty,
-                rule.ItemKind,
-                rule.CreatedWithinDays,
-                rule.ModifiedWithinDays,
-                rule.RequireTopLevelProjectMarker,
-                rule.ActionKind,
-                rule.ActionTargetName ?? string.Empty);
+            editor = CaptureRuleEditor(rule);
             return true;
         }
+
+        private static UserRuleEditorData CaptureRuleEditor(UserOrganizationRuleInfo rule) => new(
+            rule.Id,
+            rule.Name,
+            string.Join("; ", rule.Extensions),
+            rule.NameContains ?? string.Empty,
+            rule.ItemKind,
+            rule.CreatedWithinDays,
+            rule.ModifiedWithinDays,
+            rule.RequireTopLevelProjectMarker,
+            rule.ActionKind,
+            rule.ActionTargetName ?? string.Empty);
 
         internal bool TrySaveUserRule(
             UserRuleEditorData editor,
@@ -110,12 +112,7 @@ namespace DesktopOrganizer
 
             try
             {
-                OrganizationRule rule = UserOrganizationRulePolicy.CreateEngineRule(
-                    persisted,
-                    DateTimeOffset.UtcNow);
-                OrganizationRulePreview enginePreview = OrganizationRuleEngine.Preview(
-                    rule,
-                    BuildOrganizationRuleContexts());
+                OrganizationRulePreview enginePreview = BuildRulePlan(persisted);
                 IReadOnlyList<RulePreviewItemView> items = enginePreview.Items
                     .Select(item => new RulePreviewItemView(
                         item.DisplayName,
@@ -141,7 +138,8 @@ namespace DesktopOrganizer
                     enginePreview.Items.Count(item => item.IsMatch),
                     enginePreview.Items.Count(item => item.Conflict != null),
                     enginePreview.ExecutionPlan,
-                    identities);
+                    identities,
+                    CaptureRuleReview(persisted, enginePreview.ExecutionPlan));
                 return true;
             }
             catch (Exception exception) when (
@@ -191,18 +189,13 @@ namespace DesktopOrganizer
                 error = "规则必须先确认预览，才能执行一次。";
                 return false;
             }
-            if (!TryBuildUserRulePreview(id, out UserRulePreviewView? current, out error) || current == null)
+            if (preview.ExecutionPlan.Actions.Count == 0)
             {
+                error = "当前没有可执行的项目，请调整规则后重新预览。";
                 return false;
             }
-            if (!RulePlansEquivalent(preview.ExecutionPlan, current.ExecutionPlan) ||
-                !RulePreviewIdentitiesEquivalent(preview, current))
-            {
-                error = "桌面状态在确认期间发生变化，请重新预览；本次没有修改。";
-                return false;
-            }
-
-            if (!TryApplyRulePlan(rule, current.ExecutionPlan, out bool changed, out error))
+            if (!TryReviewCurrentPlan(id, preview, out var plan, out error) ||
+                !TryApplyRulePlan(rule, plan, out bool changed, out error))
             {
                 return false;
             }
@@ -215,7 +208,7 @@ namespace DesktopOrganizer
             }
             UpdateInboxButton();
             SaveLayout();
-            StatusText.Text = $"规则“{rule.Name}”已执行一次：应用 {current.ExecutionPlan.Actions.Count} 项；真实文件未修改";
+            StatusText.Text = $"规则“{rule.Name}”已执行一次：应用 {plan.Actions.Count} 项；真实文件未修改";
             return true;
         }
 
@@ -289,11 +282,7 @@ namespace DesktopOrganizer
                 return false;
             }
             _appLayout.UserRules.Remove(rule);
-            foreach (GroupInfo group in _appLayout.Groups.Where(group =>
-                         string.Equals(group.UserRuleId, id, StringComparison.OrdinalIgnoreCase)))
-            {
-                group.UserRuleId = null;
-            }
+            DetachRuleGroups(id);
             RebuildDesktopIconsAndSaveLayout();
             StatusText.Text = $"规则“{rule.Name}”已删除；已有虚拟分组保留为手工分组";
             return true;
@@ -425,13 +414,7 @@ namespace DesktopOrganizer
                     safeTags.Remove(name);
                 }
 
-                foreach (GroupInfo group in _appLayout.Groups
-                             .Concat(_appLayout.Workspaces.SelectMany(workspace => workspace.Layout.Groups))
-                             .Where(group =>
-                             !string.IsNullOrWhiteSpace(group.UserRuleId)))
-                {
-                    group.UserRuleId = null;
-                }
+                DetachRuleGroups();
                 _appLayout.UserRules = staging.UserRules;
                 _appLayout.ItemTags = safeTags;
                 RebuildDesktopIconsAndSaveLayout();
@@ -453,7 +436,24 @@ namespace DesktopOrganizer
             data.TagIdentities.TryGetValue(name, out DesktopItemIdentityInfo? exportedIdentity) &&
             InboxQueueManager.IdentitiesMatch(currentIdentity, exportedIdentity);
 
-        private bool ApplyEnabledOrganizationRules()
+        private void DetachRuleGroups(string? ruleId = null)
+        {
+            foreach (GroupInfo group in _appLayout.Groups
+                         .Concat(_appLayout.Workspaces.SelectMany(workspace => workspace.Layout.Groups)))
+            {
+                if (ruleId == null || string.Equals(group.UserRuleId, ruleId, StringComparison.OrdinalIgnoreCase))
+                    group.UserRuleId = null;
+            }
+        }
+
+        private OrganizationRulePreview BuildRulePlan(UserOrganizationRuleInfo rule) =>
+            OrganizationRuleEngine.Preview(
+                UserOrganizationRulePolicy.CreateEngineRule(rule, DateTimeOffset.UtcNow),
+                BuildOrganizationRuleContexts());
+
+        private bool ApplyEnabledOrganizationRules() => ApplyEnabledRulesCore(null);
+
+        private bool ApplyEnabledRulesCore(ISet<string>? claimedItems)
         {
             if (_isSafeModeActive || HasPendingFileOperations)
             {
@@ -464,48 +464,47 @@ namespace DesktopOrganizer
                          .Where(rule => rule.Lifecycle == UserRuleLifecycle.Enabled)
                          .ToList())
             {
-                string failure = string.Empty;
-                bool applied = TryBuildUserRulePreview(
-                    rule.Id,
-                    out UserRulePreviewView? preview,
-                    out failure) &&
-                    preview != null;
-                bool ruleChanged = false;
-                if (applied)
+                string failure;
+                try
                 {
-                    applied = TryApplyRulePlan(
-                        rule,
-                        preview!.ExecutionPlan,
-                        out ruleChanged,
-                        out failure);
+                    // 自动处理在同一轮扫描中直接使用刚生成的计划，不构造人工确认界面的行和快照。
+                    var plan = BuildRulePlan(rule).ExecutionPlan;
+                    // 普通刷新已把新项目加入队列。留在桌面或接受分类的项目不能因无关刷新再次入队。
+                    // 规则管理器里明确“执行一次”仍使用用户刚确认的完整计划。
+                    if (rule.ActionKind == OrganizationRuleActionKind.SendToInbox)
+                        plan = plan with { Actions = plan.Actions.Where(action =>
+                            _appLayout.InboxItems.ContainsKey(action.DisplayName)).ToArray() };
+                    if (TryApplyRulePlan(rule, plan, out bool ruleChanged, out failure))
+                    {
+                        changed |= ruleChanged;
+                        if (claimedItems != null && rule.ActionKind != OrganizationRuleActionKind.AddTag)
+                            foreach (var action in plan.Actions) claimedItems.Add(action.DisplayName);
+                        continue;
+                    }
                 }
-                if (!applied)
+                catch (Exception exception) when (exception is ArgumentException or InvalidOperationException)
                 {
-                    rule.Lifecycle = UserRuleLifecycle.TrialApplied;
-                    rule.UpdatedUtc = DateTime.UtcNow;
-                    changed = true;
-                    _diagnostics.Log($"RULE disabledAfterFailure id={rule.Id}, error={failure}");
-                    StatusText.Text = $"规则“{rule.Name}”自动应用失败，已停用且不会自动重试";
-                    continue;
+                    failure = exception.Message;
                 }
-                changed |= ruleChanged;
+                rule.Lifecycle = UserRuleLifecycle.TrialApplied;
+                rule.UpdatedUtc = DateTime.UtcNow;
+                changed = true;
+                _diagnostics.Log($"RULE disabledAfterFailure id={rule.Id}, error={failure}");
+                StatusText.Text = $"规则“{rule.Name}”自动应用失败，已停用且不会自动重试";
             }
             return changed;
         }
 
         private IReadOnlyList<OrganizationRuleItemContext> BuildOrganizationRuleContexts()
         {
+            var protectedItems = ManualGroupMembership.Index(_appLayout.Groups);
             var contexts = new List<OrganizationRuleItemContext>(_desktopItems.Count);
             foreach ((string name, string location) in _desktopItems)
             {
+                // 文件撤销的回填位置还未核验，旧列表中的同名项不能参与执行。
+                if (_appLayout.UndoItemsAwaitingScan.Contains(name)) continue;
                 _appLayout.ItemIdentities.TryGetValue(name, out DesktopItemIdentityInfo? identity);
-                GroupInfo? manualGroup = _appLayout.Groups.FirstOrDefault(group =>
-                    ((!group.IsAutoCategory &&
-                      string.IsNullOrWhiteSpace(group.UserRuleId) &&
-                      group.ItemNames.Contains(name, StringComparer.OrdinalIgnoreCase)) ||
-                     group.ManuallyAssignedItemNames.Contains(
-                         name,
-                         StringComparer.OrdinalIgnoreCase)));
+                protectedItems.TryGetValue(name, out var manualGroup);
                 bool reliable = _reliableDesktopCategoryNames.Contains(name);
                 bool isDirectory = identity?.IsDirectory == true;
                 bool? hasMarker = !isDirectory || identity?.Kind == DesktopItemKind.ShellNamespace
@@ -537,6 +536,9 @@ namespace DesktopOrganizer
         {
             changed = false;
             error = string.Empty;
+            if (plan.Actions.Count == 0) return true;
+            var protectedItems = rule.ActionKind == OrganizationRuleActionKind.AddTag
+                ? null : ManualGroupMembership.Index(_appLayout.Groups);
             foreach (OrganizationRulePlannedAction action in plan.Actions)
             {
                 if (!_desktopItems.TryGetValue(action.DisplayName, out string? currentLocation) ||
@@ -545,11 +547,7 @@ namespace DesktopOrganizer
                     error = "桌面项目在执行前发生变化；规则没有应用。";
                     return false;
                 }
-                if (action.Action.Kind != OrganizationRuleActionKind.AddTag &&
-                    _appLayout.Groups.Any(group =>
-                        group.ManuallyAssignedItemNames.Contains(
-                            action.DisplayName,
-                            StringComparer.OrdinalIgnoreCase)))
+                if (protectedItems?.ContainsKey(action.DisplayName) == true)
                 {
                     error = "桌面项目在预览后被手工归组；规则没有应用。";
                     return false;
@@ -779,11 +777,7 @@ namespace DesktopOrganizer
             {
                 if (!first.ExpectedItemIdentities.TryGetValue(action.DisplayName, out DesktopItemIdentityInfo? left) ||
                     !second.ExpectedItemIdentities.TryGetValue(action.DisplayName, out DesktopItemIdentityInfo? right) ||
-                    left == null || right == null ||
-                    string.IsNullOrWhiteSpace(left.FileId) != string.IsNullOrWhiteSpace(right.FileId) ||
-                    (left.CreationTimeUtcTicks.HasValue && right.CreationTimeUtcTicks.HasValue &&
-                     left.CreationTimeUtcTicks != right.CreationTimeUtcTicks) ||
-                    !InboxQueueManager.IdentitiesMatch(left, right))
+                    left == null || right == null || !RuleItemIdentityMatches(left, right))
                 {
                     return false;
                 }

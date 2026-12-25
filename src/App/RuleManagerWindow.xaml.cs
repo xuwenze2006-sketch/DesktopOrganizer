@@ -14,6 +14,10 @@ namespace DesktopOrganizer
         private readonly MainWindow _mainWindow;
         private readonly Func<MessageBoxResult> _confirmDiscardSelectionChanges;
         private readonly Func<Window, string, string, MessageBoxButton, MessageBoxImage, MessageBoxResult, MessageBoxResult> _showConfirmation;
+        private readonly Func<UserRulePreviewView, RulePreviewPurpose, bool?> _showPreview;
+        private bool _closed;
+        private bool _reviewingRule;
+        private long _editorRevision;
         private bool _suppressEditorChanges;
         private bool _suppressRuleSelectionChange;
         private bool _editorDirty;
@@ -25,13 +29,17 @@ namespace DesktopOrganizer
         internal RuleManagerWindow(
             MainWindow mainWindow,
             Func<MessageBoxResult>? confirmDiscardSelectionChanges = null,
-            Func<Window, string, string, MessageBoxButton, MessageBoxImage, MessageBoxResult, MessageBoxResult>? showConfirmation = null)
+            Func<Window, string, string, MessageBoxButton, MessageBoxImage, MessageBoxResult, MessageBoxResult>? showConfirmation = null,
+            Func<UserRulePreviewView, RulePreviewPurpose, bool?>? showPreview = null)
         {
             _mainWindow = mainWindow ?? throw new ArgumentNullException(nameof(mainWindow));
             _showConfirmation = showConfirmation ?? MessageBox.Show;
+            _showPreview = showPreview ?? ((preview, purpose) =>
+                new RulePreviewWindow(preview, purpose) { Owner = this }.ShowDialog());
             _confirmDiscardSelectionChanges =
                 confirmDiscardSelectionChanges ?? ShowDiscardSelectionConfirmation;
             InitializeComponent();
+            Closed += (_, _) => _closed = true;
             ItemKindSelector.ItemsSource = new[]
             {
                 new ItemKindChoice(UserRuleItemKindFilter.Any, "文件或文件夹"),
@@ -387,6 +395,7 @@ namespace DesktopOrganizer
 
         private void LoadEditor(UserRuleEditorData editor)
         {
+            _editorRevision++;
             _suppressEditorChanges = true;
             try
             {
@@ -442,6 +451,7 @@ namespace DesktopOrganizer
                 return;
             }
             _editorDirty = true;
+            _editorRevision++;
             UpdateLifecycleButtons();
             SetStatus("编辑内容尚未保存；保存后规则将回到草稿（禁用）。", isError: false);
         }
@@ -560,75 +570,70 @@ namespace DesktopOrganizer
             return true;
         }
 
-        private void Preview_Click(object sender, RoutedEventArgs e)
+        private async void Preview_Click(object sender, RoutedEventArgs e) =>
+            await ReviewRuleAsync(RulePreviewPurpose.ConfirmPreview);
+
+        private async void ExecuteOnce_Click(object sender, RoutedEventArgs e) =>
+            await ReviewRuleAsync(RulePreviewPurpose.ExecuteOnce);
+
+        internal async Task ReviewRuleAsync(RulePreviewPurpose purpose)
         {
             UserRuleSummary? rule = RequireSelection();
-            if (rule == null)
-            {
-                return;
-            }
-            if (!_mainWindow.TryBuildUserRulePreview(
-                    rule.Id,
-                    out UserRulePreviewView? preview,
-                    out string error) ||
+            if (rule == null || _closed || _reviewingRule || _editorDirty) return;
+            long revision = _editorRevision;
+            bool execute = purpose == RulePreviewPurpose.ExecuteOnce;
+
+            if (!_mainWindow.CanReviewUserRule(out string error) ||
+                !_mainWindow.TryBuildUserRulePreview(rule.Id, out var preview, out error) ||
                 preview == null)
             {
                 SetStatus(error, isError: true);
                 return;
             }
-
-            var window = new RulePreviewWindow(preview, RulePreviewPurpose.ConfirmPreview)
+            _reviewingRule = true;
+            try
             {
-                Owner = this
-            };
-            if (window.ShowDialog() != true)
-            {
-                SetStatus("已取消预览确认；规则仍为草稿且没有任何状态变化。", isError: false);
-                return;
+                if (_showPreview(preview, purpose) != true)
+                {
+                    SetStatus(execute ? "已取消执行。" : "已取消预览确认。", isError: false);
+                    return;
+                }
+                if (!StillReviewing(rule, revision, preview.Review.Definition)) return;
+                if (execute)
+                {
+                    SetStatus("正在核对计划中的项目…", isError: false);
+                    ExecuteOnceButton.IsEnabled = false;
+                    bool verified = await _mainWindow.VerifyReviewedRuleFilesAsync(preview);
+                    if (!StillReviewing(rule, revision, preview.Review.Definition)) return;
+                    if (!verified)
+                    {
+                        SetStatus("项目已变化或暂时无法读取，请刷新桌面后重新预览。本次没有修改。", isError: true);
+                        return;
+                    }
+                }
+                bool succeeded = execute
+                    ? _mainWindow.TryExecuteUserRuleOnce(rule.Id, preview, out error)
+                    : _mainWindow.ConfirmReviewedRule(preview, out error);
+                if (succeeded) RefreshList(rule.Id);
+                SetStatus(!succeeded ? error : execute
+                    ? "规则已按刚刚确认的当前预览执行一次；现在可以启用自动应用。"
+                    : "已确认逐项预览；现在可以再次生成预览并执行一次。", isError: !succeeded);
             }
-            if (!_mainWindow.ConfirmUserRulePreview(rule.Id, out error))
+            finally
             {
-                SetStatus(error, isError: true);
-                return;
+                _reviewingRule = false;
+                if (!_closed) UpdateLifecycleButtons();
             }
-            RefreshList(rule.Id);
-            SetStatus("已确认逐项预览；现在可以再次生成预览并执行一次。", isError: false);
         }
 
-        private void ExecuteOnce_Click(object sender, RoutedEventArgs e)
+        private bool StillReviewing(UserRuleSummary rule, long revision, UserRuleEditorData? definition)
         {
-            UserRuleSummary? rule = RequireSelection();
-            if (rule == null)
-            {
-                return;
-            }
-
-            // 执行前必须重新获取当前桌面快照的预览，绝不复用先前确认时的旧计划。
-            if (!_mainWindow.TryBuildUserRulePreview(
-                    rule.Id,
-                    out UserRulePreviewView? preview,
-                    out string error) ||
-                preview == null)
-            {
-                SetStatus(error, isError: true);
-                return;
-            }
-            var window = new RulePreviewWindow(preview, RulePreviewPurpose.ExecuteOnce)
-            {
-                Owner = this
-            };
-            if (window.ShowDialog() != true)
-            {
-                SetStatus("已取消执行；当前布局、标签和收件箱均未改变。", isError: false);
-                return;
-            }
-            if (!_mainWindow.TryExecuteUserRuleOnce(rule.Id, preview, out error))
-            {
-                SetStatus(error, isError: true);
-                return;
-            }
-            RefreshList(rule.Id);
-            SetStatus("规则已按刚刚确认的当前预览执行一次；现在可以启用自动应用。", isError: false);
+            if (_closed) return false;
+            if (ReferenceEquals(rule, Selected) && revision == _editorRevision &&
+                _mainWindow.TryGetUserRuleEditor(rule.Id, out var current) && current == definition)
+                return true;
+            SetStatus("所选规则或编辑内容已变化，请核对后重试。", isError: true);
+            return false;
         }
 
         private void Enable_Click(object sender, RoutedEventArgs e)
@@ -638,12 +643,15 @@ namespace DesktopOrganizer
             {
                 return;
             }
-            if (MessageBox.Show(
+            long revision = _editorRevision;
+            _mainWindow.TryGetUserRuleEditor(rule.Id, out var definition);
+            if (_showConfirmation(
                     this,
                     $"启用“{rule.Name}”的自动应用？\n\n之后命中的新桌面项目会自动更新虚拟分组、标签或收件箱；不会移动、重命名或删除真实文件。",
                     "启用自动应用",
                     MessageBoxButton.OKCancel,
-                    MessageBoxImage.Question) != MessageBoxResult.OK)
+                    MessageBoxImage.Question,
+                    MessageBoxResult.Cancel) != MessageBoxResult.OK || !StillReviewing(rule, revision, definition))
             {
                 return;
             }
@@ -696,13 +704,15 @@ namespace DesktopOrganizer
             {
                 return;
             }
+            long revision = _editorRevision;
+            _mainWindow.TryGetUserRuleEditor(rule.Id, out var definition);
             if (_showConfirmation(
                     this,
                     $"删除规则“{rule.Name}”？\n\n规则创建的已有标签和虚拟布局不会被自动删除，真实文件也不会改变。",
                     "删除规则",
                     MessageBoxButton.OKCancel,
                     MessageBoxImage.Warning,
-                    MessageBoxResult.Cancel) != MessageBoxResult.OK)
+                    MessageBoxResult.Cancel) != MessageBoxResult.OK || !StillReviewing(rule, revision, definition))
             {
                 return;
             }
