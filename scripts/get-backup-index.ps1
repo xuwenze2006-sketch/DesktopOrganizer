@@ -1,5 +1,5 @@
 [CmdletBinding()]
-param()
+param([switch]$Check)
 
 $ErrorActionPreference = 'Stop'
 $root = Split-Path -Parent $PSScriptRoot
@@ -32,10 +32,34 @@ function New-IndexEntry($category, $folder, $file, $version, $revision, $hasUser
     }
 }
 
-foreach ($area in Get-PlainEntries $artifacts) {
+if ($Check) {
+    $index = Join-Path $artifacts 'backup-index.csv'
+    foreach ($path in $root, $artifacts, $index) {
+        if ((Get-Item -LiteralPath $path -Force).Attributes -band [IO.FileAttributes]::ReparsePoint) {
+            throw "Refusing to traverse a link: $path"
+        }
+    }
+    $rows = @(Import-Csv -LiteralPath $index -Encoding UTF8)
+    if (-not $rows.Count) { throw 'Backup index is empty.' }
+    $fields = 'Kind', 'FolderCreatedUtc', 'FileModifiedUtc', 'Label', 'ProductVersion',
+              'ArchiveRevisionHint', 'HasUserData', 'HashFile', 'Bytes', 'SHA256'
+    foreach ($field in $fields) {
+        if ($rows[0].PSObject.Properties.Name -notcontains $field) { throw "Missing index column: $field" }
+    }
+    # CSV paths are untrusted lookup keys. Never open them or resolve them on disk.
+    $indexed = @{}
+    $duplicates = @{}
+    foreach ($row in $rows) {
+        if ([string]::IsNullOrWhiteSpace($row.HashFile)) { throw 'Empty HashFile in backup index.' }
+        if ($indexed.ContainsKey($row.HashFile)) { $duplicates[$row.HashFile] = $true }
+        else { $indexed[$row.HashFile] = $row }
+    }
+}
+
+$current = @(foreach ($area in Get-PlainEntries $artifacts) {
     if (-not $area.PSIsContainer -or $area.Name -notin 'backups', 'handoff', 'verification') { continue }
     foreach ($folder in Get-PlainEntries $area.FullName) {
-        if (-not $folder.PSIsContainer) { continue }
+        if (-not $folder.PSIsContainer -or $folder.Name -eq 'userdata') { continue }
         $entries = @(Get-PlainEntries $folder.FullName)
         if ($area.Name -eq 'backups') {
             $program = $entries | Where-Object { $_.PSIsContainer -and $_.Name -eq 'program' }
@@ -65,4 +89,30 @@ foreach ($area in Get-PlainEntries $artifacts) {
             }
         }
     }
+})
+
+if (-not $Check) { $current; return }
+
+$added = [Collections.Generic.List[string]]::new()
+$changed = foreach ($entry in $current) {
+    $previous = $indexed[$entry.HashFile]
+    if (-not $previous) { $added.Add($entry.HashFile); continue }
+    $indexed.Remove($entry.HashFile)
+    $differences = @(foreach ($field in $fields) {
+        if ([string]$previous.$field -cne [string]$entry.$field) { $field }
+    })
+    if ($differences.Count) {
+        [pscustomobject]@{ HashFile = $entry.HashFile; Fields = $differences }
+    }
+}
+$missing = @($indexed.psbase.Keys | Sort-Object)
+$repeated = @($duplicates.psbase.Keys | Sort-Object)
+[pscustomobject]@{
+    Matches = -not ($added.Count -or $missing.Count -or $changed -or $repeated.Count)
+    IndexedCount = $rows.Count
+    CurrentCount = $current.Count
+    Added = @($added | Sort-Object)
+    Missing = $missing
+    Changed = @($changed | Sort-Object HashFile)
+    Duplicates = $repeated
 }
