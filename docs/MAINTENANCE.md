@@ -174,9 +174,19 @@
 
 工作区只捕获指定视觉字段；标签、规则和收件箱属于根布局共享状态，桌宠配置也是全局状态。工作区切换不能描述为文件集合备份，也不会切换整套桌宠配置。
 
-### 规则与桌宠
+### 分类、规则与收件箱
 
 规则需要依次经过草稿、确认预览、成功执行一次、启用自动应用。手工执行一次前重新计算并比较已确认的计划；自动应用每次根据当前桌面构建计划。执行异常会恢复当前规则造成的布局变化；自动应用失败时停用该规则，不自动重试。首次完整扫描只给收件箱建立基线，可靠建议也必须尊重手工归组。
+
+| 现象 | 先查哪里 | 离线用例 |
+|---|---|---|
+| 文件刚改名就自动分类，手工组丢失项目 | `MainWindow.ClassificationReview.cs` 对比已接纳快照。内容不一致时先走普通刷新，随后复核分组、位置和收件箱决定。 | `AutoClassificationContinuityTests` |
+| 旧待办也被归类或文件任务结束后规则没有执行 | `MainWindow.DesktopAutomation.cs` 仅给新增项目自动接受资格。核对 `_retryDesktopAutomation`、最后一次释放和未变化快照的处理。 | `DesktopAutomationTests` |
+| 手工移入规则组后又被移走 | `ManualGroupMembership.Index` 汇总手工分组成员和各组中的明确指派，供规则和收件箱共同使用。 | `InboxQueueManagerTests`、`DesktopAutomationTests` |
+| 确认规则时项目已替换、改组或变更工作区 | `RuleManagerWindow.ReviewRuleAsync` 后台核验计划文件，再由 `MainWindow.RulePreview.cs` 核对计划、来源与目标。 | `RuleExecutionContinuityTests`、`RuleExecutionContinuityWindowTests` |
+| 收件箱旧行、目标变更或标签草稿冲突 | `MainWindow.InboxReview.cs` 对比展示副本与当前扫描缓存。批量处理跳过过期行，标签冲突时保留草稿。 | `InboxActionContinuityTests`、`InboxBatchSelectionTests` |
+
+### 桌宠
 
 个人桌宠素材库位于 `%AppData%\DesktopOrganizer\PetLibrary`。导入通过 STA 队列进行复制与解码验证，暂存完整后提交目录和索引，索引成功落盘后发布不可变快照。失败只回收本次自有副本，保留导入源文件。测试必须使用隔离素材库。
 
@@ -221,6 +231,7 @@
 ```powershell
 $filters = @{
     Workspace = 'FullyQualifiedName~WorkspaceTransitionTests|FullyQualifiedName~WorkspaceSwitchConfirmationTests|FullyQualifiedName~WorkspaceLayoutManagerTests|FullyQualifiedName~WorkspaceNamingFlow|FullyQualifiedName~SmartLayoutContinuityTests|FullyQualifiedName~SmartLayoutUndoTests|FullyQualifiedName~PhysicalFolderDropTests|FullyQualifiedName~DesktopPathRefreshTests'
+    Organization = 'FullyQualifiedName~DesktopAutomationTests|FullyQualifiedName~Rule|FullyQualifiedName~AutoClassif|FullyQualifiedName~AutoCategory|FullyQualifiedName~Inbox|FullyQualifiedName~DesktopIdentityContinuityTests|FullyQualifiedName~DesktopPathRefreshTests'
     Portals = 'FullyQualifiedName~FolderPortal'
     Drag = 'FullyQualifiedName~PhysicalFolderDropTests|FullyQualifiedName~RecycleBinDrop|FullyQualifiedName~FolderPortalDrag|FullyQualifiedName~GroupCardGesture|FullyQualifiedName~SmartLayoutUndo|FullyQualifiedName~PushPreview|FullyQualifiedName~LightDesktop|FullyQualifiedName~StaleInteraction|FullyQualifiedName~DesktopKeyboard'
     FileOperations = 'FullyQualifiedName~PhysicalFolderDropTests|FullyQualifiedName~FileOperation|FullyQualifiedName~DesktopIdentity|FullyQualifiedName~DesktopItemRename|FullyQualifiedName~RestoreLayoutAfterUndo|FullyQualifiedName~OperationCenterWindowTests|FullyQualifiedName~FileMoveUndo|FullyQualifiedName~DesktopKeyboardCommand|FullyQualifiedName~ControlPanelUiContract|FullyQualifiedName~RecycleBin|FullyQualifiedName~DesktopFileClipboard|FullyQualifiedName~DesktopRename|FullyQualifiedName~IconBatchAction|FullyQualifiedName~WorkspaceNamingFlow|FullyQualifiedName~DesktopPathRefreshTests|FullyQualifiedName~GroupContextMenuTests|FullyQualifiedName~DesktopRefreshDebouncerTests|FullyQualifiedName~SafeModeTests|FullyQualifiedName~DesktopRefreshStagePerformanceTests|FullyQualifiedName~DesktopFileCopy|FullyQualifiedName~FilePaste|FullyQualifiedName~IconMenuKeyboardFocus'
