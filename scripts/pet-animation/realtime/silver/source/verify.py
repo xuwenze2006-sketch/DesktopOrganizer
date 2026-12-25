@@ -78,8 +78,10 @@ def check_pose(doc, data):
             y = np.frombuffer(data, "<f4", 3*acc["count"], offset).reshape(-1,3)[:,1]
             assert np.all(weights[y < y.min()+.058,1] == 255)
         elif mesh["name"] == "Skirt folds":
-            assert np.all(bone[:,:2] == [names.index("hips"),names.index("Hem")])
+            assert np.all(bone == [names.index(k) for k in ("hips","Hem","leftUpperLeg","rightUpperLeg")])
             assert weights[:,1].max() == 255 and weights[:,1].min() == 0
+            assert np.all(weights[:,2:].max(axis=0) > 145)
+            assert np.any((weights[:,2:] > 0).all(axis=1))
         elif mesh["name"].startswith(("Back fall","Sidelock")) or mesh["name"] in FRINGE | {
                 "Crown tuft","Cheek curl","Temple","Framing lock","Flyaway","Silk wisp"}:
             assert np.all(bone[:,0] == head)
@@ -188,11 +190,7 @@ def check_outfit(parts, read):
         sole = surface(part+" shoe")[0]
         contact = sole[sole[:,1] < 1e-5]
         assert abs(sole[:,1].min()) < 1e-6 and len(contact)
-        if sign > 0:
-            assert np.ptp(contact[:,2]) > .09 and np.ptp(contact[:,0]) > .05
-        else:
-            assert contact[:,2].min() > sole[:,2].max()-.01
-            assert sole[sole[:,2].argmin(),1] > .065  # lifted heel
+        assert np.ptp(contact[:,2]) > .09 and np.ptp(contact[:,0]) > .05
         # The instep strap crosses above the front opening, even when tilted.
         vamp = surface(part+" vamp")[0]
         assert height(part+" strap")[1] > vamp[vamp[:,2] > vamp[:,2].max()-.04,1].max()+.012
@@ -204,6 +202,12 @@ def check_outfit(parts, read):
         assert .443 < tip/crown < .467 and abs(shoulders-shoulder) < .04
         assert height(part+" tights")[1] > skirt
         shin = surface(part+" tights")[0]
+        rings = shin[:60*48].reshape(60,48,3)
+        width = np.ptp(rings[:,:,0],axis=1)
+        ankle,calf,knee,lower_thigh = width[[16,28,40,50]]
+        assert .055 < ankle < .060 and .083 < knee < .091
+        assert .102 < calf < .111 and .107 < lower_thigh < .116
+        assert .114 < np.ptp(rings[28,:,2]) < .125
         thigh = shin[(shin[:,1] > skirt+.01) & (shin[:,1] < hem)]
         assert thigh[:,2].max() < .084 and thigh[:,2].min() > -.08
         for piece in ("Bow loop ", "Ribbon "):

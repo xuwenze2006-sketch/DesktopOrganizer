@@ -164,9 +164,9 @@ aside button[aria-pressed=true]:not([data-bg]) { border-color: #eac3bc; color: #
 .sample { border-radius: 14px; background: var(--backdrop); margin-top: 14px; display: grid; place-items: center; padding: clamp(0px, 1.5vh, 20px); }
 #proof { width: 168px; height: 168px; }
 
-@media (min-width: 801px) and (max-width: 1050px), (max-width: 650px) {
+@media (min-width: 801px) and (max-width: 1090px), (max-width: 690px) {
   .frame svg { display: none; }
-  .frame button { padding-inline: 7px; }
+  .frame button { padding-inline: 5px; }
 }
 @media (max-height: 760px) and (min-width: 801px) {
   body { padding-bottom: 14px; }
@@ -202,7 +202,7 @@ aside button[aria-pressed=true]:not([data-bg]) { border-color: #eac3bc; color: #
   aside .proof { padding-top: 17px; border-top: 1px solid var(--hairline); }
   .expressions, .lights { margin-top: 10px; }
 }
-@media (max-width: 470px) {
+@media (max-width: 500px) {
   .frame { width: 100%; }
   .frame button { flex: 1; padding-inline: 0; }
   .zoom { position: absolute; bottom: 63px; right: 12px; }

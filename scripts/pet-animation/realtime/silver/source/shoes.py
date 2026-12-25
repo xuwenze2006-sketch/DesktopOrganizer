@@ -24,48 +24,22 @@ def _sock(y):
 
 def _sole_profile(c, z):
     arch = 7.3*np.clip((z+2)/8,0,1)*np.clip((56-z)/31,0,1)
-    rise = 2.4*np.clip((c-.4)/.6,0,1)**4 + arch
+    # Keep the lower edge flat. The bevel above it rolls away from the ground.
     rim = 13.4+7.4*np.minimum(c,0)**2+1.8*np.maximum(c,0)**8+1.7*arch/7
-    return rise,rim
+    return arch,rim
 
 
 _SOLE = np.array([(0,.914),(.06,.966),(.15,.988),(.34,1),(.78,1),
                   (.84,.998),(.9,.996),(.93,.984),(.96,.972),(1,.958)])
 
 
-def _pitch(sign):
-    return 0 if sign>0 else .55
-
-
 def _turn(sign):
-    return -.23 if sign>0 else .15
-
-
-def _toe_profile(sign):
-    # Roll the free foot onto its toe. Compute the joint height from the
-    # actual sole, including the rounded edge, so it just meets the floor.
-    angle = _pitch(sign)
-    _,z = _last(0)
-    rise, rim = _sole_profile(1, z)
-    t,scale = _SOLE.T
-    y = rise*(1-t)+rim*t
-    forward = 46+(z-46)*scale
-    i = np.argmax((78-y)*np.cos(angle)+forward*np.sin(angle))
-    return .001*(78-y[i]), .001*forward[i]
-
-
-def ankle_height(sign):
-    if sign>0:
-        return .078
-    h, z = _toe_profile(sign)
-    return h*np.cos(_pitch(sign))+z*np.sin(_pitch(sign))
+    return .07 if sign>0 else -.11
 
 
 def toe_contact(sign, ankle):
-    # The supporting sole lies flat. On the other shoe the pivot is the
-    # lowest sampled vertex of the curved toe, not the end of the last.
-    h, z = _toe_profile(sign)
-    reach = .085 if sign>0 else z*np.cos(_pitch(sign))-h*np.sin(_pitch(sign))
+    # Pivot at the front of the flat tread, below the rounded bevel.
+    reach = .001*(46+87*_SOLE[0,1])
     return ankle[0]+reach*np.sin(_turn(sign)), 0, ankle[2]+reach*np.cos(_turn(sign))
 
 
@@ -73,18 +47,16 @@ def leg(add, side, sign, bones):
     ankle, knee, thigh = (np.array(bones[side+b])*1000 for b in ('Foot','LowerLeg','UpperLeg'))
     turn = _turn(sign)
     ct,st = np.cos(turn),np.sin(turn)
-    cp,sp = np.cos(_pitch(sign)),np.sin(_pitch(sign))
 
     def world(x,y,z):
-        forward = cp*z+sp*(y-78)
-        return ankle + xyz(ct*x+st*forward, cp*(y-78)-sp*z, ct*forward-st*x)
+        return ankle + xyz(ct*x+st*z, y-78, ct*z-st*x)
 
     a = np.arange(48)[None,:]*np.pi/24
     s,c = np.sin(a),np.cos(a)
     h = np.array([29,37,44,48,52,56,60,64,67,70,74,78,82,86,91,99,108,125])[:,None]
     w,cz,d = _sock(h)
     foot = world(w*s,h,cz+d*c)
-    # Blend the tilted opening of the shoe into the shin. Above the instep
+    # Blend the turned opening of the shoe into the shin. Above the instep
     # the stocking sections become horizontal in the plane of the calf.
     start = np.maximum(0,(h-78)/(knee[1]-ankle[1]))
     center = ankle+(knee-ankle)*start
@@ -99,20 +71,32 @@ def leg(add, side, sign, bones):
 
     # Carry the stocking over the calf and the knee in one continuous surface.
     controls = []
-    for t,r in ((.19,30),(.37,34),(.56,42),(.66,44),(.77,43),(.89,39.5),(.96,39.4),(1,40)):
+    # Section radii from the Blender polish, in mm. Keep the boot opening
+    # and joint centres fixed while rounding the calf into the knee.
+    for t,r in ((.19,32),(.37,39),(.56,48),(.66,51.5),(.77,50),(.89,44.5),(.96,43),(1,43.5)):
         x,y,z = ankle+(knee-ankle)*t
-        controls.append((x+sign*7*bell((t-.69)/.205),y,z-14*np.sin(np.pi*t)-3*bell((1-t)/.095),r))
-    for t,r in ((.06,41),(.14,43),(.24,48),(.35,53),(.48,56),(.75,60)):
+        controls.append((x+sign*5*bell((t-.69)/.205),y,
+                         z-14*np.sin(np.pi*t)-4.6*bell((1-t)/.095),r))
+    # Tuck the hidden end ring in under the fitted yoke of the skirt.
+    for t,r in ((.06,45.5),(.14,49.5),(.24,55),(.35,59),(.48,60.8),(.75,59.5)):
         x,y,z = (1-t)*knee+t*thigh
-        controls.append((x,y,z-5*bell(t/.11),r))
+        controls.append((x,y,z-6.4*bell(t/.11),r))
     x,y,z,r = np.moveaxis(spline(controls,np.linspace(0,1,42)[:,None]),-1,0)
-    # Keep the patella round where the free leg bends forward.
-    knee_band = bell((y-knee[1])/37)
-    muscle = bell((y-(ankle[1]+.68*(knee[1]-ankle[1])))/73)
-    points = xyz(x+(r+1.6*muscle)*s,y,z+(r*1.055+3.6*knee_band+4.2*muscle)*c)
+    # The medial calf reaches lower, with most of its depth behind the
+    # shin. The soft inner thigh tapers into a separate kneecap.
+    height = y-knee[1]
+    calf = bell((height+.332*(knee[1]-ankle[1])-sign*10*s)/80)
+    knee_band = bell(height/37)
+    inside = bell((height-45)/37)*np.maximum(-sign*s,0)**2
+    width = r+1.7*calf+2.1*inside
+    depth = r*1.055+3.6*knee_band+5.8*calf
+    points = xyz(x+width*s,y,z-4.1*calf+depth*c)
     color = tint(y,(140,[255,247,245]),(300,[255,247,244]),(375,[252,238,236]),
                  (466,[255,247,243]),(534,[235,212,212]),(582,[182,152,156]),(680,[146,113,120]))
-    rgb = mix(color,[213,182,183],.21*(1-c)+.09*s*s)
+    shade = .20*(1-c)+.12*s*s+.08*inside
+    shade += .17*bell((height+23)/14)*np.maximum(c,0)**3
+    shade += .20*bell((height+6)/24)*np.maximum(-c,0)**3
+    rgb = mix(color,[213,182,183],shade)
     shell(add,side+' tights',side+'UpperLeg',np.vstack([foot,points]),np.vstack([sock,rgb]))
     _leather(add,side,world)
     _strap(add,side,sign,world)

@@ -33,7 +33,8 @@ bones.head.quaternion.identity();
 bones.neck.quaternion.identity();
 sample();
 motion.play("wave");
-for (let i=0;i<fps*10;i++) {
+// Include both directions of the idle transfer and the heel settling back.
+for (let i=0;i<fps*22;i++) {
   if (i===3*fps) motion.play("listen");
   motion.advance(i===0 ? 0 : 1/fps);
   sample();

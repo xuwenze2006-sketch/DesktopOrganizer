@@ -17,6 +17,7 @@
     face:  {span: .534, y: 1.31, detailY: 1.319},
     skirt: {span: .50, y: .703, width: .55},
     hands: {span: .195},
+    legs:  {span: .845, y: .374, width: .55},
     shoes: {span: .31, y: .104, width: .37}
   };
   const views = {front: 0, angle: 45, left: 90, right: -90, back: 180};
@@ -368,7 +369,7 @@
       if (frame === "hands") {
         vrm.humanoid.getRawBoneNode(hand + "Hand").localToWorld(target.set(0, -.054, 0));
       } else if (frame === "shoes") {
-        target.set(-.071, focus.y, .00).applyQuaternion(vrm.scene.quaternion);
+        target.set(-.04, focus.y, .03).applyQuaternion(vrm.scene.quaternion);
       } else {
         target.set(0, T.MathUtils.lerp(focus.detailY ?? focus.y, focus.y, Math.min(1, span / focus.span)), 0);
       }

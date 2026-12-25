@@ -81,24 +81,30 @@
     const up = new T.Vector3(0,1,0);
     const across = new T.Vector3(free.toe.z,0,-free.toe.x).normalize();
     const span = new T.Vector3(), knee = new T.Vector3(), ankle = new T.Vector3();
-    const roll = new T.Quaternion(), shoe = new T.Quaternion(), calf = new T.Quaternion();
-    return (transfer, sink, forward, heel, turn) => {
-      hips.rotation.set(0,-1.12*transfer,.88*transfer,"YXZ");
+    const inverse = new T.Quaternion(), shoe = new T.Quaternion(), calf = new T.Quaternion();
+    // Height limit for a given bend. Radius is the knee's distance
+    // from the line between the hip and the planted ankle.
+    function height(leg, radius) {
+      const length = Math.sqrt(leg.a-radius**2)+Math.sqrt(leg.b-radius**2);
+      span.copy(leg.thigh.position).applyQuaternion(hips.quaternion).add(hips.position).sub(leg.ankle);
+      return Math.sqrt(length*length-span.x*span.x-span.z*span.z)-span.y;
+    }
+    return (shift, tilt, sink, forward, heel, swing) => {
+      hips.rotation.set(0,-.76*shift,tilt,"YXZ");
+      inverse.copy(hips.quaternion).invert();
       hips.position.copy(origin);
-      hips.position.x -= .76*transfer;
+      hips.position.x -= shift;
       hips.position.z += forward;
-      // Specify the distance of the knee from the hip–ankle line instead
-      // of lowering the root by a fixed amount near full extension.
-      const r = support.radius+sink;
-      const length = Math.sqrt(support.a-r*r)+Math.sqrt(support.b-r*r);
-      span.copy(support.thigh.position).applyQuaternion(hips.quaternion).add(hips.position).sub(support.ankle);
-      hips.position.y += Math.sqrt(length*length-span.x*span.x-span.z*span.z)-span.y;
+      // Limit reach before either knee locks. Blend the two height
+      // limits over the last 3 mm to avoid a snap during handover.
+      const l = height(support,support.radius+sink), r = height(free,.019);
+      hips.position.y += Math.min(l,r)-Math.max(0,.003-Math.abs(l-r))**2/.012;
       for (const leg of legs) {
         const {thigh,shin,foot,upper,lower,toe,pole,a,b} = leg;
         ankle.copy(leg.ankle);
         shoe.identity();
         if (leg === free) {
-          shoe.setFromAxisAngle(up,turn).multiply(roll.setFromAxisAngle(across,heel));
+          shoe.setFromAxisAngle(across,heel);
           ankle.add(toe).sub(span.copy(toe).applyQuaternion(shoe));
         }
         span.copy(thigh.position).applyQuaternion(hips.quaternion).add(hips.position);
@@ -106,14 +112,14 @@
         const d = span.length(), h = (d*d+a-b)/(2*d);
         span.divideScalar(d);
         knee.copy(pole);
-        // Turn the kneecap with the free toe, and guide the loaded knee
-        // forward rather than letting it collapse towards the other leg.
-        knee.applyAxisAngle(up,leg === free ? turn*1.85 : 13*sink);
+        // Guide the knee independently of the shoe. Even with the heel
+        // lifted the toe stays planted and does not swivel on the ground.
+        knee.applyAxisAngle(up,leg === free ? swing : 7*sink);
         knee.projectOnPlane(span).setLength(Math.sqrt(Math.max(0,a-h*h))).addScaledVector(span,h);
         calf.setFromUnitVectors(lower,span.multiplyScalar(d).sub(knee).normalize());
         thigh.quaternion.setFromUnitVectors(upper,knee.normalize());
         shin.quaternion.copy(thigh.quaternion).invert().multiply(calf);
-        thigh.quaternion.premultiply(roll.copy(hips.quaternion).invert());
+        thigh.quaternion.premultiply(inverse);
         foot.quaternion.copy(calf).invert().multiply(shoe);
       }
     };
@@ -334,9 +340,9 @@
       const right = rest*arc(beat,5.08,6.27,7.09,8.78);
       const left = rest*arc(beat,14.65,16.66,17.48,19.14);
       spine.rotation.set(.011*breath+.051*lean+.005*shoulderY, .113*study-.017*greet+.015*shoulderX,
-        .023*balance+.006*greet-.68*transfer, "YXZ");
+        .023*balance+.006*greet+1.42*weight(time-.12), "YXZ");
       chest.rotation.set(-.019*breath+.028*lean+.009*shoulderY, .173*study+.023*balance-.044*greet+.021*shoulderX,
-        -.012*balance-.04*greet+.27*transfer, "YXZ");
+        -.012*balance-.04*greet+.69*weight(time-.21), "YXZ");
       neck.rotation.set(-.025*study+.35*nod+.051*followY, -.016-.112*study-.048*lean+.07*neckX,
         .019+.047*study+.036*tip+.053*lean, "YXZ");
       head.rotation.set(-.015-.002*study+.65*nod-.063*lean-.056*greet+.017*breath+.096*followY,
@@ -351,10 +357,14 @@
       const rock = arc(beat,14.72,16.25,18.05,20.39);
       const reset = arc(beat,25.18,26.48,27.05,28.88);
       const dip = .017*(greet-settle)**2+.011*(1-greet)*settle;
-      const sink = .027*lean+.005*greet+dip+rest*(.026*load+.009*rock+.018*reset);
-      stance(transfer, sink, .010*lean-.004*greet+rest*(.006*load-.004*rock),
-        .157*settle+.025*lean+rest*(.042*load+.152*rock+.076*reset),
-        -.185*settle-.031*lean-rest*(.052*load+.209*rock+.124*reset));
+      // On the first shift both heels settle and the left knee softens.
+      // Later the weight returns to the left before the right heel rises.
+      const shift = transfer+rest*(.026*load+.012*reset);
+      const hipTilt = -.94*transfer-rest*(.052*load+.026*reset);
+      const sink = .029*lean+.005*greet+dip+rest*(.033*load+.007*rock+.022*reset);
+      const heel = .148*settle+rest*(.128*rock+.038*reset);
+      stance(shift, hipTilt, sink, .010*lean-.004*greet+rest*(.003*load-.004*rock),
+        heel, -.47*settle-.065*lean-rest*(.08*load+.42*rock+.14*reset));
       const fraction = step ? 0 : Math.max(0,time*physicsHz-tick);
       secondary.draw(fraction);
       const lift = cues.lift.read(time), bend = cues.bend.read(time);

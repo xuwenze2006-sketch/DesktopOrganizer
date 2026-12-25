@@ -120,8 +120,16 @@ def skirt(add):
     d = 72+36*v-7*v*v + ease*(22+6*v)
     x = 7-2*v+(w+r)*s
     z = 1+11*v+(d+r)*c-ease*(5+5*bell((h-139)/98))
+    # Round the back of the hip without widening the waistband or hem.
+    z -= 11*bell((h-159)/67)*np.maximum(-c,0)**2
     # Let the front pleats drape over the slightly advanced knee.
     z += 7*bell((x+53)/62)*bell((h-104)/106)*np.maximum(c,0)
+    # Ease out the side seams over the upper thigh as well as the hem.
+    # A moving pleat must fit even when cloth simulation is disabled.
+    room = 1-_ramp(h,144,216)
+    ease_out = room*bell((h-141)/54)
+    x += s*(6*room+5*ease_out)
+    z += np.maximum(c,0)*(9*room+5*ease_out)
     shade = .19*bell((h-262-2*s)/17)+.10*bell((h-281)/31)
     shade += .075*s**2+.048*bell((h-145)/90)*s**10
     light = .058*bell((h-95)/112)*c**2
@@ -318,7 +326,9 @@ def sweater(add):
         panel = _ramp(y,.924,1.085)*(1-_ramp(y,1.095,1.208))
         front = _ramp(z,0,.067)
         back = _ramp(-z,0,.065)
-        z += panel*(.023*front-.014*back)
+        shoulders = bell((y-1.124)/.053)*(1-_ramp(y,1.156,1.202))
+        z += panel*(.026*front-.017*back) + shoulders*(.004*front-.010*back)
+        z -= .004*bell((y-.966)/.051)*front
         x *= 1+.052*panel-.028*bell((y-.984)/.048)
         add(name, xyz(x,y,z), *args, **kwargs)
 

@@ -206,8 +206,16 @@ class Avatar:
             weights[:,0] = 255-weights[:,1]-weights[:,2]
         elif name == "Skirt folds":
             joints[:,1] = self.joints["Hem"]
-            weights[:,0] = _fade(v[:,1],.59,.814)
-            weights[:,1] = 255-weights[:,0]
+            # The forward panels ride over the thighs. Blend continuously
+            # across the centre so the returns move with the pleat faces.
+            joints[:,2] = self.joints["leftUpperLeg"]
+            joints[:,3] = self.joints["rightUpperLeg"]
+            drape = 255-_fade(v[:,1],.59,.814)
+            follow = np.rint(.74*drape*_fade(v[:,2],-.085,.063)/255)
+            weights[:,2] = np.rint(follow*_fade(v[:,0],-.064,.104)/255)
+            weights[:,3] = follow-weights[:,2]
+            weights[:,1] = drape-follow
+            weights[:,0] = 255-drape
         elif bone == "head" and uv is not None and (lock := hair.bundle(name, v)):
             if lock.startswith(("Hair_Back","Hair_Front")):
                 joints[:,1] = self.joints["chest"]

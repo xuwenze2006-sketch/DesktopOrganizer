@@ -139,7 +139,8 @@ def main():
             mesh.color_attributes.active_color = data
     scene.render.fps = clip["fps"]
     scene.frame_start, scene.frame_end = 1, len(clip["frames"])-1
-    for i, name in [(0,"Tripo 对齐"), (1,"挥手"), (91,"倾听"), (211,"换重心")]:
+    for i, name in [(0,"Tripo 对齐"), (1,"挥手"), (91,"倾听"), (211,"右脚承重"),
+                    (307,"双脚站稳"), (424,"重心回左"), (491,"右脚提踵"), (615,"落跟")]:
         scene.timeline_markers.new(name, frame=i)
     animate(arm, meshes, clip["frames"])
     scene.frame_set(0)

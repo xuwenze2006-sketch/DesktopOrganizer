@@ -150,7 +150,9 @@
         n.sub(tmp); edge.sub(tmp);
         const t = clamp(n.dot(edge)/edge.lengthSq(),0,1);
         n.addScaledVector(edge,-t);
-        const slack = .16*n.length();
+        // The front returns also compress as they follow the knees.
+        // Reserve part of their gap for that motion after skinning.
+        const slack = (.16-.012*clamp(base.getZ(x)/.095,0,1))*n.length();
         n.normalize();
         const rate = taper[row]*(n.dot(shape[a-3])-
           n.dot(tmp.lerpVectors(shape[b-3],shape[b-2],t)));
@@ -471,7 +473,7 @@
             axis.lerpVectors(leg.knee,leg.hip,t).sub(p.goal);
             axis.y = 0;
             const distance = axis.length();
-            const radius = .044+Math.min(.020,t*.043);
+            const radius = Math.min(.066,.047+t*.050,.057+t*.026);
             const gap = distance-radius-padding;
             if (distance > 0 && gap < reach) {
               axis.divideScalar(distance);

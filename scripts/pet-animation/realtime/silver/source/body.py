@@ -3,7 +3,7 @@ import numpy as np
 
 from hands import hand
 from sculpt import CHIN, HEAD_SCALE, xyz
-from shoes import ankle_height, leg, toe_contact
+from shoes import leg, toe_contact
 from uniform import folds, skirt, sleeve, sweater
 
 
@@ -27,14 +27,14 @@ BONES = {
     "neck": (0, 1.196, 0), "head": (0, CHIN+.030*HEAD_SCALE, 0),
 }
 for side, s in (("left", 1), ("right", -1)):
-    # Weight over the left foot, right knee forward and right heel lifted.
+    # Left leg bears most of the weight. Set the relaxed foot half a step back.
     BONES.update({
         side + "UpperArm": (.105*s, 1.157, 0),
         side + "LowerArm": (.14*s, .984, -.013 if s>0 else -.007),
         side + "Hand": (.178 if s>0 else -.181, .793-.016*s, .034 if s>0 else .060),
         side + "UpperLeg": (.009+.07*s, .792, 0),
-        side + "LowerLeg": (.054, .481, .015) if s>0 else (-.042, .477, .04),
-        side + "Foot": (.009 if s>0 else -.158, ankle_height(s), .009 if s>0 else -.128),
+        side + "LowerLeg": (.067, .481, .023) if s>0 else (-.077, .479, .026),
+        side + "Foot": (.049, .078, .012) if s>0 else (-.125, .078, -.042),
     })
     BONES[side+"Toes"] = toe_contact(s,BONES[side+"Foot"])
 

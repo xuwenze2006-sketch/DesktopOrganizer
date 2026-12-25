@@ -125,7 +125,7 @@ function checkLongIdle() {
     check();
     checkWeights(values);
   }
-  assert(left < -.01 && right > .009 && right-left < .035);
+  assert(left < -.040 && right > .013 && right-left < .074);
 }
 
 // Measure opposite target steps in parallel to remove the independent
@@ -271,6 +271,8 @@ function checkLegs() {
   const knee = point(bones.rightLowerLeg), support = point(bones.leftLowerLeg);
   let heelLow=Infinity, heelHigh=-Infinity, gap=Infinity;
   let wave=0, listen=0, idle=0;
+  const centre = point(bones.hips).x;
+  let planted=0, raised=0;
   for (let frame=0;frame<60*41;frame++) {
     if (frame===0) motion.play("wave");
     if (frame===240) motion.play("listen");
@@ -285,6 +287,16 @@ function checkLegs() {
     const heel=shoe.getVertexPosition(3*72+36,p).y;
     heelLow=Math.min(heelLow,heel);
     heelHigh=Math.max(heelHigh,heel);
+    const shift = point(bones.hips).x-centre;
+    if (frame>480 && shift<-.04) {
+      // The right heel must land before that leg accepts the weight.
+      assert(Math.abs(heel)<1e-6 && point(bones.leftLowerLeg).z-support.z>.020);
+      planted++;
+    }
+    if (frame>480 && shift>.014 && heel>.015) {
+      assert(point(bones.rightLowerLeg).z-knee.z>.025);
+      raised++;
+    }
     for (let row=34;row<60;row++) {
       let l=Infinity, r=-Infinity;
       for (let i=row*48;i<(row+1)*48;i++) {
@@ -298,7 +310,9 @@ function checkLegs() {
     else if (frame<480) listen=Math.max(listen,point(bones.leftLowerLeg).z-support.z);
     else idle=Math.max(idle,outward);
   }
-  assert(gap>.001,"Knee clearance: "+gap);
+  assert(planted>15 && raised>15,"Both legs should carry the weight in turn");
+  assert(gap>.010,"Knee clearance: "+gap);
+  assert(Math.abs(heelLow)<1e-6 && heelHigh<.030,"Heel must settle between lifts");
   assert(heelHigh-heelLow>.015 && wave>.015 && listen>.024 && idle>.010,
     "Leg travel (heel, wave, listen, idle): "+[heelHigh-heelLow,wave,listen,idle]);
 }

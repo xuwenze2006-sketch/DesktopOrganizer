@@ -17,7 +17,7 @@
     const morph = g.morphAttributes.position.map(a => a.array);
     const matrices = [], palette = new Map(), bones = new Map();
     const index = new Uint16Array(count);
-    // Each vertex in this uniform has at most two nonzero skin weights.
+    // A front pleat can blend the hips, hem and both thighs.
     // Cache each distinct blend once, including its translation.
     for (let i=0; i<count; i++) {
       const weights = [];

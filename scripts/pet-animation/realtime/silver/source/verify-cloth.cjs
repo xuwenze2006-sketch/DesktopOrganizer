@@ -124,7 +124,7 @@ for (let i=0; i<540; i++) {
     if (t>.75) continue;
     const x = pt.x-b.x-(a.x-b.x)*t, z = pt.z-b.z-(a.z-b.z)*t;
     // Approximate the stocking profile in shoes.py with a tapered ellipse.
-    const radius = Math.min(.060,.038+.047*t,.049+.0147*t);
+    const radius = Math.min(.062,.043+.050*t,.053+.018*t);
     closest = Math.min(closest,Math.hypot(x,z/1.055)-radius);
   }
 }
