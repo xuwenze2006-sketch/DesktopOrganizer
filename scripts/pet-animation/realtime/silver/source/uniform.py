@@ -69,7 +69,7 @@ def folds(name, vertices, bones):
     if name == "Skirt folds":
         # Move both sides of each tucked pleat together. The inside return
         # and the outer rim share a continuous field, fixed at the waist.
-        a = np.arctan2((x-12)/170,(z-11)/100)
+        a = np.arctan2((x-12)/170,(z-5)/124)
         s,c = np.sin(a),np.cos(a)
         slack = (1-_ramp(y,539,829))**1.35
         bias = np.sin(2*a+.36)+.37*np.sin(5*a-.57)
@@ -113,10 +113,13 @@ def skirt(add):
     drape = 11*s*s-4.8*s+1.3*np.sin(3*a-.4)+.6*np.cos(5*a)
     y = 548+1.145*h+v*(drape+rise)+2*s*(1-v)
     r = (.55+.45*v)*depth-inset+1.45*v*np.cos(3*a+.4)
-    w = 115+68*v-9*v*v
-    d = 72+36*v-7*v*v
+    # Carry the pleats over the hips, then let them fall away from
+    # the knees. Keep the top rings unchanged under the turned band.
+    ease = 1-_ramp(h,92,244)
+    w = 115+68*v-9*v*v + ease*(8+4*bell((h-144)/78))
+    d = 72+36*v-7*v*v + ease*(22+6*v)
     x = 7-2*v+(w+r)*s
-    z = 1+11*v+(d+r)*c
+    z = 1+11*v+(d+r)*c-ease*(5+5*bell((h-139)/98))
     # Let the front pleats drape over the slightly advanced knee.
     z += 7*bell((x+53)/62)*bell((h-104)/106)*np.maximum(c,0)
     shade = .19*bell((h-262-2*s)/17)+.10*bell((h-281)/31)
@@ -306,8 +309,18 @@ def sweater(add):
             # Follow the slope of the chest. The back of the knot must
             # touch the knit even though the loops stand proud of it.
             z += .008-.028*np.clip((y-.94)/.08,0,1)
-        add(name, xyz(x*(.89-.12*neck), .850+1.096*(y-.763),
-                      z*(.87-.07*neck)), *args, **kwargs)
+        x = x*(.89-.12*neck)
+        y = .850+1.096*(y-.763)
+        z = z*(.87-.07*neck)
+        # The front falls from the rib cage, the back curves over the
+        # shoulder blades. Apply the same offsets to the sailor flap,
+        # knot and tails so the trims stay seated on the sweater.
+        panel = _ramp(y,.924,1.085)*(1-_ramp(y,1.095,1.208))
+        front = _ramp(z,0,.067)
+        back = _ramp(-z,0,.065)
+        z += panel*(.023*front-.014*back)
+        x *= 1+.052*panel-.028*bell((y-.984)/.048)
+        add(name, xyz(x,y,z), *args, **kwargs)
 
     _knit(fitted,'Knit pullover','chest',[
         (763,7,1,131,90),(765,7,1,140,96),(770,7,1,141,96),

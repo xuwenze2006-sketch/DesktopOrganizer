@@ -30,6 +30,7 @@ function trace(rate, interrupt) {
     checkWeights(values);
     if (i === rate) assert(values.openHand > .97 && tip.y > 1.24 && tip.x < -.1);
     if (i % (rate/6) === 0) path.push(tip, point(bones.head), point(bones.leftHand), point(bones.hips),
+      point(bones.leftLowerLeg),point(bones.rightLowerLeg),point(bones.rightFoot),
       point(bones.Hair_Back3_Tip,-.16),point(bones.Hair_Tuft,.05),point(bones.Hem,-.2));
   }
   assert.equal(motion.action, "");
@@ -55,16 +56,12 @@ function checkWeights(values) {
 }
 
 function checkFeet(bones) {
-  const anchors = [bones.leftFoot,bones.rightFoot].map(foot => ({
-    foot, ankle: point(foot), toe: foot.localToWorld(new T.Vector3(.032,-.074,.145)),
-    rotation: foot.getWorldQuaternion(new T.Quaternion())
-  }));
+  const foot = bones.leftFoot, ankle = point(foot), toe = point(bones.rightToes);
+  const rotation = foot.getWorldQuaternion(new T.Quaternion());
   return () => {
-    for (const {foot, ankle, toe, rotation} of anchors) {
-      assert(point(foot).distanceTo(ankle) < 1e-8);
-      assert(foot.localToWorld(new T.Vector3(.032,-.074,.145)).distanceTo(toe) < 1e-8);
-      assert(foot.getWorldQuaternion(new T.Quaternion()).angleTo(rotation) < 1e-7);
-    }
+    assert(point(foot).distanceTo(ankle) < 1e-8);
+    assert(foot.getWorldQuaternion(new T.Quaternion()).angleTo(rotation) < 1e-7);
+    assert(point(bones.rightToes).distanceTo(toe) < 1e-8);
   };
 }
 
@@ -263,6 +260,50 @@ function checkSettling() {
   }
 }
 
+// Check the skinned stockings and sole as well as the IK targets. A knee
+// can move correctly while its stocking is still bound to the ankle.
+function checkLegs() {
+  const {motion,bones,extra} = rig(["right shoe","left tights","right tights"]);
+  motion.setCloth(false);
+  const check = checkFeet(bones);
+  const shoe = extra["right shoe"], p = new T.Vector3();
+  const left = extra["left tights"], right = extra["right tights"];
+  const knee = point(bones.rightLowerLeg), support = point(bones.leftLowerLeg);
+  let heelLow=Infinity, heelHigh=-Infinity, gap=Infinity;
+  let wave=0, listen=0, idle=0;
+  for (let frame=0;frame<60*41;frame++) {
+    if (frame===0) motion.play("wave");
+    if (frame===240) motion.play("listen");
+    motion.advance(1/60);
+    check();
+    if (frame%4) continue;
+    bones.hips.updateMatrixWorld(true);
+    let floor=Infinity;
+    for (let i=0;i<shoe.geometry.attributes.position.count;i++)
+      floor=Math.min(floor,shoe.getVertexPosition(i,p).y);
+    assert(Math.abs(floor)<1e-6,"Rolling sole lost the ground: "+floor);
+    const heel=shoe.getVertexPosition(3*72+36,p).y;
+    heelLow=Math.min(heelLow,heel);
+    heelHigh=Math.max(heelHigh,heel);
+    for (let row=34;row<60;row++) {
+      let l=Infinity, r=-Infinity;
+      for (let i=row*48;i<(row+1)*48;i++) {
+        l=Math.min(l,left.getVertexPosition(i,p).x);
+        r=Math.max(r,right.getVertexPosition(i,p).x);
+      }
+      gap=Math.min(gap,l-r);
+    }
+    const outward=knee.x-point(bones.rightLowerLeg).x;
+    if (frame<240) wave=Math.max(wave,outward);
+    else if (frame<480) listen=Math.max(listen,point(bones.leftLowerLeg).z-support.z);
+    else idle=Math.max(idle,outward);
+  }
+  assert(gap>.001,"Knee clearance: "+gap);
+  assert(heelHigh-heelLow>.015 && wave>.015 && listen>.024 && idle>.010,
+    "Leg travel (heel, wave, listen, idle): "+[heelHigh-heelLow,wave,listen,idle]);
+}
+
+checkLegs();
 checkClothing();
 checkSettling();
 checkTracking();
@@ -279,4 +320,4 @@ motion.advance(1.33);
 const stopped = point(bones.head);
 motion.advance(0);
 assert(point(bones.head).equals(stopped));
-console.log("PASS: 30–144 Hz joint paths, elbow folds, wrist alignment, knit and pleat response, hair settling, planted shoes, wrist rhythm, palm orientation, gaze response, interrupted and repeated gestures, 75 s idle, expression blend and pause.");
+console.log("PASS: 30–144 Hz joint paths, elbow folds, wrist alignment, knit and pleat response, hair settling, knee travel and foot contact, wrist rhythm, palm orientation, gaze response, interrupted and repeated gestures, 75 s idle, expression blend and pause.");

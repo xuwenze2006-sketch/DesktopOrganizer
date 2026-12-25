@@ -56,12 +56,13 @@ def check_pose(doc, data):
             assert np.any((weights[:,:3] > 0).all(axis=1))
         elif mesh["name"] in ("left tights", "right tights"):
             side = mesh["name"].split()[0]
-            leg, foot = (joints.index(bones[side+name]["node"]) for name in ("UpperLeg","Foot"))
-            assert np.all(bone[:,:2] == [leg, foot])
-            # The bottom twelve stocking rings are bound to the shoe.
-            assert np.all(weights[:12*48,1] == 255)
-            assert np.any(weights[:,0] == 255)
-            assert np.any((weights[:,0] > 0) & (weights[:,1] > 0))
+            assert np.all(bone[:,:3] == [names.index(side+part) for part in ("UpperLeg","LowerLeg","Foot")])
+            assert np.all(weights[:12*48,2] == 255)
+            assert np.any(weights[:,0] == 255) and np.any(weights[:,1] == 255)
+            for j in (0,1):
+                assert np.any((weights[:,j] > 0) & (weights[:,j+1] > 0))
+            assert not np.any((weights[:,0] > 0) & (weights[:,2] > 0))
+            assert abs(inverse[names.index(side+"Toes"),13]) < 1e-6
         elif mesh["name"] == "Knit pullover":
             assert np.all(bone[:,:2] == [chest, joints.index(bones["hips"]["node"])])
             assert np.any(weights[:,1] == 255) and np.any(weights[:,0] == 255)
@@ -154,6 +155,11 @@ def check_outfit(parts, read):
     folds = surface("Skirt folds")[0]
     assert np.ptp(folds[folds[:,1] < skirt+.025,0]) > .32
     assert np.ptp(folds[folds[:,1] > hem,0]) < .28
+    knit = surface("Knit pullover")[0]
+    def depth(points, y):
+        return np.ptp(points[np.abs(points[:,1]-y)<.012,2])
+    assert depth(knit,1.09) > depth(knit,.98)+.025
+    assert depth(folds,.59) > .24 and depth(folds,.74) > .19
     assert collar < shoulders < chin < throat
     neck = surface("Sailor collar and neck")[0]
     throat_band = neck[(neck[:,1] > 1.24) & (neck[:,1] < 1.254)]

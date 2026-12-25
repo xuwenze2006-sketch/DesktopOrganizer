@@ -13,8 +13,7 @@ const raw = gunzipSync(Buffer.from(window.StudyPet3D.avatarGzip, "base64"));
 const model = JSON.parse(raw.toString("utf8", 20, 20 + raw.readUInt32LE(12)));
 const point = (bone, y = 0) => bone.localToWorld(new T.Vector3(0,y,0));
 
-// Only the four garment meshes need actual skinned vertices for these
-// tests. Read their tightly packed accessors straight from the shipped GLB.
+// Read tightly packed attributes straight from the shipped GLB.
 function attribute(index) {
   const a = model.accessors[index], view = model.bufferViews[a.bufferView];
   const width = {SCALAR:1,VEC3:3,VEC4:4}[a.type];
@@ -23,7 +22,7 @@ function attribute(index) {
   return new T.BufferAttribute(new type(raw.buffer,offset,a.count*width),width,a.normalized);
 }
 
-function rig() {
+function rig(extraMeshes = []) {
   const scene = new T.Group();
   const bones = {};
   for (const node of model.skins[0].joints) {
@@ -34,12 +33,13 @@ function rig() {
     bone.position.fromArray(joint.translation);
     (parent ? bones[parent.name] : scene).add(bone);
   }
-  const clothes = {};
+  const clothes = {}, extra = {};
   scene.updateMatrixWorld(true);
   const skeleton = new T.Skeleton(model.skins[0].joints.map(node => bones[model.nodes[node].name]));
   for (const mesh of model.meshes) {
     const names = mesh.extras?.targetNames;
-    if (!names?.some(name => name.startsWith("cloth"))) continue;
+    const garment = names?.some(name => name.startsWith("cloth"));
+    if (!garment && !extraMeshes.includes(mesh.name)) continue;
     const p = mesh.primitives[0], g = new T.BufferGeometry();
     g.setIndex(attribute(p.indices));
     g.setAttribute("position",attribute(p.attributes.POSITION));
@@ -47,12 +47,13 @@ function rig() {
     g.setAttribute("skinIndex",attribute(p.attributes.JOINTS_0));
     g.setAttribute("skinWeight",attribute(p.attributes.WEIGHTS_0));
     g.morphTargetsRelative = true;
-    g.morphAttributes.position = p.targets.map((target,i) => {
+    if (p.targets) g.morphAttributes.position = p.targets.map((target,i) => {
       const a = attribute(target.POSITION);
       a.name = names[i];
       return a;
     });
-    const node = clothes[mesh.name] = new T.SkinnedMesh(g);
+    const node = new T.SkinnedMesh(g);
+    (garment ? clothes : extra)[mesh.name] = node;
     node.bind(skeleton,new T.Matrix4());
     scene.add(node);
   }
@@ -63,7 +64,7 @@ function rig() {
   });
   motion.select(false, "neutral", true);
   motion.advance(0);
-  return {bones, values, motion, clothes};
+  return {bones, values, motion, clothes, extra};
 }
 
 module.exports = {T, rig, point};

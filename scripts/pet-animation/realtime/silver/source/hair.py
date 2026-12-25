@@ -54,6 +54,10 @@ def lock(model, name, points, shade=1., fine=False):
     a,t = grid(n, 36 if fine and long else 24 if fine else 56 if long else 42)
     p = spline(points,t)
     c = p[:,:,:3]
+    if name == "Sidelock" and c[-1,0,2] > 100:
+        # Let the three front strands glide over the new collar silhouette.
+        lower = np.clip((-c[:,:,1]-30)/136,0,1)
+        c[:,:,2] += 28*lower*lower*(3-2*lower)
     tangent = unit(np.gradient(c,axis=0))
     angle = np.deg2rad(p[:,:,5]) if p.shape[2]==6 else 0
     broad = unit(np.cross(xyz(np.sin(angle),0,np.cos(angle)), tangent))

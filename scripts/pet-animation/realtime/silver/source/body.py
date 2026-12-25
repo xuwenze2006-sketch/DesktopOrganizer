@@ -3,7 +3,7 @@ import numpy as np
 
 from hands import hand
 from sculpt import CHIN, HEAD_SCALE, xyz
-from shoes import ankle_height, leg
+from shoes import ankle_height, leg, toe_contact
 from uniform import folds, skirt, sleeve, sweater
 
 
@@ -33,9 +33,10 @@ for side, s in (("left", 1), ("right", -1)):
         side + "LowerArm": (.14*s, .984, -.013 if s>0 else -.007),
         side + "Hand": (.178 if s>0 else -.181, .793-.016*s, .034 if s>0 else .060),
         side + "UpperLeg": (.009+.07*s, .792, 0),
-        side + "LowerLeg": (.046, .481, .012) if s>0 else (-.042, .477, .04),
+        side + "LowerLeg": (.054, .481, .015) if s>0 else (-.042, .477, .04),
         side + "Foot": (.009 if s>0 else -.158, ankle_height(s), .009 if s>0 else -.128),
     })
+    BONES[side+"Toes"] = toe_contact(s,BONES[side+"Foot"])
 
 BONES = {name: balance(p) for name,p in BONES.items()}
 

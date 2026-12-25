@@ -62,24 +62,60 @@
     return value;
   }
 
-  // Both ankles are fixed. Turning the legs around an axis parallel to
-  // the difference of their ankle-to-hip vectors moves both hips by the
-  // same displacement without stretching either knee. Undo it at the shoes.
-  function plantedStance(bone) {
+  // Solve the two links in the hips' parent space. The left sole is
+  // planted; the right shoe rolls around its authored toe contact.
+  function plantedStance(T,bone) {
     const hips = bone("hips"), origin = hips.position.clone();
-    const legs = ["left", "right"].map(side => {
-      const thigh = bone(side+"UpperLeg"), foot = bone(side+"Foot");
-      const span = bone(side+"LowerLeg").position.clone().add(foot.position).negate();
-      return {thigh, foot, span};
+    const legs = ["left","right"].map(side => {
+      const thigh = bone(side+"UpperLeg"), shin = bone(side+"LowerLeg"), foot = bone(side+"Foot");
+      const u = shin.position, v = foot.position;
+      const span = u.clone().add(v);
+      const ankle = origin.clone().add(thigh.position).add(span);
+      const toe = bone(side+"Toes").position;
+      const pole = u.clone().projectOnPlane(span);
+      const radius = pole.length();
+      return {thigh,shin,foot,ankle,toe,radius,pole:pole.normalize(),
+        a:u.lengthSq(),b:v.lengthSq(),upper:u.clone().normalize(),lower:v.clone().normalize()};
     });
-    const span = legs[0].span;
-    const axis = legs[1].span.clone().sub(span).normalize();
-    return angle => {
-      for (const {thigh, foot} of legs) {
-        thigh.quaternion.setFromAxisAngle(axis, angle);
-        foot.quaternion.copy(thigh.quaternion).invert();
+    const [support,free] = legs;
+    const up = new T.Vector3(0,1,0);
+    const across = new T.Vector3(free.toe.z,0,-free.toe.x).normalize();
+    const span = new T.Vector3(), knee = new T.Vector3(), ankle = new T.Vector3();
+    const roll = new T.Quaternion(), shoe = new T.Quaternion(), calf = new T.Quaternion();
+    return (transfer, sink, forward, heel, turn) => {
+      hips.rotation.set(0,-1.12*transfer,.88*transfer,"YXZ");
+      hips.position.copy(origin);
+      hips.position.x -= .76*transfer;
+      hips.position.z += forward;
+      // Specify the distance of the knee from the hip–ankle line instead
+      // of lowering the root by a fixed amount near full extension.
+      const r = support.radius+sink;
+      const length = Math.sqrt(support.a-r*r)+Math.sqrt(support.b-r*r);
+      span.copy(support.thigh.position).applyQuaternion(hips.quaternion).add(hips.position).sub(support.ankle);
+      hips.position.y += Math.sqrt(length*length-span.x*span.x-span.z*span.z)-span.y;
+      for (const leg of legs) {
+        const {thigh,shin,foot,upper,lower,toe,pole,a,b} = leg;
+        ankle.copy(leg.ankle);
+        shoe.identity();
+        if (leg === free) {
+          shoe.setFromAxisAngle(up,turn).multiply(roll.setFromAxisAngle(across,heel));
+          ankle.add(toe).sub(span.copy(toe).applyQuaternion(shoe));
+        }
+        span.copy(thigh.position).applyQuaternion(hips.quaternion).add(hips.position);
+        span.subVectors(ankle,span);
+        const d = span.length(), h = (d*d+a-b)/(2*d);
+        span.divideScalar(d);
+        knee.copy(pole);
+        // Turn the kneecap with the free toe, and guide the loaded knee
+        // forward rather than letting it collapse towards the other leg.
+        knee.applyAxisAngle(up,leg === free ? turn*1.85 : 13*sink);
+        knee.projectOnPlane(span).setLength(Math.sqrt(Math.max(0,a-h*h))).addScaledVector(span,h);
+        calf.setFromUnitVectors(lower,span.multiplyScalar(d).sub(knee).normalize());
+        thigh.quaternion.setFromUnitVectors(upper,knee.normalize());
+        shin.quaternion.copy(thigh.quaternion).invert().multiply(calf);
+        thigh.quaternion.premultiply(roll.copy(hips.quaternion).invert());
+        foot.quaternion.copy(calf).invert().multiply(shoe);
       }
-      hips.position.copy(span).applyQuaternion(legs[0].thigh.quaternion).sub(span).add(origin);
     };
   }
 
@@ -178,7 +214,7 @@
     const spine = bone("spine"), chest = bone("chest"), neck = bone("neck"), head = bone("head");
     const upper = bone("rightUpperArm"), lower = bone("rightLowerArm"), wrist = bone("rightHand");
     const other = bone("leftUpperArm"), elbow = bone("leftLowerArm"), hand = bone("leftHand");
-    const stance = plantedStance(bone);
+    const stance = plantedStance(T,bone);
     const secondary = secondaryMotion(vrm.scene);
     const cloth = clothControls(vrm.scene);
     const fabric = window.StudyPet3D.createSilverCloth(T, vrm.scene, physicsHz);
@@ -308,7 +344,17 @@
         .037+.071*study+.114*tip+.092*lean+.021*balance-.048*followX+.58*weight(time-.19)+.046*right-.057*left, "YXZ");
 
       if (step) secondary.step(spine.rotation, chest.rotation, neck.rotation, head.rotation, transfer);
-      stance(transfer);
+      // Load the planted knee before the wrist rises, release into the
+      // greeting, then absorb the returning arm. A listening lean stays low.
+      const settle = cues.greet.read(time-.23);
+      const load = arc(beat,4.41,5.74,7.88,10.12);
+      const rock = arc(beat,14.72,16.25,18.05,20.39);
+      const reset = arc(beat,25.18,26.48,27.05,28.88);
+      const dip = .017*(greet-settle)**2+.011*(1-greet)*settle;
+      const sink = .027*lean+.005*greet+dip+rest*(.026*load+.009*rock+.018*reset);
+      stance(transfer, sink, .010*lean-.004*greet+rest*(.006*load-.004*rock),
+        .157*settle+.025*lean+rest*(.042*load+.152*rock+.076*reset),
+        -.185*settle-.031*lean-rest*(.052*load+.209*rock+.124*reset));
       const fraction = step ? 0 : Math.max(0,time*physicsHz-tick);
       secondary.draw(fraction);
       const lift = cues.lift.read(time), bend = cues.bend.read(time);

@@ -272,7 +272,7 @@
       for (let j=0; j<cols; j++) {
         const i = row*cols+j;
         const u = cut === patterns.skirt
-          ? around*Math.atan2((base.getX(i)-.012)/.17,(base.getZ(i)-.011)/.10)/tau-.44
+          ? around*Math.atan2((base.getX(i)-.012)/.17,(base.getZ(i)-.005)/.124)/tau-.44
           : Math.floor(j/stride)+thread[j%stride];
         const a = (Math.floor(u)+around)%around, b = (a+1)%around;
         const t = u-Math.floor(u);
@@ -460,16 +460,19 @@
         const depth = diff.dot(axis);
         if (depth < -room) diff.addScaledVector(axis,-room-depth);
         if (skirt) {
-          // Keep the *inside* of the rolled hem clear. The sampled panels
-          // lie outside the deepest tuck by up to 10 mm plus 9 mm lining.
+          // Keep the inside of the pleats clear, including the return
+          // between two sampled panels. A rising knee can push the goal
+          // itself inside the leg, so the available gap may be negative.
+          // Taper the clearance over the first 10 cm above the hem so
+          // neighbouring rings share the load when the knee rises.
+          const padding = .015+.005*clamp((p.origin.y-.56)/.10,0,1);
           for (const leg of legs) {
             const t = clamp((p.goal.y-leg.knee.y)/(leg.hip.y-leg.knee.y),0,1);
             axis.lerpVectors(leg.knee,leg.hip,t).sub(p.goal);
             axis.y = 0;
             const distance = axis.length();
             const radius = .044+Math.min(.020,t*.043);
-            const padding = p.origin.y < .57 ? .015 : .025;
-            const gap = Math.max(0,distance-radius-padding);
+            const gap = distance-radius-padding;
             if (distance > 0 && gap < reach) {
               axis.divideScalar(distance);
               diff.addScaledVector(axis,-Math.max(0,diff.dot(axis)-gap));

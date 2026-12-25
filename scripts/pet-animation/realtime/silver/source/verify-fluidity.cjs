@@ -49,7 +49,8 @@ function measure(name, seconds, drive) {
   const tracks = Object.values(bones).map(joint => ({
     joint, prev: joint.quaternion.clone(), velocities: [], angles: []
   }));
-  const feet = [bones.leftFoot,bones.rightFoot].map(foot => [foot,foot.getWorldPosition(new T.Vector3())]);
+  // Only the right toe and left sole are planted during a heel raise.
+  const feet = [bones.leftFoot,bones.rightToes].map(foot => [foot,foot.getWorldPosition(new T.Vector3())]);
   let slide = 0, lift = 0, speed = 0, accel = 0, pops = 0, stalls = 0, oscillation = 0;
   for (let i=0; i<seconds*hz; i++) {
     drive(motion,i);

@@ -174,12 +174,15 @@ class Avatar:
             weights[:,2] = _fade(v[:,1],1.24,1.284)
             weights[:,1] = 255-weights[:,0]-weights[:,2]
         elif name in ("left tights", "right tights"):
-            # The legs rock together about planted feet. Anchor the sock
-            # inside each shoe, then let the shin take over above the rim.
-            foot = name.split()[0]+"Foot"
-            joints[:,1] = self.joints[foot]
-            weights[:,0] = _fade(v[:,1]-self.bones[foot][1],.030,.074)
-            weights[:,1] = 255-weights[:,0]
+            # Two separate blends keep the instep inside the shoe and
+            # spread knee flexion over the neighbouring stocking rings.
+            side = name.split()[0]
+            shin, foot = side+"LowerLeg", side+"Foot"
+            joints[:,1] = self.joints[shin]
+            joints[:,2] = self.joints[foot]
+            weights[:,0] = _fade(v[:,1]-self.bones[shin][1],-.054,.064)
+            weights[:,2] = 255-_fade(v[:,1]-self.bones[foot][1],.030,.074)
+            weights[:,1] = 255-weights[:,0]-weights[:,2]
         elif name == "Knit pullover":
             # Keep the folded hem against the skirt as the torso leans in.
             joints[:,1] = self.joints["hips"]

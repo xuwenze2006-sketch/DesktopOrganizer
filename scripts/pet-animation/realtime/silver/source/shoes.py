@@ -37,22 +37,41 @@ def _pitch(sign):
     return 0 if sign>0 else .55
 
 
-def ankle_height(sign):
+def _turn(sign):
+    return -.23 if sign>0 else .15
+
+
+def _toe_profile(sign):
     # Roll the free foot onto its toe. Compute the joint height from the
     # actual sole, including the rounded edge, so it just meets the floor.
     angle = _pitch(sign)
-    if not angle:
-        return .078
     _,z = _last(0)
     rise, rim = _sole_profile(1, z)
     t,scale = _SOLE.T
     y = rise*(1-t)+rim*t
-    return .001*np.max((78-y)*np.cos(angle)+(46+(z-46)*scale)*np.sin(angle))
+    forward = 46+(z-46)*scale
+    i = np.argmax((78-y)*np.cos(angle)+forward*np.sin(angle))
+    return .001*(78-y[i]), .001*forward[i]
+
+
+def ankle_height(sign):
+    if sign>0:
+        return .078
+    h, z = _toe_profile(sign)
+    return h*np.cos(_pitch(sign))+z*np.sin(_pitch(sign))
+
+
+def toe_contact(sign, ankle):
+    # The supporting sole lies flat. On the other shoe the pivot is the
+    # lowest sampled vertex of the curved toe, not the end of the last.
+    h, z = _toe_profile(sign)
+    reach = .085 if sign>0 else z*np.cos(_pitch(sign))-h*np.sin(_pitch(sign))
+    return ankle[0]+reach*np.sin(_turn(sign)), 0, ankle[2]+reach*np.cos(_turn(sign))
 
 
 def leg(add, side, sign, bones):
     ankle, knee, thigh = (np.array(bones[side+b])*1000 for b in ('Foot','LowerLeg','UpperLeg'))
-    turn = -.23 if sign>0 else .15
+    turn = _turn(sign)
     ct,st = np.cos(turn),np.sin(turn)
     cp,sp = np.cos(_pitch(sign)),np.sin(_pitch(sign))
 
@@ -82,14 +101,15 @@ def leg(add, side, sign, bones):
     controls = []
     for t,r in ((.19,30),(.37,34),(.56,42),(.66,44),(.77,43),(.89,39.5),(.96,39.4),(1,40)):
         x,y,z = ankle+(knee-ankle)*t
-        controls.append((x+sign*8*bell((t-.69)/.205),y,z-10*np.sin(np.pi*t)-4*bell((1-t)/.095),r))
+        controls.append((x+sign*7*bell((t-.69)/.205),y,z-14*np.sin(np.pi*t)-3*bell((1-t)/.095),r))
     for t,r in ((.06,41),(.14,43),(.24,48),(.35,53),(.48,56),(.75,60)):
         x,y,z = (1-t)*knee+t*thigh
         controls.append((x,y,z-5*bell(t/.11),r))
     x,y,z,r = np.moveaxis(spline(controls,np.linspace(0,1,42)[:,None]),-1,0)
     # Keep the patella round where the free leg bends forward.
     knee_band = bell((y-knee[1])/37)
-    points = xyz(x+r*s,y,z+(r*1.055+2.6*knee_band)*c)
+    muscle = bell((y-(ankle[1]+.68*(knee[1]-ankle[1])))/73)
+    points = xyz(x+(r+1.6*muscle)*s,y,z+(r*1.055+3.6*knee_band+4.2*muscle)*c)
     color = tint(y,(140,[255,247,245]),(300,[255,247,244]),(375,[252,238,236]),
                  (466,[255,247,243]),(534,[235,212,212]),(582,[182,152,156]),(680,[146,113,120]))
     rgb = mix(color,[213,182,183],.21*(1-c)+.09*s*s)
