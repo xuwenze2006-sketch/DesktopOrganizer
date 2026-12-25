@@ -49,9 +49,7 @@ public partial class MainWindow
     internal async Task PasteDesktopFilesAsync(string? targetFolder = null)
     {
         if (_isClosing || HasPendingFileOperations) return;
-        List<string>? reservation = null;
-        string? completionMessage = null;
-        bool refreshDesktop = false;
+        Task? operation;
         try
         {
             if (!_desktopFileClipboard.ContainsFiles)
@@ -66,36 +64,43 @@ public partial class MainWindow
             string[] sources = _desktopFileClipboard.ReadFiles();
             if (sources.Length == 0 || sources.Any(path => !File.Exists(path) && !Directory.Exists(path)))
                 throw new IOException("剪贴板中的文件已不可用，请重新复制。");
-            if (!TryReserveFileOperation(sources.Append(target), "相关文件正在操作中，请稍后重试。", out var keys)) return;
-            reservation = keys;
-            IntPtr owner = new WindowInteropHelper(this).Handle;
-            StatusText.Text = "正在调用 Windows 粘贴文件…";
-            await _fileOperationService.Enqueue(token =>
-            {
-                token.ThrowIfCancellationRequested();
-                _desktopFileClipboard.Paste(target, owner, sequence);
-                return true;
-            }, _lifetimeCts.Token);
-            if (!_isClosing)
-            {
-                completionMessage = "已交由 Windows 处理粘贴；重名或权限问题请按系统提示选择";
-                refreshDesktop = true;
-            }
-        }
-        catch (OperationCanceledException) when (_isClosing) { }
-        catch (Exception exception)
-        {
-            if (!_isClosing) completionMessage = "粘贴未完成：" + exception.Message;
-        }
-        finally
-        {
-            if (reservation is { Count: > 0 }) ReleaseFileOperation(reservation);
-        }
 
-        if (_isClosing || Dispatcher.HasShutdownStarted) return;
-        if (reservation is { Count: > 0 }) RebuildDesktopIcons();
-        if (completionMessage != null) StatusText.Text = completionMessage;
-        if (refreshDesktop) RequestDesktopRefresh(clearIconCache: false, statusMessage: null);
+            IntPtr owner = new WindowInteropHelper(this).Handle;
+            operation = TryStartFileTask(
+                sources.Append(target), "相关文件正在操作中，请稍后重试。", "粘贴",
+                token =>
+                {
+                    token.ThrowIfCancellationRequested();
+                    return InvokeShellPaste(target, owner, sequence);
+                },
+                message => FinishFileCommand(message, refresh: true),
+                () => ShowQueuedFileCommand("已排队：正在调用 Windows 粘贴文件…"),
+                entries: null);
+        }
+        catch (Exception error)
+        {
+            if (!_isClosing) StatusText.Text = $"粘贴未完成：{error.Message}";
+            return;
+        }
+        if (operation != null) await operation;
+    }
+
+    // Shell 即使报告取消或失败，也可能已经处理了部分项目。返回后统一重新扫描。
+    private string InvokeShellPaste(string target, IntPtr owner, uint sequence)
+    {
+        try
+        {
+            _desktopFileClipboard.Paste(target, owner, sequence);
+            return "已交由 Windows 处理粘贴，重名或权限问题请按系统提示选择";
+        }
+        catch (Exception error) when (error is OperationCanceledException || error.HResult == unchecked((int)0x800704C7))
+        {
+            return "已取消粘贴，请核对已处理的项目";
+        }
+        catch (Exception error)
+        {
+            return $"粘贴未完成：{error.Message} 请核对已处理的项目。";
+        }
     }
 
     private bool PasteFilesFromKeyboard()

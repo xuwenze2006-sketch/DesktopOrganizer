@@ -95,6 +95,101 @@ public sealed class FileOperationCommandTests
         StringAssert.Contains(fixture.Window.StatusText.Text, "重命名未完成");
     }
 
+    [STATestMethod]
+    [DataRow("error")]
+    [DataRow("cancel")]
+    [DataRow("shell-cancel")]
+    [DataRow("success")]
+    public void PasteQueue_RefreshesPartialResultsAndRetainsFeedbackWithoutJournal(string outcome)
+    {
+        using var fixture = Prepare();
+        fixture.Set("_fileOperationJournalProtected", true);
+        fixture.Clipboard.Sources = [fixture.Source];
+        int calls = 0;
+        fixture.Clipboard.DuringPaste = () =>
+        {
+            calls++;
+            File.WriteAllText(Path.Combine(fixture.Target, "partial.txt"), "partial result");
+            if (outcome == "cancel") throw new OperationCanceledException();
+            if (outcome == "shell-cancel") throw new System.Runtime.InteropServices.COMException(
+                "用户取消", unchecked((int)0x800704C7));
+            if (outcome == "error") throw new IOException("模拟中断");
+        };
+        fixture.Paste();
+
+        Assert.AreEqual(1, calls);
+        AssertReleased(fixture);
+        Assert.IsTrue(fixture.Items.ContainsKey("partial.txt"), "Shell 返回后必须核对已发生的变化。");
+        string message = fixture.Window.StatusText.Text;
+        StringAssert.Contains(message, outcome switch
+        {
+            "error" => "粘贴未完成：模拟中断",
+            "success" => "已交由 Windows 处理粘贴",
+            _ => "已取消粘贴"
+        });
+        if (outcome != "success") StringAssert.Contains(message, "核对");
+        AssertPasteHasNoJournal(fixture);
+    }
+
+    [STATestMethod]
+    public void PasteQueue_StoppedWorkerReleasesBeforeReportingCancellation()
+    {
+        using var fixture = Prepare();
+        fixture.Field<FileOperationService>("_fileOperationService").Dispose();
+        fixture.Paste();
+        Assert.IsNull(fixture.Clipboard.PastedTo);
+        AssertReleased(fixture);
+        StringAssert.Contains(fixture.Window.StatusText.Text, "已取消粘贴");
+        AssertPasteHasNoJournal(fixture);
+    }
+
+    [STATestMethod]
+    public void PasteQueue_ReservesDistinctPathsUntilCompletionAndBlocksReentry()
+    {
+        using var fixture = Prepare();
+        fixture.Clipboard.Sources = [fixture.Source, fixture.Source];
+        int calls = 0;
+        bool busy = false, reserved = false;
+        fixture.Clipboard.DuringPaste = () =>
+        {
+            if (++calls != 1) return;
+            fixture.Window.Dispatcher.Invoke(() =>
+            {
+                busy = !Icon(fixture, SourceName).IsHitTestVisible && !Icon(fixture, "folder").IsHitTestVisible;
+                fixture.Paste();
+                reserved = fixture.Field<int>("_fileOperationCount") == 1 &&
+                    fixture.Field<HashSet<string>>("_pendingFileOperationPaths").SetEquals([fixture.Source, fixture.Folder]);
+            });
+        };
+        fixture.Paste(fixture.Folder);
+        Assert.AreEqual(1, calls);
+        Assert.IsTrue(reserved);
+        Assert.IsTrue(busy, "源和目标都应在进入 Shell 之前停止响应。");
+        AssertReleased(fixture);
+        AssertPasteHasNoJournal(fixture);
+    }
+
+    [STATestMethod]
+    public void PasteQueue_ExistingReservationStaysOwnedByOriginalTask()
+    {
+        using var fixture = Prepare();
+        var paths = fixture.Field<HashSet<string>>("_pendingFileOperationPaths");
+        paths.Add(fixture.Source);
+        fixture.Paste();
+        Assert.IsNull(fixture.Clipboard.PastedTo);
+        Assert.IsTrue(paths.SetEquals([fixture.Source]));
+        Assert.AreEqual(0, fixture.Field<int>("_fileOperationCount"));
+        StringAssert.Contains(fixture.Window.StatusText.Text, "操作中");
+        AssertPasteHasNoJournal(fixture);
+    }
+
+    private static void AssertPasteHasNoJournal(Fixture fixture)
+    {
+        Assert.IsFalse(File.Exists(fixture.Field<string>("_fileOperationJournalPath")));
+        Assert.IsEmpty(fixture.Field<FileOperationJournalData>("_fileOperationJournal").Entries);
+        Assert.IsFalse(fixture.Window.StatusText.Text.Contains("操作中心", StringComparison.Ordinal));
+    }
+
     private static Fixture Prepare()
     {
         var fixture = new Fixture();

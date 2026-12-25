@@ -105,14 +105,24 @@ namespace DesktopOrganizer
             string busyMessage, string description,
             Func<CancellationToken, T> execute, Action<T> complete, Action queued)
         {
+            ArgumentNullException.ThrowIfNull(entries);
+            return TryStartFileTask(paths, busyMessage, description, execute, complete, queued, entries);
+        }
+
+        // 只有 Windows 剪贴板粘贴不写应用账本。它仍需预留、串行执行并在完成前释放占用。
+        private Task? TryStartFileTask<T>(
+            IEnumerable<string> paths, string busyMessage, string description,
+            Func<CancellationToken, T> execute, Action<T> complete, Action queued,
+            IReadOnlyList<FileOperationJournalEntry>? entries)
+        {
             if (!TryReserveFileOperation(paths, busyMessage, out var keys))
                 return null;
 
-            if (!TryPersistQueuedJournalEntries(entries, out var error))
+            if (entries != null && !TryPersistQueuedJournalEntries(entries, out var error))
             {
                 ReleaseFileOperation(keys);
                 StatusText.Text = $"未执行{description}：操作账本无法安全写入或更新";
-                _diagnostics.Log($"{entries[0].Kind} queue journal failed error={error}");
+                _diagnostics.Log($"{description} queue journal failed error={error}");
                 return null;
             }
 
@@ -120,7 +130,7 @@ namespace DesktopOrganizer
         }
 
         private async Task RunFileOperationAsync<T>(
-            IReadOnlyList<FileOperationJournalEntry> entries, IReadOnlyList<string> keys, string description,
+            IReadOnlyList<FileOperationJournalEntry>? entries, IReadOnlyList<string> keys, string description,
             Func<CancellationToken, T> execute, Action<T> complete, Action queued)
         {
             T result;
@@ -133,7 +143,7 @@ namespace DesktopOrganizer
             catch (Exception error)
             {
                 failure = error;
-                if (!_isClosing && !Dispatcher.HasShutdownStarted)
+                if (entries != null && !_isClosing && !Dispatcher.HasShutdownStarted)
                 {
                     // 只收束尚未开始的条目。已经进入 Running 的操作留给只读恢复核验。
                     lock (_fileOperationJournalGate)
@@ -148,16 +158,23 @@ namespace DesktopOrganizer
             {
                 ReleaseFileOperation(keys);
                 if (failure != null && !_isClosing && !Dispatcher.HasShutdownStarted)
-                    ReportStoppedFileOperation(entries[0].Kind, description, failure);
+                    ReportStoppedFileOperation(entries?[0].Kind, description, failure);
             }
 
             if (!_isClosing && !Dispatcher.HasShutdownStarted)
                 complete(result);
         }
 
-        private void ReportStoppedFileOperation(FileOperationJournalKind kind, string description, Exception error)
+        private void ReportStoppedFileOperation(FileOperationJournalKind? kind, string description, Exception error)
         {
-            _diagnostics.Log($"{kind} queue stopped: {error.Message}");
+            _diagnostics.Log($"{description} queue stopped: {error.Message}");
+            if (kind == null)
+            {
+                FinishFileCommand(error is OperationCanceledException ? $"已取消{description}" :
+                    $"{description}未完成：{error.Message}", refresh: false);
+                return;
+            }
+
             StatusText.Text = error is OperationCanceledException && !_fileOperationJournalProtected
                 ? $"已取消{description}" : $"{description}未完成，请在操作中心核对";
             if (kind == FileOperationJournalKind.MoveIntoFolder)
