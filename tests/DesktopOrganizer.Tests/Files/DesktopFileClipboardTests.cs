@@ -27,12 +27,11 @@ public sealed class DesktopFileClipboardTests
     public void FreeAndGroupedMenus_CopyAllSelectedFiles_AndRightClickReplacesUnselectedTarget()
     {
         using var f = new Fixture();
-        f.Items["A"] = f.Source;
-        f.Items["B"] = f.Folder;
-        f.Selected.UnionWith(["A", "B"]);
+        f.Synchronize();
+        f.Selected.UnionWith(["source.txt", "folder"]);
         foreach (GroupInfo? group in new GroupInfo?[] { null, new() { Name = "资料" } })
         {
-            var menu = f.Window.CreateIconContextMenu(f.Source, "A", group);
+            var menu = f.Window.CreateIconContextMenu(f.Source, "source.txt", group);
             menu.RaiseEvent(new RoutedEventArgs(ContextMenu.OpenedEvent));
             var copy = menu.Items.OfType<MenuItem>().Single(item => Equals(item.Tag, "copy-files"));
             Assert.IsTrue(copy.IsEnabled);
@@ -40,13 +39,13 @@ public sealed class DesktopFileClipboardTests
             copy.RaiseEvent(new RoutedEventArgs(MenuItem.ClickEvent));
             CollectionAssert.AreEquivalent(new[] { f.Source, f.Folder }, f.Clipboard.Copied!);
         }
-        f.Selected.Clear(); f.Selected.Add("B");
-        var target = f.Window.CreateIconContextMenu(f.Source, "A", null);
+        f.Selected.Clear(); f.Selected.Add("folder");
+        var target = f.Window.CreateIconContextMenu(f.Source, "source.txt", null);
         target.RaiseEvent(new RoutedEventArgs(ContextMenu.OpenedEvent));
         target.Items.OfType<MenuItem>().Single(item => Equals(item.Tag, "copy-files"))
             .RaiseEvent(new RoutedEventArgs(MenuItem.ClickEvent));
         CollectionAssert.AreEqual(new[] { f.Source }, f.Clipboard.Copied!);
-        var folderMenu = f.Window.CreateIconContextMenu(f.Folder, "B", null);
+        var folderMenu = f.Window.CreateIconContextMenu(f.Folder, "folder", null);
         Assert.AreEqual("粘贴到此文件夹", folderMenu.Items.OfType<MenuItem>().Single(item => Equals(item.Tag, "paste-files")).Header);
     }
 
@@ -133,7 +132,8 @@ public sealed class DesktopFileClipboardTests
     public void MissingOrBusySource_DoesNotReplaceClipboard()
     {
         using var f = new Fixture();
-        f.Items["A"] = f.Source; f.Selected.Add("A");
+        f.Synchronize();
+        f.Selected.Add("source.txt");
         f.Field<HashSet<string>>("_pendingFileOperationPaths").Add(f.Source);
         Assert.IsFalse(f.Window.CopySelectedDesktopFiles());
         Assert.IsNull(f.Clipboard.Copied);

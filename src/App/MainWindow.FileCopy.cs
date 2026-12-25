@@ -1,0 +1,65 @@
+namespace DesktopOrganizer;
+
+public partial class MainWindow
+{
+    private readonly record struct CopyItem(string Name, string Path, string? FileId);
+    private sealed record CopySelection(long? Revision, CopyItem[] Items);
+
+    private bool CanCopySelectedFiles() => _selectedItemNames.Count > 0 &&
+        _selectedItemNames.All(name => _desktopItems.TryGetValue(name, out string? path) &&
+            !ShellItemLocation.TryDecode(path, out _, out _) && !IsFileOperationPending(path));
+
+    // 钩子和菜单只取已接纳的内存快照。复制时按名称核对整个集合，选中顺序不影响结果。
+    private CopySelection CaptureCopySelection()
+    {
+        var items = new CopyItem[_selectedItemNames.Count];
+        int index = 0;
+        foreach (string name in _selectedItemNames)
+        {
+            string path = _desktopItems[name];
+            var scanned = _appLayout.ItemIdentities.GetValueOrDefault(name);
+            items[index++] = new CopyItem(name, path,
+                scanned?.LastKnownPath == path ? scanned.FileId : null);
+        }
+        return new CopySelection(_desktopPaths?.Revision, items);
+    }
+
+    internal bool CopySelectedDesktopFiles()
+    {
+        if (_isClosing || !CanCopySelectedFiles()) return false;
+        return CopyDesktopFiles(CaptureCopySelection(), _desktopFileClipboard.Sequence);
+    }
+
+    private bool CopyDesktopFiles(CopySelection selection, uint sequence)
+    {
+        if (_isClosing) return false;
+        try
+        {
+            if (_desktopPaths is not { } desktop || selection.Revision != desktop.Revision || !IsCurrentDesktop(desktop))
+                throw new IOException(DesktopChangedMessage);
+            if (_selectedItemNames.Count != selection.Items.Length || !CanCopySelectedFiles())
+                throw new IOException("选区已变化或项目正在使用，请重新选择。");
+            foreach (var item in selection.Items)
+            {
+                if (!_selectedItemNames.Contains(item.Name) || _desktopItems[item.Name] != item.Path)
+                    throw new IOException("选区已变化，请重新选择。");
+                if (item.FileId is not { Length: > 0 } || !IsDesktopChild(desktop, item.Path) ||
+                    !_appLayout.ItemIdentities.TryGetValue(item.Name, out var scanned) ||
+                    scanned.LastKnownPath != item.Path || scanned.FileId != item.FileId ||
+                    !NativeMethods.TryGetFileIdentity(item.Path, out var current, openReparsePoint: true) ||
+                    current != item.FileId)
+                    throw new IOException($"无法确认“{item.Name}”仍是原项目，请刷新后重新选择。");
+            }
+            string[] paths = selection.Items.Select(item => item.Path).Distinct(StringComparer.OrdinalIgnoreCase).ToArray();
+            if (_desktopFileClipboard.Sequence != sequence)
+                throw new IOException("剪贴板已变化，请重新复制。");
+            _desktopFileClipboard.CopyFiles(paths);
+            StatusText.Text = $"已复制 {paths.Length} 个项目，可粘贴到桌面或资源管理器";
+        }
+        catch (Exception exception)
+        {
+            StatusText.Text = "复制失败：" + exception.Message;
+        }
+        return true;
+    }
+}

@@ -277,7 +277,8 @@ namespace DesktopOrganizer
                 ? CurrentUndoAvailability.History.Next?.Id : null;
             // 钩子只读取版本号，不枚举文件，也不读取剪贴板内容。
             bool paste = command == NativeMethods.DesktopKeyboardCommand.PasteFiles;
-            uint pasteSequence = paste ? _desktopFileClipboard.Sequence : 0;
+            var copy = command == NativeMethods.DesktopKeyboardCommand.CopyFiles ? CaptureCopySelection() : null;
+            uint sequence = paste || copy != null ? _desktopFileClipboard.Sequence : 0;
             long? desktopRevision = _desktopPaths?.Revision;
             (string Path, string Identity)? renameTarget = null;
             if (command == NativeMethods.DesktopKeyboardCommand.RenameItem)
@@ -316,12 +317,17 @@ namespace DesktopOrganizer
                             StatusText.Text = DesktopChangedMessage;
                             return;
                         }
-                        if (paste && pasteSequence != _desktopFileClipboard.Sequence)
+                        if (copy != null)
+                        {
+                            if (CanRouteFileClipboardShortcut()) CopyDesktopFiles(copy, sequence);
+                            return;
+                        }
+                        if (paste && sequence != _desktopFileClipboard.Sequence)
                         {
                             StatusText.Text = "剪贴板已变化，请核对后再按 Ctrl+V";
                             return;
                         }
-                        ExecuteDesktopKeyboardCommand(command, desktopSearchReservationHeld, renameTarget, paste ? pasteSequence : null);
+                        ExecuteDesktopKeyboardCommand(command, desktopSearchReservationHeld, renameTarget, paste ? sequence : null);
                     }));
                 return true;
             }

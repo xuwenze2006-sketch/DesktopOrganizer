@@ -20,29 +20,6 @@ public partial class MainWindow
         return false;
     }
 
-    private bool CanCopySelectedFiles() => _selectedItemNames.Count > 0 &&
-        _selectedItemNames.All(name => _desktopItems.TryGetValue(name, out string? path) &&
-            !ShellItemLocation.TryDecode(path, out _, out _) && !IsFileOperationPending(path));
-
-    internal bool CopySelectedDesktopFiles()
-    {
-        if (_isClosing || !CanCopySelectedFiles()) return false;
-        try
-        {
-            string[] paths = _selectedItemNames.Select(name => _desktopItems[name])
-                .Distinct(StringComparer.OrdinalIgnoreCase).ToArray();
-            if (paths.Any(path => !File.Exists(path) && !Directory.Exists(path)))
-                throw new IOException("所选文件已移动或删除，请刷新后重试。");
-            _desktopFileClipboard.CopyFiles(paths);
-            StatusText.Text = $"已复制 {paths.Length} 个项目，可粘贴到桌面或资源管理器";
-        }
-        catch (Exception exception)
-        {
-            StatusText.Text = "复制失败：" + exception.Message;
-        }
-        return true;
-    }
-
     internal static string? GetClipboardDesktopTarget(DesktopPathSnapshot? paths) =>
         paths?.UserDesktop is { IsAvailable: true, Path: { Length: > 0 } path } ? path : null;
 

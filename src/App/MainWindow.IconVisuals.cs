@@ -202,6 +202,7 @@ namespace DesktopOrganizer
             }
 
             MenuItem? copyFiles = null;
+            CopySelection? copySelection = null;
             MenuItem? rename = null;
             string? renameIdentity = null;
             if (!isShellNamespace)
@@ -213,7 +214,10 @@ namespace DesktopOrganizer
                 copyFiles = DesktopContextMenuAppearance.CreateItem("复制", "\uE8C8");
                 copyFiles.InputGestureText = "Ctrl+C";
                 copyFiles.Tag = "copy-files";
-                copyFiles.Click += (_, _) => CopySelectedDesktopFiles();
+                copyFiles.Click += (_, _) =>
+                {
+                    if (copySelection != null) CopyDesktopFiles(copySelection, _desktopFileClipboard.Sequence);
+                };
                 menu.Items.Add(copyFiles);
             }
             menu.Items.Add(CreatePasteFilesMenuItem(menu,
@@ -296,7 +300,11 @@ namespace DesktopOrganizer
                     renameIdentity = _appLayout.ItemIdentities.GetValueOrDefault(displayName)?.FileId;
                     rename.IsEnabled = CanRenameSelectedDesktopItem() && PathsEqual(_desktopItems[displayName], fullPath);
                 }
-                if (copyFiles != null) copyFiles.IsEnabled = CanCopySelectedFiles();
+                if (copyFiles != null)
+                {
+                    copyFiles.IsEnabled = CanCopySelectedFiles() && _desktopItems[displayName] == fullPath;
+                    copySelection = copyFiles.IsEnabled ? CaptureCopySelection() : null;
+                }
                 select.Header = _selectedItemNames.Contains(displayName) ? "取消选择" : "选择此项目";
                 int selectedCount = _selectedItemNames.Count;
                 int selectedPhysicalCount = _selectedItemNames.Count(name =>

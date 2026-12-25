@@ -1,0 +1,139 @@
+using System.IO;
+using System.Reflection;
+using System.Windows;
+using System.Windows.Controls;
+using System.Windows.Threading;
+using Fixture = DesktopOrganizer.Tests.DesktopFileClipboardTests.Fixture;
+
+namespace DesktopOrganizer.Tests;
+
+[TestClass]
+public sealed class DesktopFileCopyTests
+{
+    private const string Source = "source.txt";
+    private const string Folder = "folder";
+
+    [STATestMethod]
+    [DataRow("selection")]
+    [DataRow("replacement")]
+    [DataRow("new-scan")]
+    [DataRow("desktop")]
+    [DataRow("clipboard")]
+    [DataRow("unchanged")]
+    public void CopyShortcut_BindsToTheSelectionAtKeyPress(string change)
+    {
+        using var f = Prepare();
+        f.RunFileCommand(async () =>
+        {
+            Assert.IsTrue(Press(f, NativeMethods.DesktopKeyboardCommand.CopyFiles));
+            Change(f, change);
+            await DrainInput(f);
+        });
+        AssertCopy(f, change == "unchanged");
+    }
+
+    [STATestMethod]
+    [DataRow("selection", false)]
+    [DataRow("replacement", true)]
+    [DataRow("new-scan", false)]
+    [DataRow("desktop", true)]
+    [DataRow("missing-id", false)]
+    [DataRow("scanned-path", true)]
+    [DataRow("busy", false)]
+    [DataRow("reopen", true)]
+    [DataRow("reorder", false)]
+    public void CopyMenu_OpenSelectionIncludesEveryItemAndRefreshesOnReopen(string change, bool grouped)
+    {
+        using var f = Prepare();
+        f.Selected.Add(Folder);
+        var menu = f.Window.CreateIconContextMenu(f.Folder, Folder, grouped ? new GroupInfo { Name = "组" } : null);
+        menu.RaiseEvent(new RoutedEventArgs(ContextMenu.OpenedEvent));
+        var copy = menu.Items.OfType<MenuItem>().Single(x => Equals(x.Tag, "copy-files"));
+        Assert.IsTrue(copy.IsEnabled);
+        Change(f, change);
+        if (change == "reopen") menu.RaiseEvent(new RoutedEventArgs(ContextMenu.OpenedEvent));
+        copy.RaiseEvent(new RoutedEventArgs(MenuItem.ClickEvent));
+        AssertCopy(f, change is "reopen" or "reorder", multi: true);
+    }
+
+    [STATestMethod]
+    public void CopyDirect_RejectsSameNameReplacementBeforeScan()
+    {
+        using var f = Prepare();
+        Change(f, "replacement");
+        f.Window.CopySelectedDesktopFiles();
+        AssertCopy(f, false);
+    }
+
+    private static Fixture Prepare()
+    {
+        var f = new Fixture();
+        f.Synchronize();
+        f.Set("_isSafeModeActive", false);
+        f.Selected.Add(Source);
+        f.Clipboard.Copied = ["previous"];
+        return f;
+    }
+
+    private static void Change(Fixture f, string change)
+    {
+        var identity = f.Field<AppLayoutData>("_appLayout").ItemIdentities[Source];
+        switch (change)
+        {
+            case "selection":
+                f.Selected.Clear();
+                f.Selected.Add(Folder);
+                break;
+            case "replacement":
+            case "new-scan":
+            case "reopen":
+                File.Move(f.Source, f.Source + ".original");
+                File.WriteAllText(f.Source, "new");
+                if (change != "replacement")
+                {
+                    Assert.IsTrue(NativeMethods.TryGetFileIdentity(f.Source, out var fileId));
+                    identity.FileId = fileId;
+                }
+                break;
+            case "busy":
+                f.Field<HashSet<string>>("_pendingFileOperationPaths").Add(f.Source);
+                break;
+            case "desktop":
+                var resolver = f.Field<DesktopPathResolver>("_desktopPathResolver");
+                string common = resolver.Current.CommonDesktop.Path!;
+                Directory.Move(common, common + ".old");
+                try { resolver.Refresh(); }
+                finally { Directory.Move(common + ".old", common); }
+                f.Set("_desktopPaths", resolver.Refresh());
+                break;
+            case "clipboard":
+                f.Clipboard.Sequence++;
+                break;
+            case "missing-id":
+                identity.FileId = null;
+                break;
+            case "scanned-path":
+                identity.LastKnownPath = f.Folder;
+                break;
+            case "reorder":
+                f.Selected.Clear();
+                f.Selected.UnionWith([Folder, Source]);
+                break;
+        }
+    }
+
+    private static bool Press(Fixture f, NativeMethods.DesktopKeyboardCommand command) =>
+        (bool)typeof(MainWindow).GetMethod("DesktopKeyboardCommandReceived",
+            BindingFlags.Instance | BindingFlags.NonPublic)!.Invoke(f.Window, [command])!;
+
+    private static Task DrainInput(Fixture f) =>
+        f.Window.Dispatcher.InvokeAsync(() => { }, DispatcherPriority.Background).Task;
+
+    private static void AssertCopy(Fixture f, bool success, bool multi = false)
+    {
+        string[] expected = !success ? ["previous"] : multi ? [f.Source, f.Folder] : [f.Source];
+        CollectionAssert.AreEquivalent(expected, f.Clipboard.Copied!);
+        StringAssert.Contains(f.Window.StatusText.Text, success ? "已复制" : "复制");
+        Assert.AreEqual(0, f.Field<int>("_fileOperationCount"));
+    }
+}
