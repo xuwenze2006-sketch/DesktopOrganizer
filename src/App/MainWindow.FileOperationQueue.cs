@@ -99,24 +99,24 @@ namespace DesktopOrganizer
             StatusText.Text = status;
         }
 
-        private bool TryQueueFileOperation<T>(
+        // 返回 null 表示未接收。拖放和撤销同步判断是否排队，菜单命令可等待完整的 UI 收尾。
+        private Task? TryQueueFileOperation<T>(
             IReadOnlyList<FileOperationJournalEntry> entries, IEnumerable<string> paths,
             string busyMessage, string description,
             Func<CancellationToken, T> execute, Action<T> complete, Action queued)
         {
             if (!TryReserveFileOperation(paths, busyMessage, out var keys))
-                return false;
+                return null;
 
             if (!TryPersistQueuedJournalEntries(entries, out var error))
             {
                 ReleaseFileOperation(keys);
-                StatusText.Text = $"未排队{description}：操作账本无法安全写入或更新";
+                StatusText.Text = $"未执行{description}：操作账本无法安全写入或更新";
                 _diagnostics.Log($"{entries[0].Kind} queue journal failed error={error}");
-                return false;
+                return null;
             }
 
-            _ = RunFileOperationAsync(entries, keys, description, execute, complete, queued);
-            return true;
+            return RunFileOperationAsync(entries, keys, description, execute, complete, queued);
         }
 
         private async Task RunFileOperationAsync<T>(
@@ -124,15 +124,15 @@ namespace DesktopOrganizer
             Func<CancellationToken, T> execute, Action<T> complete, Action queued)
         {
             T result;
-            bool received = false;
+            Exception? failure = null;
             try
             {
                 queued();
                 result = await _fileOperationService.Enqueue(execute, _lifetimeCts.Token);
-                received = true;
             }
             catch (Exception error)
             {
+                failure = error;
                 if (!_isClosing && !Dispatcher.HasShutdownStarted)
                 {
                     // 只收束尚未开始的条目。已经进入 Running 的操作留给只读恢复核验。
@@ -141,25 +141,48 @@ namespace DesktopOrganizer
                         if (!_fileOperationJournalProtected)
                             CreateJournalCoordinator().CancelQueued(_fileOperationJournal, entries);
                     }
-                    _diagnostics.Log($"{entries[0].Kind} queue stopped: {error.Message}");
-                    StatusText.Text = error is OperationCanceledException
-                        ? $"已取消{description}" : $"{description}未完成，请在操作中心核对";
                 }
                 return;
             }
             finally
             {
                 ReleaseFileOperation(keys);
-                if (!received && entries[0].Kind != FileOperationJournalKind.EmptyRecycleBin &&
-                    !_isClosing && !Dispatcher.HasShutdownStarted)
-                    _ = Dispatcher.BeginInvoke(DispatcherPriority.Background, new Action(() =>
-                    {
-                        if (!_isClosing) RebuildIconsKeepingFileOperationStatus();
-                    }));
+                if (failure != null && !_isClosing && !Dispatcher.HasShutdownStarted)
+                    ReportStoppedFileOperation(entries[0].Kind, description, failure);
             }
 
             if (!_isClosing && !Dispatcher.HasShutdownStarted)
                 complete(result);
+        }
+
+        private void ReportStoppedFileOperation(FileOperationJournalKind kind, string description, Exception error)
+        {
+            _diagnostics.Log($"{kind} queue stopped: {error.Message}");
+            StatusText.Text = error is OperationCanceledException && !_fileOperationJournalProtected
+                ? $"已取消{description}" : $"{description}未完成，请在操作中心核对";
+            if (kind == FileOperationJournalKind.MoveIntoFolder)
+            {
+                // MouseUp 调用栈中的移动必须等到拖放清理完成后再重建。
+                _ = Dispatcher.BeginInvoke(DispatcherPriority.Background, new Action(() =>
+                {
+                    if (!_isClosing) RebuildIconsKeepingFileOperationStatus();
+                }));
+            }
+            else if (kind != FileOperationJournalKind.EmptyRecycleBin)
+                RebuildIconsKeepingFileOperationStatus();
+        }
+
+        private void ShowQueuedFileCommand(string message)
+        {
+            RebuildDesktopIcons();
+            StatusText.Text = message;
+        }
+
+        private void FinishFileCommand(string message, bool refresh)
+        {
+            RebuildDesktopIcons();
+            StatusText.Text = FormatFileOperationStatus(message);
+            if (refresh) RequestDesktopRefresh(clearIconCache: false, statusMessage: message);
         }
     }
 }

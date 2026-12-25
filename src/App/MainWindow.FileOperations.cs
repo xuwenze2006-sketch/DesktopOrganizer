@@ -123,7 +123,7 @@ namespace DesktopOrganizer
                 $"“{pending.DisplayName}”或目标文件夹已有文件操作正在进行", $"移动“{pending.DisplayName}”",
                 token => ExecuteJournaledPhysicalFolderMove(pending, journalEntry, token),
                 result => CompletePhysicalFolderMove(pending, result),
-                () => ShowQueuedPhysicalMove(pending, journalEntry))
+                () => ShowQueuedPhysicalMove(pending, journalEntry)) is not null
                 ? PhysicalFolderMoveResult.Queued : PhysicalFolderMoveResult.Rejected;
         }
 
@@ -450,7 +450,7 @@ namespace DesktopOrganizer
                 "已有文件操作正在进行，请完成后再撤销", "撤销文件移动",
                 token => ExecuteJournaledUndoFileMove(record, journalEntry, token),
                 result => CompleteUndoFileMove(record, result),
-                () => StatusText.Text = $"已排队：正在撤销“{record.DisplayName}”的文件移动…");
+                () => StatusText.Text = $"已排队：正在撤销“{record.DisplayName}”的文件移动…") is not null;
         }
 
         private void CompleteUndoFileMove(FileMoveUndoRecord record, JournaledUndoMoveCompletion completion)

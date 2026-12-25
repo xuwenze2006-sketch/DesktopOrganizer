@@ -66,17 +66,9 @@ public partial class MainWindow
             DestinationPath = destination,
             ExpectedIdentity = identity
         };
-        if (!TryReserveFileOperation([fullPath, destination, parent], "相关项目正在使用，请稍后重试。", out var keys)) return;
-        string message;
-        try
-        {
-            if (!TryPersistQueuedJournalEntries([entry], out string queueError))
-            {
-                StatusText.Text = $"无法记录此次重命名：{queueError}";
-                return;
-            }
-            StatusText.Text = $"正在重命名“{oldName}”…";
-            var result = await _fileOperationService.Enqueue(token => DispatchJournaledOperation(entry, () =>
+        var operation = TryQueueFileOperation(
+            [entry], [fullPath, destination, parent], "相关项目正在使用，请稍后重试。", "重命名",
+            token => DispatchJournaledOperation(entry, () =>
             {
                 token.ThrowIfCancellationRequested();
                 if (OtherDesktopContainsName(otherDesktops, oldName, newName))
@@ -86,25 +78,34 @@ public partial class MainWindow
                     ? FileOperationExecutionOutcome.Success(destination, identity)
                     : new FileOperationExecutionOutcome(FileOperationJournalState.Uncertain, destination,
                         ErrorCode: "result_identity_unverified", ErrorMessage: "改名后无法核对项目身份。");
-            }), _lifetimeCts.Token);
-            if (_isClosing || Dispatcher.HasShutdownStarted) return;
-            if (result.Entry.State == FileOperationJournalState.Succeeded)
-            {
-                QueueDesktopRename(fullPath, destination);
-                message = result.JournalPersisted ? $"已重命名为“{newName}”" : $"已重命名为“{newName}”，操作记录保存失败";
-            }
-            else
-            {
-                message = $"重命名未完成：{result.ErrorMessage ?? result.Entry.ErrorMessage}";
-            }
+            }),
+            result => CompleteDesktopRename(result, fullPath, destination, newName),
+            () => ShowQueuedFileCommand($"已排队：正在重命名“{oldName}”…"));
+        if (operation != null) await operation;
+    }
+
+    private void CompleteDesktopRename(
+        FileOperationDispatchResult result, string source, string destination, string newName)
+    {
+        string message;
+        if (!result.Executed)
+            message = $"未执行重命名：操作账本未能放行。{result.ErrorMessage}";
+        else if (result.Entry.State == FileOperationJournalState.Succeeded)
+        {
+            QueueDesktopRename(source, destination);
+            message = $"已重命名为“{newName}”";
         }
-        catch (OperationCanceledException) when (_isClosing) { return; }
-        catch (Exception error) { message = $"重命名未完成：{error.Message}"; }
-        finally { ReleaseFileOperation(keys); }
-        if (_isClosing || Dispatcher.HasShutdownStarted) return;
-        RebuildDesktopIcons();
-        StatusText.Text = message;
-        RequestDesktopRefresh(clearIconCache: false, statusMessage: message);
+        else
+            message = result.Entry.State switch
+            {
+                FileOperationJournalState.Canceled => "已取消重命名",
+                FileOperationJournalState.Uncertain => "无法确认重命名结果，请核对原位置和新名称",
+                _ => $"重命名未完成：{result.Entry.ErrorMessage ?? result.ErrorMessage}"
+            };
+
+        if (result.Executed && !result.JournalPersisted)
+            message += "，结果未写入账本，请人工核对";
+        FinishFileCommand(message, refresh: result.Executed);
     }
 
     private string? ValidateDesktopRenameInput(string name, string oldName, string parent, string[] otherDesktops)
