@@ -16,6 +16,52 @@ namespace DesktopOrganizer
         private static bool PathsEqual(string? first, string? second) =>
             DesktopItemIdentityReader.PathsEqual(first, second);
 
+        // 人已看过的目标不能从有文件 ID 降级为只凭路径判断。普通内容编辑不改变归属。
+        private static bool ReviewedDesktopIdentityMatches(DesktopItemIdentityInfo expected, DesktopItemIdentityInfo current) =>
+            string.IsNullOrWhiteSpace(expected.FileId) == string.IsNullOrWhiteSpace(current.FileId) &&
+            expected.CreationTimeUtcTicks == current.CreationTimeUtcTicks &&
+            InboxQueueManager.IdentitiesMatch(expected, current);
+
+        // 搜索、规则和标签只向后台传递已审阅的快照。整批共用一次桌面位置探测。
+        private async Task<bool> VerifyReviewedDesktopAsync(long? revision,
+            Func<DesktopPathSnapshot, CancellationToken, bool> verify, CancellationToken cancellation = default)
+        {
+            using var source = CancellationTokenSource.CreateLinkedTokenSource(_lifetimeCts.Token, cancellation);
+            var token = source.Token;
+            try
+            {
+                return await Task.Run(() =>
+                {
+                    var paths = _desktopPathResolver.Refresh();
+                    token.ThrowIfCancellationRequested();
+                    return paths.IsAvailable && paths.Revision == revision && verify(paths, token);
+                }, token);
+            }
+            catch (OperationCanceledException) when (token.IsCancellationRequested) { return false; }
+            catch (Exception error) when (error is IOException or UnauthorizedAccessException or ArgumentException
+                or NotSupportedException or System.Security.SecurityException)
+            {
+                _diagnostics.Log($"DESKTOP failed to verify reviewed items: {error.Message}");
+                return false;
+            }
+        }
+
+        // 仅在后台用独立快照核对指定项目，不从磁盘读取正文或枚举其它文件。
+        private static bool TryReadReviewedDesktopFile(DesktopPathSnapshot paths, string name, string path,
+            DesktopItemIdentityInfo expected, out DesktopItemIdentityInfo current, out FileAttributes? attributes)
+        {
+            current = expected;
+            attributes = null;
+            if (!IsDesktopChild(paths, path) || !PathsEqual(expected.LastKnownPath, path) ||
+                !string.Equals(Path.GetFileName(path), name, StringComparison.OrdinalIgnoreCase)) return false;
+
+            // 用户桌面的同名文件优先，即使公共桌面的原件仍在原位置。
+            string userPath = Path.Combine(paths.UserDesktop.Path!, name);
+            if (!PathsEqual(path, userPath) && Path.Exists(userPath)) return false;
+            current = DesktopItemIdentityReader.ReadFile(path, out attributes);
+            return attributes.HasValue && ReviewedDesktopIdentityMatches(expected, current);
+        }
+
         private void QueueDesktopRename(string? oldFullPath, string? newFullPath)
         {
             string oldPath = NormalizePersistedPath(oldFullPath);

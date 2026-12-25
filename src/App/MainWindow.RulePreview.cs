@@ -63,54 +63,26 @@ public partial class MainWindow
     }
 
     // 监听有延迟，界面已接纳的快照可能仍指向被替换的原件。在后台只读取计划中的文件身份。
-    internal async Task<bool> VerifyReviewedRuleFilesAsync(UserRulePreviewView preview)
-    {
-        var token = _lifetimeCts.Token;
-        try
+    internal Task<bool> VerifyReviewedRuleFilesAsync(UserRulePreviewView preview) =>
+        VerifyReviewedDesktopAsync(preview.Review.DesktopRevision, (paths, token) =>
         {
-            return await Task.Run(() =>
+            foreach (var action in preview.ExecutionPlan.Actions)
             {
-                var paths = _desktopPathResolver.Refresh();
-                if (!paths.IsAvailable || paths.Revision != preview.Review.DesktopRevision) return false;
-                foreach (var action in preview.ExecutionPlan.Actions)
+                token.ThrowIfCancellationRequested();
+                if (!preview.ExpectedItemIdentities.TryGetValue(action.DisplayName, out var expected)) return false;
+                if (expected.Kind == DesktopItemKind.ShellNamespace) continue;
+                string path = action.Location;
+                if (!TryReadReviewedDesktopFile(paths, action.DisplayName, path, expected,
+                        out var current, out var attributes)) return false;
+                if (preview.Review.Definition.ModifiedWithinDays.HasValue &&
+                    current.LastWriteTimeUtcTicks != expected.LastWriteTimeUtcTicks) return false;
+                if (preview.Review.Definition.RequireTopLevelProjectMarker)
                 {
-                    token.ThrowIfCancellationRequested();
-                    if (!preview.ExpectedItemIdentities.TryGetValue(action.DisplayName, out var expected)) return false;
-                    if (expected.Kind == DesktopItemKind.ShellNamespace) continue;
-                    string path = action.Location;
-                    if (!IsDesktopChild(paths, path) || !PathsEqual(expected.LastKnownPath, path)) return false;
-                    // 用户桌面的同名文件优先于公共桌面，即使公共桌面的原件仍在原位置。
-                    string userPath = Path.Combine(paths.UserDesktop.Path!, action.DisplayName);
-                    if (!PathsEqual(path, userPath) && Path.Exists(userPath)) return false;
-
-                    var current = DesktopItemIdentityReader.ReadFile(path, out var attributes);
-                    if (!attributes.HasValue || !RuleItemIdentityMatches(expected, current)) return false;
-                    if (preview.Review.Definition.ModifiedWithinDays.HasValue &&
-                        current.LastWriteTimeUtcTicks != expected.LastWriteTimeUtcTicks) return false;
-                    if (preview.Review.Definition.RequireTopLevelProjectMarker)
-                    {
-                        var classification = DesktopCategoryClassifier.ClassifyWithReliability(path, attributes);
-                        if (!classification.IsReliable || classification.Category.Key != "development-projects")
-                            return false;
-                    }
+                    var classification = DesktopCategoryClassifier.ClassifyWithReliability(path, attributes);
+                    if (!classification.IsReliable || classification.Category.Key != "development-projects")
+                        return false;
                 }
-                return true;
-            }, token);
-        }
-        catch (OperationCanceledException) when (token.IsCancellationRequested)
-        {
-            return false;
-        }
-        catch (Exception error) when (error is IOException or UnauthorizedAccessException or ArgumentException
-            or NotSupportedException or System.Security.SecurityException)
-        {
-            _diagnostics.Log($"RULE failed to verify preview: {error.Message}");
-            return false;
-        }
-    }
-
-    private static bool RuleItemIdentityMatches(DesktopItemIdentityInfo left, DesktopItemIdentityInfo right) =>
-        string.IsNullOrWhiteSpace(left.FileId) == string.IsNullOrWhiteSpace(right.FileId) &&
-        left.CreationTimeUtcTicks == right.CreationTimeUtcTicks &&
-        InboxQueueManager.IdentitiesMatch(left, right);
+            }
+            return true;
+        });
 }

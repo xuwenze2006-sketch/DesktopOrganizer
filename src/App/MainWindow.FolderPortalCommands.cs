@@ -3,7 +3,6 @@ namespace DesktopOrganizer;
 public partial class MainWindow
 {
     private const string ChangedPortalEntry = "入口内容已变化或暂时无法确认，请刷新后重新选择";
-    private long _clipboardCopyVersion;
 
     private void OpenFolderPortalEntry(FolderPortalInfo portal, ListBoxItem row, PortalDirectoryEntry entry) =>
         RunFolderPortalCommand(portal, row, entry, () =>
@@ -65,10 +64,7 @@ public partial class MainWindow
             var token = source.Token;
             try
             {
-                // 剪贴板由所有入口和其他程序共享。较早的核验不能抢在新请求前写入，也不能覆盖新内容。
-                if (copyPath) CancelPendingFileCopy();
-                long copyVersion = copyPath ? ++_clipboardCopyVersion : 0;
-                uint clipboardSequence = copyPath ? _desktopFileClipboard.Sequence : 0;
+                var clipboard = copyPath ? BeginTextCopy() : default;
                 string? error = await Task.Run(() =>
                 {
                     if (!FileOperationIdentityGuard.Matches(snapshot.RootPath, snapshot.RootIdentity))
@@ -85,7 +81,7 @@ public partial class MainWindow
                     entry != null && !HasCurrentRow(state, row, entry))
                     return;
 
-                if (copyPath && (copyVersion != _clipboardCopyVersion || clipboardSequence != _desktopFileClipboard.Sequence))
+                if (copyPath && !CanCompleteTextCopy(clipboard))
                     return;
 
                 if (error != null) StatusText.Text = error;

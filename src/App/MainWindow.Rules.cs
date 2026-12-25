@@ -777,7 +777,7 @@ namespace DesktopOrganizer
             {
                 if (!first.ExpectedItemIdentities.TryGetValue(action.DisplayName, out DesktopItemIdentityInfo? left) ||
                     !second.ExpectedItemIdentities.TryGetValue(action.DisplayName, out DesktopItemIdentityInfo? right) ||
-                    left == null || right == null || !RuleItemIdentityMatches(left, right))
+                    left == null || right == null || !ReviewedDesktopIdentityMatches(left, right))
                 {
                     return false;
                 }

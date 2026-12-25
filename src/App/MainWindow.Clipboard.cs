@@ -3,6 +3,19 @@ namespace DesktopOrganizer;
 public partial class MainWindow
 {
     private readonly IDesktopFileClipboard _desktopFileClipboard;
+    private long _clipboardCopyVersion;
+
+    // 文件复制、文件夹入口和搜索共用剪贴板。等待核验期间新发起的复制或外部写入优先。
+    internal readonly record struct ClipboardRequest(long Version, uint Sequence);
+
+    internal ClipboardRequest BeginTextCopy()
+    {
+        CancelPendingFileCopy();
+        return new(++_clipboardCopyVersion, _desktopFileClipboard.Sequence);
+    }
+
+    internal bool CanCompleteTextCopy(ClipboardRequest request) =>
+        request.Version == _clipboardCopyVersion && request.Sequence == _desktopFileClipboard.Sequence;
 
     private bool CanRouteFileClipboardShortcut() => !_isClosing && !_organizerPaused && !_isSafeModeActive &&
         !HasPendingFileOperations &&
