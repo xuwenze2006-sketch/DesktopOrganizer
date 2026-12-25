@@ -1,5 +1,6 @@
 using Microsoft.VisualStudio.TestTools.UnitTesting;
 using System.Collections.Concurrent;
+using System.IO;
 using System.Reflection;
 using System.Text.Json;
 using System.Windows.Threading;
@@ -100,6 +101,112 @@ public sealed class LayoutBackgroundWriterTests
     }
 
     [STATestMethod]
+    [DataRow("newer-write")]
+    [DataRow("closing")]
+    [DataRow("protected")]
+    public void LateFailure_DoesNotInvalidateNewerState(string change)
+    {
+        int writes = 0;
+        using var fixture = new Fixture(_ =>
+        {
+            if (Interlocked.Increment(ref writes) == 1)
+                throw new IOException("模拟第一次保存失败");
+        });
+        fixture.QueueWrite();
+        // 不处理 Dispatcher 消息，让旧失败提示滞留到下一次保存或状态变化之后。
+        fixture.WaitUntilIdle();
+        if (change == "newer-write")
+        {
+            fixture.QueueWrite();
+            fixture.WaitUntilIdle();
+            Assert.AreEqual(2, writes);
+        }
+        else if (change == "closing") fixture.SetClosing();
+        else fixture.ProtectWrites();
+
+        string current = change == "protected" ? fixture.Window.StatusText.Text : "当前提示";
+        fixture.Window.StatusText.Text = current;
+        fixture.DrainStatus();
+        Assert.AreEqual(current, fixture.Window.StatusText.Text);
+        Assert.AreEqual(change == "protected", fixture.Field<bool>("_layoutDirty"));
+    }
+
+    [STATestMethod]
+    public void LatestFailure_MarksDirtyAndAllowsNextSaveToRetry()
+    {
+        int writes = 0;
+        long saved = 0;
+        using var fixture = new Fixture(json =>
+        {
+            if (Interlocked.Increment(ref writes) == 1)
+                throw new IOException("模拟保存失败");
+            saved = LayoutJsonSerializer.Deserialize(json).Layout.SaveGeneration;
+        });
+        fixture.QueueWrite();
+        fixture.WaitUntilIdle();
+        fixture.DrainStatus();
+        Assert.IsTrue(fixture.Field<bool>("_layoutDirty"));
+        StringAssert.Contains(fixture.Window.StatusText.Text, "布局保存失败");
+        fixture.QueueWrite();
+        fixture.WaitUntilIdle();
+        fixture.DrainStatus();
+        Assert.AreEqual(2L, saved);
+        Assert.IsFalse(fixture.Field<bool>("_layoutDirty"));
+    }
+
+    [STATestMethod]
+    public void NewerSnapshotWhileWaitingForGate_OnlyWritesLatestGeneration()
+    {
+        var writes = new ConcurrentQueue<long>();
+        using var fixture = new Fixture(json =>
+            writes.Enqueue(LayoutJsonSerializer.Deserialize(json).Layout.SaveGeneration));
+        var gate = fixture.Field<SemaphoreSlim>("_layoutWriteGate");
+        gate.Wait();
+        try
+        {
+            fixture.QueueWrite();
+            Assert.IsTrue(SpinWait.SpinUntil(() => fixture.PendingSnapshotConsumed, Timeout));
+            fixture.QueueWrite();
+        }
+        finally
+        {
+            gate.Release();
+            fixture.WaitUntilIdle();
+        }
+        CollectionAssert.AreEqual(new long[] { 2 }, writes.ToArray());
+        Assert.AreEqual(1, gate.CurrentCount);
+    }
+
+    [STATestMethod]
+    public void SerializationFailure_DoesNotSupersedeLastValidSnapshotOrAdvanceGeneration()
+    {
+        var writes = new ConcurrentQueue<long>();
+        using var fixture = new Fixture(json =>
+            writes.Enqueue(LayoutJsonSerializer.Deserialize(json).Layout.SaveGeneration));
+        AppLayoutData layout = fixture.Field<AppLayoutData>("_appLayout");
+        var gate = fixture.Field<SemaphoreSlim>("_layoutWriteGate");
+        gate.Wait();
+        try
+        {
+            fixture.QueueWrite();
+            Assert.IsTrue(SpinWait.SpinUntil(() => fixture.PendingSnapshotConsumed, Timeout));
+            layout.FreeIcons["bad.txt"] = new IconPosition { X = double.NaN };
+            fixture.QueueWrite();
+            Assert.IsTrue(fixture.Field<bool>("_layoutDirty"));
+            Assert.AreEqual(1L, layout.SaveGeneration);
+        }
+        finally
+        {
+            gate.Release();
+            fixture.WaitUntilIdle();
+        }
+        layout.FreeIcons.Remove("bad.txt");
+        fixture.QueueWrite();
+        fixture.WaitUntilIdle();
+        CollectionAssert.AreEqual(new long[] { 1, 2 }, writes.ToArray());
+    }
+
+    [STATestMethod]
     public void CloseWhileWaitingForGate_DiscardsCapturedSnapshot_AndReleasesGate()
     {
         int writes = 0;
@@ -157,6 +264,16 @@ public sealed class LayoutBackgroundWriterTests
 
         public void SetClosing() =>
             typeof(MainWindow).GetField("_isClosing", PrivateInstance)!.SetValue(Window, true);
+
+        public void ProtectWrites()
+        {
+            typeof(MainWindow).GetField("_layoutWriteProtected", PrivateInstance)!.SetValue(Window, true);
+            typeof(MainWindow).GetField("_layoutDirty", PrivateInstance)!.SetValue(Window, true);
+            Window.StatusText.Text = "布局写入已保护";
+        }
+
+        public void DrainStatus() =>
+            Window.Dispatcher.Invoke(() => { }, DispatcherPriority.SystemIdle, CancellationToken.None, Timeout);
 
         public void WaitUntilIdle() => Assert.IsTrue(SpinWait.SpinUntil(
             () => Field<int>("_layoutWriterRunning") == 0, Timeout), "后台保存应已收尾。");

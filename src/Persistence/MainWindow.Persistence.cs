@@ -3,6 +3,7 @@ namespace DesktopOrganizer
 {
     public partial class MainWindow
     {
+        private static readonly JsonSerializerOptions LayoutWriteOptions = new() { WriteIndented = true };
         private volatile bool _layoutWriteProtected;
 
         private void ProtectLayoutWrites(string reason)
@@ -182,6 +183,32 @@ namespace DesktopOrganizer
             }
         }
 
+        // 只有 UI 线程捕获布局。序列化成功后才发布代次，避免失败的快照淘汰上次可写的内容。
+        private string CaptureLayoutSnapshot(bool queueWrite)
+        {
+            PrepareLayoutForPersistence();
+            long generation = checked(_layoutSaveGeneration + 1);
+            _appLayout.SaveGeneration = generation;
+            string json;
+            try
+            {
+                json = JsonSerializer.Serialize(_appLayout, LayoutWriteOptions);
+            }
+            catch
+            {
+                _appLayout.SaveGeneration = _layoutSaveGeneration;
+                throw;
+            }
+
+            lock (_layoutWriteLock)
+            {
+                // 后台写入只保留最新快照。同步保存直接接管本次写入，清除排队中的旧内容。
+                _layoutSaveGeneration = generation;
+                _pendingLayoutJson = queueWrite ? json : null;
+            }
+            return json;
+        }
+
         private void QueueLayoutWrite()
         {
             if (_layoutWriteProtected)
@@ -189,15 +216,9 @@ namespace DesktopOrganizer
                 _layoutDirty = true;
                 return;
             }
-            string json;
             try
             {
-                PrepareLayoutForPersistence();
-                _appLayout.SaveGeneration = ++_layoutSaveGeneration;
-                json = JsonSerializer.Serialize(_appLayout, new JsonSerializerOptions
-                {
-                    WriteIndented = true
-                });
+                CaptureLayoutSnapshot(queueWrite: true);
                 _layoutDirty = false;
             }
             catch (Exception exception)
@@ -205,12 +226,6 @@ namespace DesktopOrganizer
                 Debug.WriteLine($"Layout serialization failed: {exception}");
                 _layoutDirty = true;
                 return;
-            }
-
-            lock (_layoutWriteLock)
-            {
-                // 写入尚未开始时直接用最新快照覆盖旧快照；无需把每次拖动都写入磁盘。
-                _pendingLayoutJson = json;
             }
 
             if (Interlocked.CompareExchange(ref _layoutWriterRunning, 1, 0) == 0)
@@ -222,6 +237,7 @@ namespace DesktopOrganizer
 
         private async Task RunLayoutWriterAsync()
         {
+            long generation = 0;
             try
             {
                 while (!_isClosing)
@@ -229,6 +245,7 @@ namespace DesktopOrganizer
                     string? json;
                     lock (_layoutWriteLock)
                     {
+                        generation = _layoutSaveGeneration;
                         json = _pendingLayoutJson;
                         _pendingLayoutJson = null;
                     }
@@ -247,6 +264,11 @@ namespace DesktopOrganizer
                             return;
                         }
 
+                        // 同步保存或后续编辑可能在等锁期间发布了新快照。
+                        lock (_layoutWriteLock)
+                        {
+                            if (generation != _layoutSaveGeneration) continue;
+                        }
                         _backgroundLayoutWriter(json);
                     }
                     finally
@@ -266,6 +288,8 @@ namespace DesktopOrganizer
                 {
                     _ = Dispatcher.BeginInvoke(DispatcherPriority.ApplicationIdle, new Action(() =>
                     {
+                        // 提示被推迟到空闲时，旧失败不能把更新的布局重新标为未保存。
+                        if (_isClosing || _layoutWriteProtected || generation != _layoutSaveGeneration) return;
                         _layoutDirty = true;
                         StatusText.Text = "布局保存失败，将在下次操作时重试";
                     }));
@@ -303,17 +327,7 @@ namespace DesktopOrganizer
             try
             {
                 _layoutSaveTimer.Stop();
-                PrepareLayoutForPersistence();
-                _appLayout.SaveGeneration = ++_layoutSaveGeneration;
-                string json = JsonSerializer.Serialize(_appLayout, new JsonSerializerOptions
-                {
-                    WriteIndented = true
-                });
-
-                lock (_layoutWriteLock)
-                {
-                    _pendingLayoutJson = null;
-                }
+                string json = CaptureLayoutSnapshot(queueWrite: false);
 
                 // 退出不能无限等待被杀毒软件、网络重定向目录或异常磁盘 I/O 占用的写锁。
                 // 两秒内取得锁就正常原子保存；超时则写入独立恢复文件，下次启动优先恢复。
