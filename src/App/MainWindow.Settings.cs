@@ -559,21 +559,7 @@ namespace DesktopOrganizer
             }
 
             RebuildDesktopIconsAndSaveLayout();
-            bool layoutChanged = _appLayout.Groups.Count != previousLayout.Count ||
-                                 _appLayout.Groups.Any(group =>
-                                     !previousLayout.TryGetValue(
-                                         group.Id,
-                                         out GroupLayoutSnapshot? snapshot) ||
-                                     snapshot == null ||
-                                     group.X != snapshot.X ||
-                                     group.Y != snapshot.Y ||
-                                     group.Width != snapshot.Width ||
-                                     group.Height != snapshot.Height ||
-                                     group.IsCollapsed != snapshot.IsCollapsed ||
-                                     group.IsSizeLocked != snapshot.IsSizeLocked ||
-                                     group.UseUniformTrackWidth != snapshot.UseUniformTrackWidth ||
-                                     group.DesktopRole != snapshot.DesktopRole);
-            if (layoutChanged)
+            if (!GroupLayoutMatches(previousLayout))
             {
                 SetSmartLayoutUndoSnapshot(null);
             }
@@ -593,33 +579,6 @@ namespace DesktopOrganizer
             StatusText.Text = _appLayout.ReserveTemporaryWorkspace
                 ? "智能布局会优先保留主屏底部约三分之一临时区域"
                 : "智能布局可使用整个桌面工作区";
-        }
-
-        private void AutoFitAllGroupsButton_Click(object sender, RoutedEventArgs e)
-        {
-            if (_appLayout.Groups.Count == 0)
-            {
-                StatusText.Text = "当前没有分类框";
-                return;
-            }
-
-            Dictionary<string, GroupLayoutSnapshot> attemptSnapshot = CaptureGroupLayoutSnapshot();
-            foreach (GroupInfo group in _appLayout.Groups)
-            {
-                group.IsSizeLocked = false;
-            }
-
-            bool arranged = ArrangeGroupsSmartly();
-            if (!arranged)
-            {
-                RestoreGroupLayoutSnapshot(attemptSnapshot);
-                StatusText.Text = "可用桌面空间不足，分类框保持原尺寸和位置";
-                return;
-            }
-
-            SetSmartLayoutUndoSnapshot(attemptSnapshot);
-            RebuildDesktopIconsAndSaveLayout();
-            StatusText.Text = $"已适应并按内容数量重新排列 {_appLayout.Groups.Count} 个分类框；当前展开/收起状态保持不变";
         }
 
         private void ScheduleControlPanelAutoCollapse()

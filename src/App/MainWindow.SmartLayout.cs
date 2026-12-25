@@ -1,4 +1,4 @@
-// 分组折叠、智能布局与撤销
+// 分组折叠与智能布局
 namespace DesktopOrganizer
 {
     public partial class MainWindow
@@ -99,95 +99,50 @@ namespace DesktopOrganizer
             CollapseGroupsButton.Content = GetVisibleGroupsToggleHeader();
         }
 
-        private void SmartArrangeGroupsButton_Click(object sender, RoutedEventArgs e)
+        private void SmartArrangeGroupsButton_Click(object sender, RoutedEventArgs e) =>
+            ApplySmartLayout(fitAll: false);
+
+        private void AutoFitAllGroupsButton_Click(object sender, RoutedEventArgs e) =>
+            ApplySmartLayout(fitAll: true);
+
+        private void ApplySmartLayout(bool fitAll)
         {
+            if (!CanExecuteSmartLayoutCommand()) return;
             if (_appLayout.Groups.Count == 0)
             {
                 StatusText.Text = "当前没有可排列的分组";
                 return;
             }
 
-            Dictionary<string, GroupLayoutSnapshot> attemptSnapshot = CaptureGroupLayoutSnapshot();
-            bool arranged = ArrangeGroupsSmartly();
-            if (!arranged)
+            var before = CaptureGroupLayoutSnapshot();
+            if (fitAll)
             {
-                RestoreGroupLayoutSnapshot(attemptSnapshot);
+                foreach (GroupInfo group in _appLayout.Groups) group.IsSizeLocked = false;
+            }
+
+            if (!ArrangeGroupsSmartly())
+            {
+                RestoreGroupLayoutSnapshot(before);
                 StatusText.Text = "可用桌面空间不足，布局保持不变";
                 return;
             }
 
-            SetSmartLayoutUndoSnapshot(attemptSnapshot);
+            if (GroupLayoutMatches(before))
+            {
+                StatusText.Text = "分组布局没有变化";
+                return;
+            }
+
+            SetSmartLayoutUndoSnapshot(before);
             RebuildDesktopIconsAndSaveLayout();
             string workspaceNote = _lastSmartLayoutPreservedWorkspace
                 ? "，已保留主屏底部约三分之一临时区域"
                 : _appLayout.ReserveTemporaryWorkspace
                     ? "，因空间不足已使用完整工作区"
                     : string.Empty;
-            StatusText.Text = $"智能布局完成{workspaceNote}；已固定主要分组，其他分类按需展开，可点击“撤销布局”恢复";
-        }
-
-        private void SetSmartLayoutUndoSnapshot(Dictionary<string, GroupLayoutSnapshot>? snapshot)
-        {
-            _lastSmartLayoutSnapshot = snapshot;
-            UndoSmartLayoutButton.IsEnabled = snapshot is not null;
-        }
-
-        private Dictionary<string, GroupLayoutSnapshot> CaptureGroupLayoutSnapshot()
-        {
-            var snapshot = new Dictionary<string, GroupLayoutSnapshot>(StringComparer.OrdinalIgnoreCase);
-            foreach (GroupInfo group in _appLayout.Groups)
-            {
-                snapshot[group.Id] = new GroupLayoutSnapshot(
-                    group.X,
-                    group.Y,
-                    group.Width,
-                    group.Height,
-                    group.IsCollapsed,
-                    group.IsSizeLocked,
-                    group.UseUniformTrackWidth,
-                    group.DesktopRole);
-            }
-
-            return snapshot;
-        }
-
-        private void RestoreGroupLayoutSnapshot(
-            IReadOnlyDictionary<string, GroupLayoutSnapshot> layoutSnapshot)
-        {
-            foreach (GroupInfo group in _appLayout.Groups)
-            {
-                if (!layoutSnapshot.TryGetValue(group.Id, out GroupLayoutSnapshot? snapshot) ||
-                    snapshot == null)
-                {
-                    continue;
-                }
-
-                group.X = snapshot.X;
-                group.Y = snapshot.Y;
-                group.Width = snapshot.Width;
-                group.Height = snapshot.Height;
-                group.IsCollapsed = snapshot.IsCollapsed;
-                group.IsSizeLocked = snapshot.IsSizeLocked;
-                group.UseUniformTrackWidth = snapshot.UseUniformTrackWidth;
-                group.DesktopRole = snapshot.DesktopRole;
-                ClampGroupToCanvas(group);
-            }
-        }
-
-        private void UndoSmartLayoutButton_Click(object sender, RoutedEventArgs e)
-        {
-            if (_lastSmartLayoutSnapshot == null)
-            {
-                SetSmartLayoutUndoSnapshot(null);
-                StatusText.Text = "没有可撤销的智能布局";
-                return;
-            }
-
-            RestoreGroupLayoutSnapshot(_lastSmartLayoutSnapshot);
-
-            SetSmartLayoutUndoSnapshot(null);
-            RebuildDesktopIconsAndSaveLayout();
-            StatusText.Text = "已恢复智能布局前的位置和尺寸";
+            string result = fitAll ? $"已适应并排列 {_appLayout.Groups.Count} 个分类框" : "智能布局完成";
+            string undo = _lastSmartLayoutSnapshot != null ? "，可点击“撤销布局”恢复" : string.Empty;
+            StatusText.Text = result + workspaceNote + undo;
         }
 
         /// <summary>
@@ -342,8 +297,6 @@ namespace DesktopOrganizer
                 GetFolderPortalObstacles(),
                 GetRecycleBinWidgetObstacle());
         }
-
-        // ==================== 分组拖拽、缩放、重命名与删除 ====================
 
     }
 }

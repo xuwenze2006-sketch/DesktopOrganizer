@@ -70,6 +70,7 @@ namespace DesktopOrganizer
         {
             UpdateUndoFileMoveButton();
             UpdateEmptyRecycleBinCommands();
+            UpdateSmartLayoutUndoButton();
         }
 
         private string FormatFileOperationStatus(string message) =>
@@ -243,7 +244,7 @@ namespace DesktopOrganizer
         {
             if (rebuild) RebuildDesktopIcons();
             StatusText.Text = FormatFileOperationStatus(message);
-            if (refresh) RequestDesktopRefresh(clearIconCache: false, statusMessage: StatusText.Text);
+            if (refresh) RequestRefreshAfterFileChange(StatusText.Text);
         }
     }
 }

@@ -923,12 +923,13 @@
                                                 Style="{StaticResource PanelCommandButtonStyle}"
                                                 Click="AutoClassifyButton_Click"
                                                 ToolTip="本地识别文件类型和开发项目；不会移动真实文件"/>
-                                        <Button Content="智能布局"
+                                        <Button x:Name="SmartArrangeGroupsButton"
+                                                Content="智能布局"
                                                 Tag="▦"
                                                 AutomationProperties.AutomationId="smart-layout"
-                                         Style="{StaticResource PanelCommandButtonStyle}"
-                                         Click="SmartArrangeGroupsButton_Click"
-                                         ToolTip="按内容数量从多到少优先占用顶部位置，以最多三列瀑布流紧贴排列；不受总面板影响"/>
+                                                Style="{StaticResource PanelCommandButtonStyle}"
+                                                Click="SmartArrangeGroupsButton_Click"
+                                                ToolTip="按内容数量从多到少优先占用顶部位置，以最多三列瀑布流紧贴排列；不受总面板影响"/>
                                         <Button Content="工作区"
                                                 Tag="▤"
                                                 AutomationProperties.AutomationId="workspaces"
@@ -969,7 +970,8 @@
                                                       Style="{StaticResource PanelCommandToggleStyle}"
                                                       Click="EditModeToggle_Click"
                                                       ToolTip="开启后才允许移动、缩放、删除分组及拖动图标"/>
-                                        <Button Content="适应全部"
+                                        <Button x:Name="AutoFitAllGroupsButton"
+                                                Content="适应全部"
                                                 Tag="↔"
                                                 AutomationProperties.AutomationId="fit-all"
                                                 Style="{StaticResource PanelCommandButtonStyle}"

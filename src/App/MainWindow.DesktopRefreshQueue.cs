@@ -6,6 +6,7 @@ public partial class MainWindow
     private readonly DesktopRefreshDebouncer _refreshDebouncer;
     private readonly DesktopRefreshDebouncer _incompleteScanRetry;
     private DesktopRefreshRequest? _pendingRefresh;
+    private DesktopRefreshRequest? _readingRefresh;
     private bool _clearIconsOnRecovery;
     private Task? _refreshWorker;
     internal bool IsDesktopRefreshRunning => _refreshWorker != null;
@@ -37,9 +38,23 @@ public partial class MainWindow
     private void CancelActiveDesktopRefresh()
     {
         _pendingRefresh = null;
+        _readingRefresh = null;
         _clearIconsOnRecovery = false;
         _incompleteScanRetry.Cancel();
         _refreshCancellationEpoch.Advance();
+    }
+
+    // 文件任务完成后，已枚举但尚未交给界面的旧列表不能再应用。
+    // 保留原请求的清缓存意图和已排队的后续请求，旧状态提示由本次结果替代。
+    private void RequestRefreshAfterFileChange(string? statusMessage, bool clearIconCache = false)
+    {
+        if (_readingRefresh is { } reading)
+        {
+            clearIconCache |= reading.ClearIconCache;
+            _readingRefresh = null;
+            _refreshCancellationEpoch.Advance();
+        }
+        RequestDesktopRefresh(clearIconCache, statusMessage);
     }
 
     private void RequestDesktopRefresh(bool clearIconCache, string? statusMessage)
@@ -81,6 +96,7 @@ public partial class MainWindow
         _incompleteScanRetry.Cancel();
         DesktopRefreshRequest request = _pendingRefresh;
         _pendingRefresh = null;
+        _readingRefresh = request;
         return _refreshWorker = RunDesktopRefreshAsync(request);
     }
 
@@ -95,6 +111,7 @@ public partial class MainWindow
             // 启动、手动刷新和监听共用收尾。已排队的请求在上一份快照处理完后再开始。
             await Dispatcher.InvokeAsync(() =>
             {
+                _readingRefresh = null;
                 _refreshWorker = null;
                 _ = StartPendingDesktopRefresh();
             }, DispatcherPriority.Background);
