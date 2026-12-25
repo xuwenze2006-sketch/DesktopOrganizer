@@ -322,16 +322,20 @@
       // Fold before the shoulder opens so the hand travels in a close arc.
       // Extend after lowering, rather than reaching straight out on release.
       const arcLift = 4*lift*(1-lift);
+      // Give the knit room at the elbow. Counter-rotate the forearm so
+      // the relaxed hand still hangs beside the skirt. Fade out on lift.
+      const easeOut = .094*(1-lift);
       upper.rotation.set(-.851*lift+.11*arcLift+beatAt(0,"shoulder")+.084*settleArm+.031*lean+sway+.053*right, .166*lift-.22*arcLift,
-        -.597*lift+.14*arcLift-.418*lead-.83*release-.025*lean-.017*breath-.046*right, "YXZ");
-      lower.rotation.set(-1.542*bend-.039*lean-.042*settleArm-.34*release-.163*right, .366*bend, -.523*bend+.982*lead, "YXZ");
+        -.597*lift+.14*arcLift-.418*lead-.83*release-.025*lean-.017*breath-.046*right-easeOut, "YXZ");
+      lower.rotation.set(-1.542*bend-.039*lean-.042*settleArm-.34*release-.163*right, .366*bend, -.523*bend+.982*lead+easeOut, "YXZ");
       lower.quaternion.multiply(twist.setFromAxisAngle(axis,-.299*roll));
       wrist.rotation.set(-.299*roll+.52*release+.031*breath+.074*right, .228*roll,
         -.517*roll+.027*balance+.063*right, "YXZ");
       wrist.quaternion.multiply(twist.setFromAxisAngle(palmAxis,-.868*follow));
       // Keep the resting fingertips just outside the pleats as the elbow relaxes.
       other.rotation.set(-sway+.067*greet+.035*lean+.048*left, 0,
-        .016*idle+.021*breath+.053*greet+.032*lean+.044*left, "YXZ");
+        .112+.016*idle+.021*breath+.053*greet+.032*lean+.044*left, "YXZ");
+      elbow.rotation.z = -.119;
       elbow.rotation.x = -.057*greet-.073*lean-.026*breath-.16*left;
       hand.rotation.z = -.031*balance-.086*greet+.067*left;
 

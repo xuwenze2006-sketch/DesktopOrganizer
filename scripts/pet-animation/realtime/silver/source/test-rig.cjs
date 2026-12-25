@@ -4,6 +4,8 @@ const {gunzipSync} = require("node:zlib");
 const T = require("../../vendor/three.min.js");
 global.window = {};
 require("../avatar.js");
+require("../contact-wasm.js");
+require("../triangles.js");
 require("../cloth.js");
 require("../motion.js");
 

@@ -1,6 +1,6 @@
 # 银发伙伴 · 三维展示台
 
-用 Edge 或 Chrome 打开 [三维展示台](index.html)。页面离线读取同目录的 `avatar.js`、`cloth.js`、`motion.js`、`viewer.js`、`viewer.css` 和上级目录的 `avatar-loader.js`、`vendor/`，无需启动桌面整理。移动网页时保留这几个文件的相对位置。桌面整理继续使用原来的黑发伙伴。
+用 Edge 或 Chrome 打开 [三维展示台](index.html)。页面离线读取同目录的 `avatar.js`、`contact-wasm.js`、`triangles.js`、`cloth.js`、`motion.js`、`viewer.js`、`viewer.css` 和上级目录的 `avatar-loader.js`、`vendor/`，无需启动桌面整理。移动网页时保留这几个文件的相对位置。桌面整理继续使用原来的黑发伙伴。
 
 打开后她会挥手打招呼，随后自然呼吸、眨眼，偶尔移开视线、换重心和放松手指。待机时，在全身、上身或特写的正面和斜前方视角移动鼠标，她会先看向光标，再转头，肩膀随后跟进。移出画面或让光标停留片刻，她会慢慢收回视线。拖动旋转和触屏操作不会触发跟随。
 
@@ -18,7 +18,11 @@
 
 `cloth.js` 在原有形变之上用 400 个质点模拟两袖、针织衫下部和裙摆。每秒计算 120 步，重力、骨骼运动和短时风力驱动质点，沿布面和斜向的距离约束限制伸缩。袖口、肩部和裙腰固定，腿部轮廓随动作更新。运行时根据形变更新光照方向，近看可见针织纹和斜纹。模拟和织纹由展示台提供，不随 VRM 导出。
 
-布料自碰撞随模拟一起开启。抬臂时肘窝两侧互相挤压，袖子贴近身体时会让开针织衫。针织衫的翻边能沿裙腰滑动，压到裙腰时向外撑开。16 道裙褶分别随下摆的运动开合，在折回处用褶面到对侧折边的有向距离限制挤压，回落时保留褶深。碰撞只在这些容易接触的部位采样，不覆盖任意三角面之间的碰撞。
+布料自碰撞随模拟一起开启。每个物理步先约束肘窝、袖侧、针织衫翻边和 16 道裙褶，保留回落时的褶深。每次绘制新姿势前，`triangles.js` 按实际骨骼和形变更新两袖、针织衫和裙子的 55,936 个三角面。碰撞模块用分层包围盒排除远处的面，再检查可能接触的三角面，包括边与边交叉和共面重叠。接触处的推力沿附近布面逐渐减弱，衣摆沿裙腰向外让开。裙摆内衬沿褶面向内偏移，跟随外层开合。
+
+不同裁片之间每帧都做碰撞检测。浏览器连续多次检测超过 10 毫秒时，尚未发生自碰撞的四块裁片轮流检查，每块最多等 3 帧。已发生自碰撞的裁片每帧检查，直到分离。每 32 帧重新测量完整检测的耗时，恢复流畅后自动回到每帧全量检查。
+
+相邻网格、缝合的袖窿、两边都固定的面以及仅用于封口着色的三角扇不互相推挤。离散检查不会追踪帧间扫过的路径，极快动作仍可能短暂穿透。浏览器不支持 WebAssembly SIMD 时保留上述物理步中的局部约束。碰撞模块已嵌入 `contact-wasm.js`，看模型无需安装 Rust。
 
 ## 模型源文件
 
@@ -40,8 +44,12 @@ node scripts/pet-animation/realtime/silver/source/verify-fluidity.cjs
 node scripts/pet-animation/realtime/silver/source/verify-cloth.cjs
 # 在挥手中途切到倾听并连续吹风，检查袖料、衣摆、裙褶的间隙和网格拉伸。
 node scripts/pet-animation/realtime/silver/source/verify-contact.cjs
+# 检查折回、边与边交叉、闭合接缝、固定片、共面重叠和分离。
+node scripts/pet-animation/realtime/silver/source/verify-triangles.cjs
 New-Item -ItemType Directory -Force artifacts/silver-review
 python -B scripts/pet-animation/realtime/silver/source/build.py artifacts/silver-review/silver.vrm
 ```
+
+修改 `source/contact.rs` 后，用带有 `wasm32-unknown-unknown` 目标的 Rust 运行 `node scripts/pet-animation/realtime/silver/source/build-contact.cjs`。追加 `--check` 只比对编译结果，不改文件。本版使用 rustc 1.98.0，其他版本的编译结果可能有字节差异。
 
 当前建模环境为 Python 3.14 和 NumPy 2.4。离线包使用 gzip 和 Base64 封装同一份 VRM。展示台启用了 MToon 顶点色，并在 `viewer.js` 中沿发束添加深浅笔触、断续高光和随视角变化的轮廓光。正面透过薄刘海隐约可见的眉尾会在转向侧面时淡出。导出的 VRM 保留发束、UV 和顶点色，其他查看器不会自动加载展示台的着色代码，忽略顶点色时头发与皮肤可能偏白。以展示台为配色参照。

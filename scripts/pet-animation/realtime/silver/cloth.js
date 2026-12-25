@@ -121,7 +121,8 @@
     // along the bias on the longer return instead of stretching that lip.
     const lift = [0,.36,.78,.91,.91,.91,.63,.05,-.06,-.06,-.16,-.1,.03,.01];
     const slide = [0,-.05,-.14,-.15,-.15,-.15,.06,.38,.53,.53,.55,.52,.40,.18];
-    const taper = [0,.52,.92,1,1,1,1,1,1,1,.98,.84,.63,.39,.21,.08];
+    // Match lining rows 0..4 to the outer rows 11,10,9,7,5.
+    const taper = [.84,.98,1,1,1,1,1,1,1,1,.98,.84,.63,.39,.21,.08];
     for (let j=0; j<around; j++) {
       const index = (row,c) => row*cols+(14*j+c)%cols;
       const radial = new T.Vector3().fromBufferAttribute(base,index(4,5));
@@ -297,6 +298,8 @@
         vertices[dest+2] = original[dest+2]+offsets[a+2]*u+offsets[b+2]*v+offsets[c+2]*w+offsets[d+2]*x;
       }
       if (folds) folds.write(vertices,fraction);
+    }
+    function publish() {
       // shell() duplicates the first loop in reverse order for its own
       // shading. Its centre follows the mean, including the inner skirt.
       if (moveCap) {
@@ -319,13 +322,13 @@
       geometry.attributes.normal.copyArray(normals.array);
       position.needsUpdate = geometry.attributes.normal.needsUpdate = true;
     }
-    return {base, write, restore, folds};
+    return {base, write, restore, folds, publish};
   }
 
   function cage(T, mesh, cut, dt, legs) {
     const {around,rings,cols,stiffness,drag,reach} = cut;
     const skirt = cut === patterns.skirt, knit = cut === patterns.knit;
-    const {base,write,restore,folds} = surface(T,mesh,cut);
+    const {base,write,restore,folds,publish} = surface(T,mesh,cut);
     const attr = mesh.geometry.attributes, morph = mesh.geometry.morphAttributes.position;
     const vector = () => new T.Vector3();
     const particles = [], constraints = [];
@@ -495,7 +498,7 @@
       }
       write(offsets,fraction);
     }
-    return {cut,at,particles,base,predict,stretch,finish,draw,restore};
+    return {mesh,cut,at,particles,base,predict,stretch,finish,draw,publish,restore};
   }
 
   window.StudyPet3D.createSilverCloth = function (T, scene, hz) {
@@ -514,6 +517,7 @@
       pieces.push(cage(T,node,cut,1/hz,legs));
     });
     const collide = contacts(T,pieces);
+    const triangles = window.StudyPet3D.createTriangleContacts(T,pieces);
     const hips = scene.getObjectByName("hips");
     let fresh = true, enabled = true, gustTime = -Infinity, lastDraw = -1, elapsed = 0;
     return {
@@ -552,6 +556,11 @@
       draw(fraction) {
         if (!enabled || fresh || fraction === lastDraw) return;
         for (const piece of pieces) piece.draw(fraction);
+        // Use the interpolated skeleton actually sent to the GPU. Never
+        // feed display-rate corrections back into the fixed-step solver.
+        hips.updateWorldMatrix(true,true);
+        triangles();
+        for (const piece of pieces) piece.publish();
         lastDraw = fraction;
       }
     };

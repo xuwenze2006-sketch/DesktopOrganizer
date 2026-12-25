@@ -101,8 +101,8 @@ def skirt(add):
     # The first rows run down the inside of the hem, roll under, then turn
     # back up the outside to meet the sweater. No exposed disk at the hem.
     h, inset, edge_tone = np.array([
-        (62,9,.36), (24,3,.48), (6,2,.53), (1.2,1.75,.51),
-        (0,1.2,.48), (.12,.5,.59), (.94,.09,.75), (1.8,0,.96),
+        (38,0,.36), (13,0,.48), (6,0,.53), (1.8,0,.51),
+        (.12,.5,.48), (.12,.5,.59), (.94,.09,.75), (1.8,0,.96),
         (3.1,0,1), (6,0,1), (13,0,1), (38,0,1), (74,0,1),
         (111,0,1), (156,0,1), (195,0,1), (219,0,1), (235,0,1),
         (247,0,1), (253,0,1), (260,0,1), (274,0,1), (282,0,1)
@@ -124,7 +124,16 @@ def skirt(add):
     light = .058*bell((h-95)/112)*c**2
     colors = tint(h,(0,[170,71,79]),(80,[175,76,82]),(220,[169,69,76]),(282,[133,45,57]))
     colors = colors*(edge_tone*value*(1-shade+light))[...,None]
-    shell(add,'Skirt folds','hips',xyz(x,y,z),colors)
+    points = xyz(x,y,z)
+    # Pair the lining with outer rings 11, 10, 9, 7 and 5. Offset along
+    # the inward bisector at each corner: a radial inset pushes the
+    # reversed faces of a knife pleat through its outer lip.
+    lining = points[:5]
+    tangent = np.roll(lining,-1,axis=1)-lining
+    inward = unit(xyz(tangent[:,:,2],0,-tangent[:,:,0]))
+    lining += .60*unit(inward+np.roll(inward,1,axis=1))
+    lining[-1,:,1] -= .45
+    shell(add,'Skirt folds','hips',points,colors)
 
 
 def _knit(add, name, bone, controls, stripes, side=0):
