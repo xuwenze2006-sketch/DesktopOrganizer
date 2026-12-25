@@ -31,8 +31,10 @@
 | `MainWindow.DesktopSnapshot.cs` | 刷新和自动分类共用的快照校验、故障恢复及重试。普通刷新可沿用已知 Shell 项，分类须有完整快照 |
 | `MainWindow.DesktopPaths.cs` | 位置版本校验、监听重绑、扫描后补读与低频路径巡检 |
 | `src/Desktop/DesktopRefreshDebouncer.cs` | 监听通知和失败重试各用一个计时器。回到界面线程再检查版本，拦截已取消或替换的回调 |
-| `MainWindow.DesktopIdentity.cs` | 真实文件 ID 与 Shell parsing name 身份迁移 |
+| `MainWindow.DesktopIdentity.cs` | 真实文件 ID 与 Shell parsing name 身份迁移，规则、搜索、图标和标签共用的后台文件复核 |
 | `MainWindow.IconVisuals.cs` | 图标视觉、菜单、多选 |
+| `MainWindow.IconActions.cs` | 桌面图标双击与菜单打开、显示的目标及异步回调核对 |
+| `MainWindow.ItemTags.cs` | 图标标签编辑、批量增删、单项改名跟随及冲突反馈 |
 | `MainWindow.AsyncIcons.cs` | 占位图、异步等待者、缓存代次与 Dispatcher 回填 |
 | `MainWindow.GroupVisuals.cs` | 分类框视觉、尺寸、排序与虚拟化面板装配 |
 | `MainWindow.GroupPeek.cs` | 收起分类框的延迟悬停预览、运行时状态和虚拟化释放 |
@@ -43,16 +45,18 @@
 | `src/Files/PhysicalFolderMoveRequest.cs` | 真实移动的路径边界、重名授权、排队选名和执行前复核 |
 | `MainWindow.FileOperationQueue.cs` | 已显示项目身份、路径预留、按操作类型写前登记、异步派发、异常收尾和按钮联动 |
 | `MainWindow.DesktopRename.cs` | 显示身份核验、名称输入、按句柄改名与结果回填 |
-| `MainWindow.FileSelection.cs` | 复制和右键回收共用的菜单选区快照、归属与身份复核 |
+| `MainWindow.FileSelection.cs` | 复制、回收、菜单打开和编辑标签的选区快照、归属与身份复核 |
 | `MainWindow.FileCopy.cs` | 待处理复制请求、跟随复制的粘贴和旧剪贴板保护 |
 | `src/Files/FileClipboardSources.cs` | 复制和粘贴共用的源身份核验，按路径去重，批量读取切到后台 |
-| `MainWindow.Clipboard.cs` | 剪贴板粘贴目标、批量预检调度和 Windows Shell 返回后的结果核对 |
+| `MainWindow.Clipboard.cs` | 剪贴板粘贴目标、批量预检调度、复制请求版本、系统剪贴板序号与 Shell 返回后的结果核对 |
 | `MainWindow.FileOperations.cs` | 移动、逐项回收和撤销的任务准备、结果回填及布局同步 |
 | `MainWindow.Workspaces.cs` | 命名工作区的创建、复制、预览、切换、覆盖、重命名和删除 |
 | `MainWindow.Inbox.cs` | 待整理收件箱入口、建议审阅和布局应用 |
 | `MainWindow.InboxReview.cs` | 收件箱展示行、工作区、项目身份、归属与建议复核 |
 | `src/Inbox/ManualGroupMembership.cs` | 为规则和收件箱建立手工归属索引 |
 | `MainWindow.Search.cs` | 当前桌面搜索、智能视图、定位和分组展开 |
+| `MainWindow.SearchReview.cs` | 结果行身份、工作区及当前搜索条件校验 |
+| `DesktopSearchWindow.Actions.cs` | 搜索内刷新、操作撤回与核验后的定位、打开、显示和复制 |
 | `MainWindow.FocusTimer.cs` | 控制面板专注计时、当前会话轮数与无打扰完成提示 |
 | `MainWindow.FocusWorkspace.cs` | 任务目标、今日摘要、偏好防抖保存、专注工作台与退出接线 |
 | `MainWindow.Rules.cs` | 用户规则、标签、预览、执行门禁和 JSON 导入导出 |

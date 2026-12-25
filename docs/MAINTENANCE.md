@@ -186,6 +186,16 @@
 | 确认规则时项目已替换、改组或变更工作区 | `RuleManagerWindow.ReviewRuleAsync` 后台核验计划文件，再由 `MainWindow.RulePreview.cs` 核对计划、来源与目标。 | `RuleExecutionContinuityTests`、`RuleExecutionContinuityWindowTests` |
 | 收件箱旧行、目标变更或标签草稿冲突 | `MainWindow.InboxReview.cs` 对比展示副本与当前扫描缓存。批量处理跳过过期行，标签冲突时保留草稿。 | `InboxActionContinuityTests`、`InboxBatchSelectionTests` |
 
+### 搜索、快速操作与桌面标签
+
+| 现象 | 排查入口 | 离线用例 |
+|---|---|---|
+| 翻页或 F5 后选择了同名替换件，或撤销占位项出现在筛选里 | `DesktopSearchWindow.xaml.cs` 比较已显示的行和目标身份。索引独立缓存，`DesktopSearchIndexCache` 排除等待确认的撤销项。 | `DesktopSearchContinuityTests` |
+| 选中行已不符合标签或分组条件，仍能打开或复制 | `DesktopSearchIndex.StillMatches` 用原有匹配逻辑复核一行。`DesktopSearchWindow.Actions.cs` 在后台核验前后各检查一次，切换结果或退出时撤回请求。 | `DesktopSearchActionTests` |
+| 定位后图标双击或右键目标不对 | `MainWindow.IconActions.cs` 比较首次按下、打开菜单和执行时的目标，菜单选区交给 `MainWindow.FileSelection.cs`。 | `LocatedIcon_UsesTheSameFileForQuickActions` |
+| 多选标签写到了新选区，或覆盖同步标签 | `MainWindow.ItemTags.cs` 区分单项替换和批量增删。`SimpleInputDialog.TryAcceptInputAsync` 核验期间可取消，失败后保留文本。 | `DesktopTagContinuityTests`、`DesktopTagMenuContinuityTests`、`DesktopTagDiskVerificationTests` |
+| 文件刚被换掉、用户桌面出现同名文件 | `MainWindow.DesktopIdentity.cs` 后台复核文件和桌面位置。确认失败时先看扫描是否完整、路径版本是否变化，以及操作占用和撤销等待集合。 | `DesktopSearchActionTests`、`RuleExecutionContinuityWindowTests`、`DesktopTagDiskVerificationTests` |
+
 ### 桌宠
 
 个人桌宠素材库位于 `%AppData%\DesktopOrganizer\PetLibrary`。导入通过 STA 队列进行复制与解码验证，暂存完整后提交目录和索引，索引成功落盘后发布不可变快照。失败只回收本次自有副本，保留导入源文件。测试必须使用隔离素材库。
@@ -233,6 +243,7 @@ $filters = @{
     Workspace = 'FullyQualifiedName~WorkspaceTransitionTests|FullyQualifiedName~WorkspaceSwitchConfirmationTests|FullyQualifiedName~WorkspaceLayoutManagerTests|FullyQualifiedName~WorkspaceNamingFlow|FullyQualifiedName~SmartLayoutContinuityTests|FullyQualifiedName~SmartLayoutUndoTests|FullyQualifiedName~PhysicalFolderDropTests|FullyQualifiedName~DesktopPathRefreshTests'
     Organization = 'FullyQualifiedName~DesktopAutomationTests|FullyQualifiedName~Rule|FullyQualifiedName~AutoClassif|FullyQualifiedName~AutoCategory|FullyQualifiedName~Inbox|FullyQualifiedName~DesktopIdentityContinuityTests|FullyQualifiedName~DesktopPathRefreshTests'
     Portals = 'FullyQualifiedName~FolderPortal'
+    SearchAndTags = 'FullyQualifiedName~DesktopSearch|FullyQualifiedName~DesktopTag|FullyQualifiedName~TagEditor|FullyQualifiedName~ItemTagPolicy|FullyQualifiedName~DesktopFileCopy|FullyQualifiedName~RuleExecutionContinuity|FullyQualifiedName~DesktopPathRefreshTests'
     Drag = 'FullyQualifiedName~PhysicalFolderDropTests|FullyQualifiedName~RecycleBinDrop|FullyQualifiedName~FolderPortalDrag|FullyQualifiedName~GroupCardGesture|FullyQualifiedName~SmartLayoutUndo|FullyQualifiedName~PushPreview|FullyQualifiedName~LightDesktop|FullyQualifiedName~StaleInteraction|FullyQualifiedName~DesktopKeyboard'
     FileOperations = 'FullyQualifiedName~PhysicalFolderDropTests|FullyQualifiedName~FileOperation|FullyQualifiedName~DesktopIdentity|FullyQualifiedName~DesktopItemRename|FullyQualifiedName~RestoreLayoutAfterUndo|FullyQualifiedName~OperationCenterWindowTests|FullyQualifiedName~FileMoveUndo|FullyQualifiedName~DesktopKeyboardCommand|FullyQualifiedName~ControlPanelUiContract|FullyQualifiedName~RecycleBin|FullyQualifiedName~DesktopFileClipboard|FullyQualifiedName~DesktopRename|FullyQualifiedName~IconBatchAction|FullyQualifiedName~WorkspaceNamingFlow|FullyQualifiedName~DesktopPathRefreshTests|FullyQualifiedName~GroupContextMenuTests|FullyQualifiedName~DesktopRefreshDebouncerTests|FullyQualifiedName~SafeModeTests|FullyQualifiedName~DesktopRefreshStagePerformanceTests|FullyQualifiedName~DesktopFileCopy|FullyQualifiedName~FilePaste|FullyQualifiedName~IconMenuKeyboardFocus'
     Undo = 'FullyQualifiedName~PhysicalFolderDropTests|FullyQualifiedName~FileOperation|FullyQualifiedName~RestoreLayoutAfterUndo|FullyQualifiedName~DesktopIdentityContinuityTests|FullyQualifiedName~WorkspaceLayoutManagerTests|FullyQualifiedName~OperationCenterWindowTests|FullyQualifiedName~DesktopKeyboardCommand|FullyQualifiedName~DesktopItemRename'
