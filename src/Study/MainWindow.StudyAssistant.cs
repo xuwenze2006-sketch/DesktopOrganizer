@@ -125,8 +125,12 @@ public partial class MainWindow
     private StudyPetChatWindow CreatePetChat()
     {
         var chat = new StudyPetChatWindow(_studyDay, _studySettings,
-            () => OpenFocusWorkbench(todayPlan: true), ReactToStudyEvent);
+            () => OpenFocusWorkbench(todayPlan: true), ReactToStudyEvent)
+        {
+            GesturePet = () => _isClosing || _focusTimerDisposed || _isDesktopPetDragging ? null : DesktopPet
+        };
         _studyChat = chat;
+        chat.SetReplyVoice(_appLayout.DesktopPet.ReadRepliesAloud);
         if (!_isAttachedToDesktop) chat.Owner = this;
         chat.ExpandRequested += () => OpenPetChat(bubble: false);
         chat.PersonalitySettingsRequested += () => OpenStudySettings(true);

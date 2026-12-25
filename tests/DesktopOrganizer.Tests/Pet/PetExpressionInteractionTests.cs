@@ -129,6 +129,22 @@ public sealed class PetExpressionInteractionTests
         Assert.AreEqual(1L, Expression(pet).Sequence);
     }
 
+    [STATestMethod]
+    public void StopGestureClearsThePlayingExpressionEvenIfAlreadyIdle()
+    {
+        using var fixture = new DesktopPetTests.Fixture();
+        fixture.Enable(DesktopPetCatalog.RealtimePartnerId);
+        var pet = fixture.Pet;
+        pet.ShowExpression("celebrate");
+        Assert.AreEqual(("celebrate", 1L), Expression(pet));
+        pet.StopGesture();
+        Assert.AreEqual("idle", pet.CurrentClip);
+        Assert.IsNull(Expression(pet).Cue);
+        Assert.AreEqual(2L, Expression(pet).Sequence);
+        pet.ShowExpression("celebrate");
+        Assert.AreEqual(("celebrate", 3L), Expression(pet));
+    }
+
     private static (string? Cue, long Sequence) Expression(DesktopPetWidget pet)
     {
         const BindingFlags flags = BindingFlags.NonPublic | BindingFlags.Instance;

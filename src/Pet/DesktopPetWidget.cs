@@ -21,6 +21,7 @@ namespace DesktopOrganizer
         private int _nodStep = -1;
         private readonly DispatcherTimer _timer;
         private Step[] _sequence = Idle;
+        private bool _repeatCatGesture;
         private int _step;
         private bool _active;
         private bool _dragging;
@@ -172,6 +173,7 @@ namespace DesktopOrganizer
             _pendingClip = null;
             _clipName = _active ? StudyRestPose : "idle";
             _sequence = Idle;
+            _repeatCatGesture = false;
             _step = 0;
             InvalidateVisual();
             UpdateTimer();
@@ -279,6 +281,13 @@ namespace DesktopOrganizer
                     };
                     if (next == _clipName)
                     {
+                        // 三维渲染按片段名识别切换，连续挥手也要重新起算手势时间。
+                        if (next == "wave" && UsesRealtime && _renderer != null)
+                        {
+                            StartClip("idle");
+                            StartClip(next);
+                            return;
+                        }
                         _step = 0;
                         InvalidateVisual();
                         UpdateTimer();
@@ -292,7 +301,9 @@ namespace DesktopOrganizer
             }
             if (++_step >= _sequence.Length)
             {
-                _sequence = ReferenceEquals(_sequence, React) || ReferenceEquals(_sequence, Greeting) ? Idle : Sleep;
+                if (!_repeatCatGesture)
+                    _sequence = ReferenceEquals(_sequence, React) || ReferenceEquals(_sequence, Greeting) ? Idle : Sleep;
+                _repeatCatGesture = false;
                 _step = 0;
             }
             InvalidateVisual();
@@ -348,6 +359,7 @@ namespace DesktopOrganizer
 
         private void StartCatSequence(Step[] sequence)
         {
+            _repeatCatGesture = false;
             if (ReferenceEquals(_sequence, sequence)) return;
             _sequence = sequence;
             _nodStep = -1;
@@ -361,6 +373,42 @@ namespace DesktopOrganizer
             if (!_active || _dragging) return;
             if (UsesClips) RequestClip(StudyRestPose);
             else if (ReferenceEquals(_sequence, Sleep)) ResetIdle();
+        }
+
+        internal bool CanPerformGesture => _active && IsVisible && !_dragging && _fallFrame is null &&
+            _clipName != "raisedEnd" && !IsHighFiveInProgress;
+
+        // 只有明确说“再来一次”才重复正在播放的动作。后续请求覆盖原有排队，不累积。
+        internal bool TryReplayCurrentGesture(string motion)
+        {
+            if (!UsesClips)
+                return _repeatCatGesture = (motion == "wave" && ReferenceEquals(_sequence, Greeting)) ||
+                    (motion == "touch" && ReferenceEquals(_sequence, React));
+            string? clip = motion switch
+            {
+                "wave" => _characterId == VPetCharacterId ? "touchStart" : "wave",
+                "touch" => IsSunsetDuo ? "look" : "touchStart",
+                "sway" when IsSunsetDuo => "sway",
+                _ => null
+            };
+            if (clip == null || (clip != _clipName && !(clip == "touchStart" && _clipName is "touchLoop" or "touchEnd")))
+                return false;
+            _pendingExpression = null;
+            _pendingClip = clip;
+            return true;
+        }
+
+        // 清掉排队的下一动作，同时回到当前专注计时对应的姿势。
+        internal void StopGesture()
+        {
+            if (!CanPerformGesture) return;
+            // 表情可以叠加在待机或陪读上。即使姿势不变，也要通知渲染器结束当前表情。
+            if (_expression != null)
+            {
+                _expression = null;
+                _expressionSequence++;
+            }
+            ResetIdle();
         }
 
         private void ResetInteractionPacing()

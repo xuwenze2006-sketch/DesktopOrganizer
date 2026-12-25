@@ -145,6 +145,7 @@ namespace DesktopOrganizer
     internal sealed class DesktopPetLayoutInfo
     {
         public string CharacterId { get; set; } = DesktopPetWidget.CatCharacterId;
+        public bool ReadRepliesAloud { get; set; }
         public bool ShowScene { get; set; }
         public string? SceneId { get; set; }
         public double CharacterScale { get; set; } = 1;

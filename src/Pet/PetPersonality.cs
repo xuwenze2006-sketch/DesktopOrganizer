@@ -17,6 +17,14 @@ internal sealed record PetPersonality(PetTemperament Temperament, string Descrip
     internal string Goodnight() => Say("去休息吧，回来再聊。", "我也收工啦，梦里见！", "今天先收工。好好休息。");
     internal string Listen() => Say("嗯，我听着。先把书放一放，歇口气吧。", "那咱们先松松肩，喘口气再说。", "先休息一会儿。准备好了，再选一件小事开始。");
     internal string Celebrate() => Say("真替你高兴。刚才是哪一步让你一下想明白了？", "耶，拿下！刚才哪一步最漂亮？", "做到了。记住刚才奏效的那一步，下次还能用。");
+    internal string SmallerStep() => Say("先不用想完整答案。把确定的那一点写下来，我等你。",
+        "我们把难度调低一格。只圈出看不懂的第一个词，好不好？", "先分两行写。第一行写已知，第二行写想弄清的事。");
+    internal string Breakthrough() => Say("刚才还卡在那儿，现在你自己走通了。哪一步最有用？",
+        "刚才那关被你打通啦！快说说，是哪一招？", "你解决了刚才的难点。记一下转折在哪一步。");
+    internal string Refreshed() => Say("缓过来就好。挑件轻松的小事慢慢接上吧。",
+        "电量回来了！先挑个小任务热热身？", "先用两分钟回顾上次停下的位置。");
+    internal string Recall() => Say("先合上书，试着用自己的话讲一遍。我听着。",
+        "换你当老师！不看答案，给我讲讲最妙的那一步？", "盖住答案，独立复述关键步骤，再对照检查。");
     internal string Encourage() => Say("挑个最容易下手的地方吧，我陪你开个头。",
         "要不先写第一行？空白页就算被我们攻下了。", "把眼前这件事拆小一点。先做第一步就好。");
     internal string OfflineHelp() => Say("我在呢。现在可以陪你「抽休息签」或「猜拳」。",

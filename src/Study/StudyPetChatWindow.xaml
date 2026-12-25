@@ -81,7 +81,19 @@
                     </ContextMenu>
                 </Button.ContextMenu>
             </Button>
+            <Button x:Name="InterruptVoiceButton" DockPanel.Dock="Left" Visibility="Collapsed" Content="停止朗读"
+                    FontSize="11" Padding="5,0" Style="{StaticResource PetChatTool}" Click="InterruptVoice_Click"
+                    ToolTip="只停止朗读这一句" AutomationProperties.Name="停止朗读"/>
             <Grid>
+                <Grid.Style>
+                    <Style TargetType="Grid">
+                        <Style.Triggers>
+                            <DataTrigger Binding="{Binding Visibility, ElementName=InterruptVoiceButton}" Value="Visible">
+                                <Setter Property="Visibility" Value="Collapsed"/>
+                            </DataTrigger>
+                        </Style.Triggers>
+                    </Style>
+                </Grid.Style>
                 <TextBlock x:Name="PetChatTitle" Text="桌面伙伴" VerticalAlignment="Center" FontSize="18"
                            FontWeight="SemiBold" TextTrimming="CharacterEllipsis"/>
                 <StackPanel x:Name="CompactIdentity" Orientation="Horizontal" VerticalAlignment="Center"
@@ -116,6 +128,8 @@
             </StackPanel>
         </ScrollViewer>
         <StackPanel x:Name="PlanCards" Grid.Row="2" Grid.ColumnSpan="2">
+            <TextBlock x:Name="VoiceError" Foreground="#875329" FontSize="11" TextTrimming="CharacterEllipsis" Visibility="Collapsed"
+                       ToolTip="{Binding Text, RelativeSource={RelativeSource Self}}" AutomationProperties.LiveSetting="Polite"/>
             <Border x:Name="DraftCard" Style="{StaticResource WarmDialogCardStyle}" Padding="8" Margin="0,4,0,5" Visibility="Collapsed">
                 <StackPanel>
                     <DockPanel>

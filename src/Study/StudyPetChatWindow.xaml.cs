@@ -13,6 +13,8 @@ public partial class StudyPetChatWindow : Window
     private readonly Action<string> _react;
     private readonly Func<PetPersonality> _personality;
     private readonly PetPlaySession _play = new();
+    private readonly PetGestureSession _gestures = new();
+    private readonly PetOfflineConversation _offline = new();
     private readonly List<(string Role, string Content)> _history = [];
     private CancellationTokenSource? _request;
     private DailyStudyPlan? _displayedDraft;
@@ -28,6 +30,12 @@ public partial class StudyPetChatWindow : Window
     internal event Action? PersonalitySettingsRequested;
     internal event Func<PetTemperament, PetHighFiveOffer>? HighFiveRequested;
     internal bool HasHighFiveInvitation => _highFive.HasValue;
+    internal Func<DesktopPetWidget?>? GesturePet { get; init; }
+    internal void ResetGestures()
+    {
+        _gestures.Reset();
+        _offline.Reset();
+    }
 
     internal StudyPetChatWindow(StudyDayCoordinator study, StudyAssistantSettings settings,
         Action openPlan, Action<string> react, Func<PetPersonality>? personality = null)
@@ -39,6 +47,7 @@ public partial class StudyPetChatWindow : Window
         _personality = personality ?? (() => settings.Personality);
         InitializeComponent();
         InitializeBubbleInput();
+        InitializeReplyVoice();
         MessageBoxInput.TextChanged += (_, _) => UpdateSendAvailability();
         Activated += (_, _) => { if (IsBubbleMode) CompactPersonaName.Text = _personality().Name; };
         _study.Changed += Study_Changed;
@@ -166,7 +175,10 @@ public partial class StudyPetChatWindow : Window
     private void Play_Click(object sender, RoutedEventArgs e)
     {
         if (!_closed && _request is null && sender is MenuItem { Header: string command })
+        {
+            InterruptReplyVoice();
             TryPlay(command, _personality());
+        }
     }
 
     private void PersonalitySettings_Click(object sender, RoutedEventArgs e)
@@ -195,6 +207,7 @@ public partial class StudyPetChatWindow : Window
     private bool TryPlay(string command, PetPersonality personality)
     {
         if (!_play.TryPlay(command, personality.Temperament, out var reply)) return false;
+        ResetGestures();
         var highFive = reply.OffersHighFive ? HighFiveRequested?.Invoke(personality.Temperament) : null;
         if (highFive == PetHighFiveOffer.Unavailable)
         {
@@ -228,6 +241,34 @@ public partial class StudyPetChatWindow : Window
         return true;
     }
 
+    private bool TryGesture(string input, PetPersonality personality)
+    {
+        var pet = GesturePet?.Invoke();
+        if (!_gestures.TryRespond(input, personality, pet?.CharacterId ?? DesktopPetWidget.CatCharacterId, out var reply))
+            return false;
+
+        _offline.Reset();
+        AddBubble(input, mine: true);
+        if (GesturePet == null)
+        {
+            RememberTurn(input, reply.Text);
+            ShowReply(reply.Text, reaction: reply.Motion);
+        }
+        else if (pet != null && PetGestureSession.Perform(pet, reply.Motion, _gestures.IsReplay))
+        {
+            RememberTurn(input, reply.Text);
+            AddBubble(reply.Text);
+            if (reply.Motion != "stop") Replied?.Invoke(reply.Text);
+        }
+        else
+        {
+            ResetGestures();
+            AddBubble(pet?.IsHighFiveInProgress == true ? "先碰个掌，再试别的动作吧。"
+                : pet?.IsVisible == true ? "等我站稳再试吧。" : "先让桌宠显示在桌面上，再试这个动作吧。");
+        }
+        return true;
+    }
+
     internal bool FinishHighFive(bool hit)
     {
         if (_closed || _highFive is not { } pending) return false;
@@ -258,6 +299,7 @@ public partial class StudyPetChatWindow : Window
     internal async Task SubmitAsync(PetMessageKind? chosen = null)
     {
         if (_closed || _request is not null) return;
+        if (chosen != null) ResetGestures();
         string input = MessageBoxInput.Text.Trim();
         if (input.Length == 0)
         {
@@ -273,8 +315,9 @@ public partial class StudyPetChatWindow : Window
             MessageBoxInput.Focus();
             return;
         }
+        InterruptReplyVoice();
         var personality = _personality();
-        if (chosen is null && TryPlay(input, personality))
+        if (chosen is null && (TryPlay(input, personality) || TryGesture(input, personality)))
         {
             if (MessageBoxInput.Text.Trim() == input) MessageBoxInput.Clear();
             return;
@@ -285,6 +328,7 @@ public partial class StudyPetChatWindow : Window
         _request = request;
         UpdateButtons();
         TextBlock? reply = null;
+        bool answeredOffline = false;
         try
         {
             _study.RefreshDay();
@@ -360,18 +404,9 @@ public partial class StudyPetChatWindow : Window
             }
             else
             {
-                var reaction = StudyPetIntent.Reaction(input) ?? StudyPetIntent.EverydayCue(input);
-                var answer = reaction switch
-                {
-                    "wave" => personality.Greeting(),
-                    "rest" => personality.Goodnight(),
-                    "touch" => personality.Encourage(),
-                    "listen" => personality.Listen(),
-                    "encourage" => personality.Encourage(),
-                    "celebrate" => personality.Celebrate(),
-                    _ => throw new InvalidOperationException(personality.OfflineHelp())
-                };
-                ShowReply(answer, reaction: reaction);
+                var answer = _offline.Reply(input, personality) ?? throw new InvalidOperationException(personality.OfflineHelp());
+                answeredOffline = true;
+                ShowReply(answer.Text, reaction: answer.Motion);
             }
             _askedForPlan = false;
             if (MessageBoxInput.Text.Trim() == input) MessageBoxInput.Clear();
@@ -397,6 +432,7 @@ public partial class StudyPetChatWindow : Window
         }
         finally
         {
+            if (!answeredOffline) _offline.Reset();
             _request = null;
             if (!_closed) { UpdateButtons(); ConversationScroll.ScrollToEnd(); }
         }
@@ -525,13 +561,4 @@ internal static class StudyPetIntent
         return text is "鼓励我" or "给我打气" or "摸摸头" or "夸夸我" ? "touch" : null;
     }
 
-    // Narrow offline replies for common statements. Longer or ambiguous messages
-    // stay in the normal conversation, and requests for an action keep priority.
-    internal static string? EverydayCue(string input) => input.Trim().TrimEnd('。', '！', '!') switch
-    {
-        "有点累" or "我有点累" or "今天有点累" or "我今天有点累" or "今天有点累了" or "我想歇会儿" => "listen",
-        "我学不进去" or "学不进去" or "我卡住了" or "这题好难" or "我想放弃了" => "encourage",
-        "我学会了" or "我终于学会了" or "我做到了" or "我写完作业了" or "我做出来了" => "celebrate",
-        _ => null
-    };
 }
