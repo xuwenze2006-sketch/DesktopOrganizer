@@ -58,9 +58,9 @@
 | `Desktop/` | 桌面宿主、系统图标、Shell、键盘与窗口消息 |
 | `Refresh/` | 桌面路径、扫描、文件身份、同名替换与刷新性能。监听与刷新排队见 `DesktopWatcherSetTests.cs`、`DesktopPathRefreshTests.Watchers.cs`、`DesktopPathRefreshTests.Scheduling.cs`。快照和身份比较见 `DesktopSnapshotComparisonTests.cs`、`DesktopIdentityComparisonTests.cs`、`DesktopIdentityMetadataTests.cs` |
 | `Icons/` | 图标加载、缓存、失效处理和图标交互。提取异常与迟到的结果见 `ShellIconCallbackTests.cs` |
-| `Layout/` | 多屏几何、放置、智能布局与布局撤销。挤压期间布局变化与回弹见 `PushPreviewRecoveryTests.cs` |
+| `Layout/` | 多屏几何、放置、智能布局与布局撤销。挤压期间布局变化与回弹见 `PushPreviewRecoveryTests.cs`，重复排列、任务占用和撤销时的障碍物见 `SmartLayoutUndoTests.Continuity.cs` |
 | `Groups/` | 分组、展开、拖放、滚动与虚拟化。移动和缩放的取消恢复见 `GroupCardGestureTests.cs`，卡片替换后的滚轮与菜单事件见 `GroupRefreshTests.cs` 的 `RetiredGroup_` 用例 |
-| `Files/` | 文件操作、账本、重命名、剪贴板与回收站。复制选区、连续操作、慢读取期间的输入与批量预检见 `DesktopFileCopyTests.cs`、`FilePasteBatchTests.cs` 和[文件复制与批量粘贴排查](MAINTENANCE.md#文件复制与批量粘贴排查)。命令排队与反馈见 `FileOperationCommandTests.cs`，菜单与剪贴板夹具见 `DesktopRenameMenuTests.cs`、`DesktopFileClipboardTests.cs` 和[重命名与粘贴排查](MAINTENANCE.md#重命名与粘贴排查)。拖放预览与确认在 `PhysicalFolderDropTests.cs`，遮挡、Esc、确认期间的项目变化见 `PhysicalFolderDropTests.Interaction.cs`，移动选名与执行前复核在 `PhysicalFolderDropTests.Planning.cs`，队列与身份检查在 `PhysicalFolderDropTests.Queue.cs`，撤销按历史、执行、回放、工作区与刷新拆在 `PhysicalFolderDropTests.Undo*.cs`，共用夹具在 `PhysicalFolderDropTests.Fixtures.cs`。回收站见 `RecycleBinOperationsTests.cs`、`RecycleBinWidgetMenuTests.cs` 和[排队与回收站排查](MAINTENANCE.md#排队与回收站排查)。操作中心见 `OperationCenterWindowTests.cs` 和[排查表](MAINTENANCE.md#撤销恢复排查) |
+| `Files/` | 文件操作、账本、重命名、剪贴板与回收站。撤销后立即切换、首次扫描和布局重载见 `PhysicalFolderDropTests.WorkspaceContinuity.cs`。复制选区、连续操作、慢读取期间的输入与批量预检见 `DesktopFileCopyTests.cs`、`FilePasteBatchTests.cs` 和[文件复制与批量粘贴排查](MAINTENANCE.md#文件复制与批量粘贴排查)。命令排队与反馈见 `FileOperationCommandTests.cs`，菜单与剪贴板夹具见 `DesktopRenameMenuTests.cs`、`DesktopFileClipboardTests.cs` 和[重命名与粘贴排查](MAINTENANCE.md#重命名与粘贴排查)。拖放预览与确认在 `PhysicalFolderDropTests.cs`，遮挡、Esc、确认期间的项目变化见 `PhysicalFolderDropTests.Interaction.cs`，移动选名与执行前复核在 `PhysicalFolderDropTests.Planning.cs`，队列与身份检查在 `PhysicalFolderDropTests.Queue.cs`，撤销按历史、执行、回放、工作区与刷新拆在 `PhysicalFolderDropTests.Undo*.cs`，共用夹具在 `PhysicalFolderDropTests.Fixtures.cs`。回收站见 `RecycleBinOperationsTests.cs`、`RecycleBinWidgetMenuTests.cs` 和[排队与回收站排查](MAINTENANCE.md#排队与回收站排查)。操作中心见 `OperationCenterWindowTests.cs` 和[排查表](MAINTENANCE.md#撤销恢复排查) |
 | `Portals/` | 只读目录入口、导航、监听与读取恢复。卡片拖动与迟到事件见 `FolderPortalDragTests.cs`，入口替换及监听失效见 `FolderPortalRefreshCoordinatorTests.cs`、`FolderPortalReadRecoveryTests.cs` |
 | `Inbox/` | 收件箱、批量归组、标签与未保存编辑 |
 | `Rules/` | 自动分类、规则预览和整理数据导入 |
@@ -68,7 +68,7 @@
 | `Focus/` | 计时、方案、提示音、工作台与专注记录 |
 | `Study/` | 学习计划、日程、提醒、助手与排程对话 |
 | `Pet/` | 桌宠素材、动作、气泡、陪读和三维渲染 |
-| `Persistence/` | 布局读写、旧版迁移、退出恢复与工作区。快照代次与写入错误见 `LayoutBackgroundWriterTests.cs` |
+| `Persistence/` | 布局读写、旧版迁移、退出恢复与工作区。快照代次与写入错误见 `LayoutBackgroundWriterTests.cs`，工作区切换及确认期间的变化见 `WorkspaceTransitionTests.cs` |
 | `Build/` | 构建、发布、清理脚本与源码定位工具 |
 
 历史计划和报告保留当时的测试路径。遇到旧路径时，可按原文件名查找当前位置，再从新路径跟踪历史。例如：

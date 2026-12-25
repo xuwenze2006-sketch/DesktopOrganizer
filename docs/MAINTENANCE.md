@@ -83,6 +83,15 @@
 
 多屏坐标采用同一个 WPF 客户区，放置范围使用各显示器工作区，不能把屏幕之间的空隙当成可用桌面。
 
+### 工作区切换与撤销
+
+| 现象 | 先查哪里 | 离线用例 |
+|---|---|---|
+| 切换、覆盖或删除时预览与结果不一致 | `WorkspaceManagerWindow.ConfirmChange` 复核选中项与目标内容。核对 `CanChangeWorkspaceLayout` 和 `WorkspaceLayoutManager.IsCurrentConfirmation`，包括数量相同但位置或成员改变的情况。 | `WorkspaceTransitionTests`、`WorkspaceSwitchConfirmationTests` |
+| 重复智能布局后丢失撤销，或撤销覆盖其他工作区 | 查 `ApplySmartLayout` 是否实际改变分组几何，再看 `CanRestoreGroupLayout` 的工作区、当前分组和新增占位。文件队列预留及释放会刷新三个布局按钮。 | `SmartLayoutContinuityTests` |
+| 文件任务完成后旧图标闪回 | `RequestRefreshAfterFileChange` 丢弃尚未应用的旧扫描，后续读取仍保留清缓存请求。 | `WorkspaceContinuity_DiscardsPreOperationScan` |
+| 文件撤销后立即切换，原分组或位置消失 | 核对根布局的 `UndoItemsAwaitingScan`、`ItemIdentities` 与撤销回执。重建要保留位置，首次可靠扫描在身份迁移后执行 `CheckRestoredPlacements`。 | `WorkspaceContinuity_UndoBeforeScan`、`WorkspaceContinuity_FirstReliableScan` |
+
 ### 虚拟整理与真实文件操作
 
 虚拟归组、规则应用、标签、搜索和工作区切换主要修改应用布局，不移动用户文件。拖放在最终鼠标位置重新命中目标，再分流到虚拟布局、真实文件夹或回收站；Portal 会阻止写入型拖放。
@@ -211,6 +220,7 @@
 
 ```powershell
 $filters = @{
+    Workspace = 'FullyQualifiedName~WorkspaceTransitionTests|FullyQualifiedName~WorkspaceSwitchConfirmationTests|FullyQualifiedName~WorkspaceLayoutManagerTests|FullyQualifiedName~WorkspaceNamingFlow|FullyQualifiedName~SmartLayoutContinuityTests|FullyQualifiedName~SmartLayoutUndoTests|FullyQualifiedName~PhysicalFolderDropTests|FullyQualifiedName~DesktopPathRefreshTests'
     Portals = 'FullyQualifiedName~FolderPortal'
     Drag = 'FullyQualifiedName~PhysicalFolderDropTests|FullyQualifiedName~RecycleBinDrop|FullyQualifiedName~FolderPortalDrag|FullyQualifiedName~GroupCardGesture|FullyQualifiedName~SmartLayoutUndo|FullyQualifiedName~PushPreview|FullyQualifiedName~LightDesktop|FullyQualifiedName~StaleInteraction|FullyQualifiedName~DesktopKeyboard'
     FileOperations = 'FullyQualifiedName~PhysicalFolderDropTests|FullyQualifiedName~FileOperation|FullyQualifiedName~DesktopIdentity|FullyQualifiedName~DesktopItemRename|FullyQualifiedName~RestoreLayoutAfterUndo|FullyQualifiedName~OperationCenterWindowTests|FullyQualifiedName~FileMoveUndo|FullyQualifiedName~DesktopKeyboardCommand|FullyQualifiedName~ControlPanelUiContract|FullyQualifiedName~RecycleBin|FullyQualifiedName~DesktopFileClipboard|FullyQualifiedName~DesktopRename|FullyQualifiedName~IconBatchAction|FullyQualifiedName~WorkspaceNamingFlow|FullyQualifiedName~DesktopPathRefreshTests|FullyQualifiedName~GroupContextMenuTests|FullyQualifiedName~DesktopRefreshDebouncerTests|FullyQualifiedName~SafeModeTests|FullyQualifiedName~DesktopRefreshStagePerformanceTests|FullyQualifiedName~DesktopFileCopy|FullyQualifiedName~FilePaste|FullyQualifiedName~IconMenuKeyboardFocus'
