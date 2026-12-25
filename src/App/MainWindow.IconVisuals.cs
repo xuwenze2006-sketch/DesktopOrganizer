@@ -194,6 +194,17 @@ namespace DesktopOrganizer
             if (isCurrent != null) GuardMenuOwner(menu, isCurrent);
 
             var fileMenuOwner = new object();
+            bool SameItem() =>
+                _desktopItems.TryGetValue(displayName, out var path) && ShellItemLocation.AreEquivalent(path, fullPath) &&
+                GroupMembershipPolicy.HasSource(_appLayout.Groups, displayName, parentGroup);
+            void ChangeLayout(Action apply, bool batch = false, Func<bool>? valid = null)
+            {
+                if (isCurrent?.Invoke() == false || TakeMenuSelection(fileMenuOwner) == null ||
+                    TakeGroupCommand(menu, parentGroup, checkSelection: true) is not { } command) return;
+                // 关闭预览会回收行控件。后台返回后只检查当前数据、选区和归属。
+                PendingIconAction = ApplyReviewedGroupChangeAsync(command,
+                    () => SameItem() && valid?.Invoke() != false, apply, batch ? null : displayName);
+            }
             void RunAction(bool reveal)
             {
                 if (TakeIconMenuTarget(fileMenuOwner, displayName, fullPath, single: true) is { } target)
@@ -258,13 +269,29 @@ namespace DesktopOrganizer
             menu.Items.Add(tagMenu);
 
             var select = DesktopContextMenuAppearance.CreateItem("取消选择", "\uE8E6");
-            select.Click += (_, _) => ToggleItemSelection(displayName);
+            select.Click += (_, _) =>
+            {
+                if (isCurrent?.Invoke() == false || !SameItem() ||
+                    TakeIconMenuTarget(fileMenuOwner, displayName, fullPath, single: true) is not { } target ||
+                    TakeGroupCommand(menu, parentGroup, checkSelection: true) == null ||
+                    ValidateReviewedSelection(target, true, true, false, out _) != null) return;
+                ToggleItemSelection(displayName);
+                if (_groupRangeSelectionAnchor?.ItemName == displayName) _groupRangeSelectionAnchor = null;
+            };
             menu.Items.Add(select);
 
             if (parentGroup == null && _appLayout.IsEditMode)
             {
                 var align = DesktopContextMenuAppearance.CreateItem("对齐到网格", "\uE80A");
-                align.Click += (_, _) => AlignSingleIconToGrid(displayName);
+                IconPosition? original = null;
+                menu.Opened += (_, _) =>
+                {
+                    original = _appLayout.FreeIcons.TryGetValue(displayName, out var saved) ? ClonePosition(saved) : null;
+                    align.IsEnabled = _appLayout.IsEditMode && original != null && !IsChangingItem(displayName);
+                };
+                align.Click += (_, _) => ChangeLayout(() => AlignSingleIconToGrid(displayName),
+                    valid: () => _appLayout.IsEditMode && original != null &&
+                        _appLayout.FreeIcons.TryGetValue(displayName, out var saved) && PositionsEqual(original, saved));
                 menu.Items.Add(align);
             }
 
@@ -273,14 +300,14 @@ namespace DesktopOrganizer
             {
                 remove = DesktopContextMenuAppearance.CreateItem("移出分类框", "\uE8DE");
                 remove.ToolTip = "将此项恢复为桌面自由图标";
-                remove.Click += (_, _) => RemoveFromGroup(parentGroup, displayName);
+                remove.Click += (_, _) => ChangeLayout(() => RemoveFromGroup(parentGroup, displayName));
                 menu.Items.Add(remove);
             }
 
             var batchRemove = DesktopContextMenuAppearance.CreateItem("将所选项目移出分类框", "\uE8DE");
             batchRemove.ToolTip = "将所选项目恢复为桌面自由图标";
             batchRemove.Visibility = Visibility.Collapsed;
-            batchRemove.Click += (_, _) => RemoveSelectedItemsFromGroups();
+            batchRemove.Click += (_, _) => ChangeLayout(RemoveSelectedItemsFromGroups, batch: true);
             menu.Items.Add(batchRemove);
 
             MenuItem? delete = null;
@@ -318,7 +345,10 @@ namespace DesktopOrganizer
                     rename.IsEnabled = CanRenameSelectedDesktopItem() && PathsEqual(_desktopItems[displayName], fullPath);
                 }
                 _iconActionVersion++;
-                _menuFileSelection = (fileMenuOwner, CaptureFileSelection(includeIdentity: true));
+                var selection = CaptureFileSelection(includeIdentity: true);
+                _menuFileSelection = (fileMenuOwner, selection);
+                var command = ReviewMenu(menu, parentGroup, selection);
+                int groupedCount = command.Sources?.Count ?? 0;
                 if (copyFiles != null)
                 {
                     copyFiles.IsEnabled = CanCopySelectedFiles() && _desktopItems[displayName] == fullPath;
@@ -337,16 +367,20 @@ namespace DesktopOrganizer
                 tagMenu.Visibility = multi ? Visibility.Visible : Visibility.Collapsed;
                 editOne.ToolTip = editTags.ToolTip;
                 editTags.IsEnabled = editOne.IsEnabled = !IsFileOperationPending(fullPath);
-                if (remove != null) remove.Header = multi ? "将此项移出分类框" : "移出分类框";
-                batchRemove.Visibility = selectedCount > 1 ? Visibility.Visible : Visibility.Collapsed;
+                if (remove != null)
+                {
+                    remove.Header = multi ? "将此项移出分类框" : "移出分类框";
+                    remove.IsEnabled = !IsChangingItem(displayName) && SameItem();
+                }
+                batchRemove.Visibility = multi && groupedCount > 0 ? Visibility.Visible : Visibility.Collapsed;
                 batchDelete.Visibility = selectedPhysicalCount > 1 ? Visibility.Visible : Visibility.Collapsed;
                 batchAddTags.IsEnabled = !selectedHasPendingFileOperation;
                 batchRemoveTags.IsEnabled = !selectedHasPendingFileOperation;
-                batchRemove.IsEnabled = !selectedHasPendingFileOperation;
+                batchRemove.IsEnabled = !selectedHasPendingFileOperation && !_selectedItemNames.Overlaps(_appLayout.UndoItemsAwaitingScan);
                 batchDelete.IsEnabled = !selectedHasPendingFileOperation;
                 batchAddTags.Header = $"为所选 {selectedCount} 项添加本地标签…";
                 batchRemoveTags.Header = $"从所选 {selectedCount} 项移除本地标签…";
-                batchRemove.Header = $"将所选 {selectedCount} 项移出分类框";
+                batchRemove.Header = $"将所选 {groupedCount} 项移出分类框";
                 batchDelete.Header = $"将所选 {selectedPhysicalCount} 个文件项目移到回收站…";
                 recycleSeparator.Visibility = delete != null || selectedPhysicalCount > 1 ? Visibility.Visible : Visibility.Collapsed;
                 if (delete != null)
@@ -432,16 +466,15 @@ namespace DesktopOrganizer
 
         private void ToggleGroupItemSelection(GroupInfo group)
         {
-            GroupItemSelectionPlan plan = GroupItemSelectionPolicy.CreatePlan(
-                group.ItemNames,
-                _desktopItems.Keys,
-                _selectedItemNames);
+            if (!IsCurrentGroup(group)) return;
+            GroupItemSelectionPlan plan = PlanGroupSelection(group);
             if (plan.ItemCount == 0)
             {
                 StatusText.Text = $"“{group.Name}”中没有可选择的桌面项目";
                 return;
             }
 
+            _groupRangeSelectionAnchor = null;
             _ = GroupItemSelectionPolicy.Apply(_selectedItemNames, plan);
             RefreshItemSelectionVisuals();
             string currentSelection = _selectedItemNames.Count == 0
@@ -459,19 +492,15 @@ namespace DesktopOrganizer
                 return;
             }
 
-            GroupInfo? currentGroup = _appLayout.Groups.FirstOrDefault(group =>
-                group.Id.Equals(tag.Group.Id, StringComparison.OrdinalIgnoreCase));
-            if (currentGroup == null)
-            {
-                return;
-            }
+            GroupInfo currentGroup = tag.Group;
+            if (!IsCurrentGroup(currentGroup) || !IsSelectableItem(tag.DisplayName)) return;
 
             IReadOnlyList<string> orderedNames =
                 _groupItemPanels.TryGetValue(currentGroup.Id, out VirtualizingGroupPanel? panel)
                     ? panel.GetItemNamesSnapshot()
-                        .Where(_desktopItems.ContainsKey)
+                        .Where(IsSelectableItem)
                         .ToList()
-                    : GetSortedGroupItemNames(currentGroup, _desktopItems).ToList();
+                    : GetSortedGroupItemNames(currentGroup, _desktopItems).Where(IsSelectableItem).ToList();
             GroupRangeSelectionPlan plan = GroupRangeSelectionPolicy.CreatePlan(
                 currentGroup.Id,
                 orderedNames,
@@ -552,108 +581,6 @@ namespace DesktopOrganizer
             ClearPendingIconDrag();
             e.Handled = true;
             return true;
-        }
-
-        private void RemoveSelectedItemsFromGroups()
-        {
-            if (_selectedItemNames.Count == 0)
-            {
-                return;
-            }
-
-            bool hasPendingPhysicalItem = _selectedItemNames.Any(name =>
-                _desktopItems.TryGetValue(name, out string? location) &&
-                !ShellItemLocation.TryDecode(location, out _, out _) &&
-                IsFileOperationPending(location));
-            if (hasPendingPhysicalItem)
-            {
-                StatusText.Text = "所选项目中有真实文件操作正在进行，暂不能修改分类";
-                return;
-            }
-
-            var removalRequests = new List<(string Name, GroupInfo Group, IconPosition Requested)>();
-            foreach (string name in _selectedItemNames.OrderBy(
-                         value => value,
-                         StringComparer.CurrentCultureIgnoreCase))
-            {
-                GroupInfo? group = _appLayout.Groups.FirstOrDefault(candidate =>
-                    candidate.ItemNames.Contains(name, StringComparer.OrdinalIgnoreCase));
-                if (group == null)
-                {
-                    continue;
-                }
-
-                var position = new IconPosition
-                {
-                    X = group.X + group.Width + 12,
-                    Y = group.Y + removalRequests.Count * IconCellHeight
-                };
-                removalRequests.Add((name, group, position));
-            }
-
-            if (removalRequests.Count == 0)
-            {
-                StatusText.Text = "所选项目不在分类框中";
-                return;
-            }
-
-            var movingNames = new HashSet<string>(
-                removalRequests.Select(request => request.Name),
-                StringComparer.OrdinalIgnoreCase);
-            Dictionary<string, Rect> groupBoundsAfterRemoval =
-                BuildGroupBoundsAfterRemovingItems(movingNames);
-            Dictionary<string, IconPosition>? plan;
-            if (_appLayout.SnapToGrid)
-            {
-                List<(string Name, IconPosition Requested)> alignedRequests = removalRequests
-                    .Select(request =>
-                    {
-                        IconPosition requested = ClonePosition(request.Requested);
-                        ClampIconPosition(requested);
-                        return (request.Name, requested);
-                    })
-                    .ToList();
-                plan = TryPlanAlignedIconPositions(
-                    alignedRequests,
-                    GetOccupiedFreeGridCells(movingNames),
-                    groupBoundsOverrides: groupBoundsAfterRemoval);
-            }
-            else
-            {
-                plan = TryPlanFreeIconPositions(
-                    removalRequests.Select(request => (request.Name, request.Requested)),
-                    movingNames,
-                    groupBoundsAfterRemoval);
-            }
-
-            if (plan == null || plan.Count != removalRequests.Count)
-            {
-                StatusText.Text = _appLayout.SnapToGrid
-                    ? "没有足够的可用网格，所选项目仍保留在原分类框中"
-                    : "没有足够的可用位置，所选项目仍保留在原分类框中";
-                return;
-            }
-
-            Dictionary<string, IconPosition> plannedPositions = plan;
-
-            long movedUtcTicks = DateTime.UtcNow.Ticks;
-            foreach ((string name, GroupInfo group, _) in removalRequests)
-            {
-                group.ItemNames.RemoveAll(item => item.Equals(name, StringComparison.OrdinalIgnoreCase));
-                group.ManuallyAssignedItemNames.RemoveAll(item =>
-                    item.Equals(name, StringComparison.OrdinalIgnoreCase));
-                _appLayout.FreeIcons[name] = plannedPositions[name];
-                _appLayout.ItemLastMovedUtcTicks[name] = movedUtcTicks;
-                if (group.IsAutoCategory)
-                {
-                    _appLayout.AutoClassificationOriginalPositions.Remove(name);
-                }
-            }
-
-            _selectedItemNames.Clear();
-            SetSmartLayoutUndoSnapshot(null);
-            RebuildDesktopIconsAndSaveLayout();
-            StatusText.Text = $"已将 {removalRequests.Count} 个项目移出分类框";
         }
 
         private static Color GetGroupAccentColor(GroupInfo group)

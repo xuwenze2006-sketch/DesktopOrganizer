@@ -194,6 +194,8 @@ namespace DesktopOrganizer
             _groupRangeSelectionAnchor = null;
             _lastIconMenuAnchor = null;
             _menuFileSelection = null;
+            _groupCommand = null;
+            _iconActionVersion++;
             SetSmartLayoutUndoSnapshot(null);
             RebuildDesktopIcons();
             ApplyControlPanelPosition();

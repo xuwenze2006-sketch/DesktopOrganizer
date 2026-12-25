@@ -261,6 +261,33 @@ public sealed partial class PhysicalFolderDropTests
     }
 
     [STATestMethod]
+    [DataRow("replaced")]
+    [DataRow("removed")]
+    [DataRow("restoring")]
+    public void UnavailableGroupCard_BlocksFolderAndGroupDrop(string change)
+    {
+        using var f = new PreviewFixture();
+        var layout = (AppLayoutData)f.Field("_appLayout")!;
+        f.Preview(new Point(50, 30));
+        f.AssertFolderSelected();
+        if (change == "restoring")
+        {
+            f.Group.ItemNames.Add("undo.txt");
+            layout.UndoItemsAwaitingScan.Add("undo.txt");
+        }
+        else
+        {
+            layout.Groups.Remove(f.Group);
+            if (change == "replaced") layout.Groups.Add(new GroupInfo { Id = f.Group.Id });
+        }
+        f.Preview(new Point(50, 30));
+        Assert.IsNull(f.Field("_activePhysicalFolderDropPath"));
+        Assert.IsNull(f.Field("_activeGroupDropTarget"));
+        f.Preview(new Point(215, 125));
+        Assert.IsNull(f.Field("_activeGroupDropTarget"));
+    }
+
+    [STATestMethod]
     [DataRow(false)]
     [DataRow(true)]
     public void Gesture_ForegroundGroupWinsOverCoveredFolderEvenWithDifferentRegistrationOrder(bool higherZ)

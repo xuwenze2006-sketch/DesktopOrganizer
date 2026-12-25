@@ -192,78 +192,6 @@ namespace DesktopOrganizer
             }
         }
 
-        private void RemoveFromGroup(GroupInfo group, string name)
-        {
-            if (_desktopItems.TryGetValue(name, out string? location) &&
-                !ShellItemLocation.TryDecode(location, out _, out _) &&
-                IsFileOperationPending(location))
-            {
-                StatusText.Text = $"“{name}”的真实文件操作正在进行，暂不能修改分类";
-                return;
-            }
-
-            var position = new IconPosition
-            {
-                X = group.X + group.Width + 12,
-                Y = group.Y
-            };
-            var movingNames = new HashSet<string>(
-                [name],
-                StringComparer.OrdinalIgnoreCase);
-            Dictionary<string, Rect> groupBoundsAfterRemoval =
-                BuildGroupBoundsAfterRemovingItems(movingNames);
-            if (_appLayout.SnapToGrid)
-            {
-                ClampIconPosition(position);
-                IconPosition? alignedPosition = FindAlignedIconPosition(
-                    name,
-                    position,
-                    groupBoundsAfterRemoval);
-                if (alignedPosition == null)
-                {
-                    StatusText.Text = $"没有可用网格，“{name}”仍保留在“{group.Name}”";
-                    return;
-                }
-
-                position = alignedPosition;
-            }
-            else
-            {
-                Dictionary<string, IconPosition>? plan = TryPlanFreeIconPositions(
-                    [(name, position)],
-                    movingNames,
-                    groupBoundsAfterRemoval);
-                if (plan == null ||
-                    !plan.TryGetValue(name, out IconPosition? plannedPosition) ||
-                    plannedPosition == null)
-                {
-                    StatusText.Text = $"没有可用位置，“{name}”仍保留在“{group.Name}”";
-                    return;
-                }
-
-                position = plannedPosition;
-            }
-
-            bool removedFromGroup = group.ItemNames.RemoveAll(item =>
-                item.Equals(name, StringComparison.OrdinalIgnoreCase)) > 0;
-            group.ManuallyAssignedItemNames.RemoveAll(item =>
-                item.Equals(name, StringComparison.OrdinalIgnoreCase));
-            if (group.IsAutoCategory)
-            {
-                // 用户明确移出自动分组后，不再让“取消分类”覆盖该项目的新位置。
-                _appLayout.AutoClassificationOriginalPositions.Remove(name);
-            }
-            _appLayout.FreeIcons[name] = position;
-            if (removedFromGroup)
-            {
-                _appLayout.ItemLastMovedUtcTicks[name] = DateTime.UtcNow.Ticks;
-            }
-
-            SetSmartLayoutUndoSnapshot(null);
-            RebuildDesktopIconsAndSaveLayout();
-            StatusText.Text = $"已将“{name}”移出“{group.Name}”，真实文件未改变";
-        }
-
         private void MoveItemToRecycleBin(string fullPath, string displayName)
         {
             if (ShellItemLocation.TryDecode(fullPath, out _, out _))
@@ -298,22 +226,19 @@ namespace DesktopOrganizer
 
         private void MoveSelectedItemsToGroup(GroupInfo targetGroup)
         {
-            List<string> selectedNames = _selectedItemNames
-                .Where(_desktopItems.ContainsKey)
-                .ToList();
-            if (selectedNames.Count == 0)
+            if (!CanChangeMembers(targetGroup) || _selectedItemNames.Any(name => !IsSelectableItem(name)))
+            {
+                StatusText.Text = GroupChanged;
+                return;
+            }
+            if (_selectedItemNames.Count == 0)
             {
                 StatusText.Text = "请先选择要归组的桌面项目";
                 return;
             }
-
-            bool hasPendingPhysicalItem = selectedNames.Any(name =>
-                _desktopItems.TryGetValue(name, out string? location) &&
-                !ShellItemLocation.TryDecode(location, out _, out _) &&
-                IsFileOperationPending(location));
-            if (hasPendingPhysicalItem)
+            if (_selectedItemNames.Any(IsChangingItem))
             {
-                StatusText.Text = "所选项目中有真实文件操作正在进行，暂不能修改分类";
+                StatusText.Text = GroupBusy;
                 return;
             }
 
@@ -321,7 +246,7 @@ namespace DesktopOrganizer
                 _appLayout.Groups,
                 _appLayout.FreeIcons,
                 _appLayout.AutoClassificationOriginalPositions,
-                selectedNames,
+                _selectedItemNames,
                 targetGroup.Id);
             if (!result.TargetFound)
             {
@@ -341,6 +266,7 @@ namespace DesktopOrganizer
                 _appLayout.ItemLastMovedUtcTicks[name] = movedUtcTicks;
             }
             _selectedItemNames.Clear();
+            _groupRangeSelectionAnchor = null;
             RebuildDesktopIconsAndSaveLayout();
             StatusText.Text =
                 $"已将 {result.MovedCount} 个所选项目移入虚拟分类“{targetGroup.Name}”；真实文件未移动";

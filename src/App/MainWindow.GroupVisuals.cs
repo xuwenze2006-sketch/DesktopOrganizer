@@ -303,7 +303,6 @@ namespace DesktopOrganizer
                 Style = headerButtonStyle
             };
             System.Windows.Automation.AutomationProperties.SetName(collapseButton, collapseAction);
-            collapseButton.Click += (_, _) => ToggleGroupCollapsed(group);
             Grid.SetColumn(collapseButton, 5);
 
             var titlePanel = new Grid
@@ -405,105 +404,7 @@ namespace DesktopOrganizer
                 Opacity = _appLayout.IsEditMode ? 1 : 0
             };
             System.Windows.Automation.AutomationProperties.SetName(menuButton, "分组菜单");
-            var groupMenu = DesktopContextMenuAppearance.CreateMenu();
-            GuardMenuOwner(groupMenu, () => _groupPeekVisuals.TryGetValue(group.Id, out var current) &&
-                ReferenceEquals(current.HeaderMenu, groupMenu));
-            TrackGroupContextMenu(groupMenu);
-            groupMenu.Items.Add(CreatePasteFilesMenuItem(groupMenu));
-            groupMenu.Items.Add(new Separator());
-            var renameItem = DesktopContextMenuAppearance.CreateItem("重命名", "\uE8AC");
-            renameItem.IsEnabled = _appLayout.IsEditMode;
-            renameItem.Click += (_, _) => RenameGroup(group);
-            var collapseItem = group.IsCollapsed
-                ? DesktopContextMenuAppearance.CreateItem("展开", "\uE70D")
-                : DesktopContextMenuAppearance.CreateItem("收起", "\uE70E");
-            collapseItem.Click += (_, _) => ToggleGroupCollapsed(group);
-            var toggleAllGroupsItem = DesktopContextMenuAppearance.CreateItem(GetVisibleGroupsToggleHeader(), "\uE8FD");
-            toggleAllGroupsItem.Click += (_, _) => ToggleAllGroupsCollapsed();
-            var autoFitItem = DesktopContextMenuAppearance.CreateItem(
-                group.IsSizeLocked ? "自动适应尺寸" : "重新适应内容", "\uE9A6");
-            autoFitItem.Click += (_, _) => AutoFitGroupAndUnlock(group);
-            var sortMenu = DesktopContextMenuAppearance.CreateItem("排序", "\uE8CB");
-            foreach (GroupSortMode mode in Enum.GetValues<GroupSortMode>())
-            {
-                var sortItem = new MenuItem
-                {
-                    Header = GetGroupSortModeDisplayName(mode),
-                    IsCheckable = true,
-                    IsChecked = group.SortMode == mode,
-                    Tag = mode
-                };
-                sortItem.Click += (_, _) => SetGroupSortMode(group, mode);
-                sortMenu.Items.Add(sortItem);
-            }
-            var selectionSeparator = new Separator();
-            var toggleGroupSelectionItem = DesktopContextMenuAppearance.CreateItem("选择此分组的项目", "\uE8B3");
-            toggleGroupSelectionItem.ToolTip = "只更新当前会话选择，不修改布局或真实文件";
-            toggleGroupSelectionItem.Click += (_, _) => ToggleGroupItemSelection(group);
-            var moveSelectedItem = DesktopContextMenuAppearance.CreateItem("将所选项目移入此分组", "\uE8DE");
-            moveSelectedItem.Visibility = Visibility.Collapsed;
-            moveSelectedItem.Click += (_, _) => MoveSelectedItemsToGroup(group);
-            var deleteItem = DesktopContextMenuAppearance.CreateItem("删除分组", "\uE74D");
-            deleteItem.IsEnabled = _appLayout.IsEditMode;
-            deleteItem.Click += (_, args) => DeleteGroup_Click(menuButton, args);
-            groupMenu.Items.Add(renameItem);
-            groupMenu.Items.Add(collapseItem);
-            groupMenu.Items.Add(toggleAllGroupsItem);
-            groupMenu.Items.Add(autoFitItem);
-            var otherCategoriesItem = DesktopContextMenuAppearance.CreateItem(
-                IsLightDesktopEntry(group) ? "移出其他分类" : "移入其他分类", "\uE8B7");
-            otherCategoriesItem.IsEnabled = _appLayout.IsEditMode;
-            otherCategoriesItem.Visibility = IsLightDesktopEntry(group) || group.DesktopRole == DesktopZoneRole.None
-                ? Visibility.Visible : Visibility.Collapsed;
-            otherCategoriesItem.Click += (_, _) => SetOtherCategoryMembership(group, !IsLightDesktopEntry(group));
-            groupMenu.Items.Add(otherCategoriesItem);
-            groupMenu.Items.Add(sortMenu);
-            var copyTextListMenu = CreateGroupTextListMenu(group.Id);
-            groupMenu.Items.Add(copyTextListMenu);
-            groupMenu.Opened += (_, _) => UpdateGroupTextListMenu(copyTextListMenu, group.Id);
-            groupMenu.Items.Add(selectionSeparator);
-            groupMenu.Items.Add(toggleGroupSelectionItem);
-            groupMenu.Items.Add(moveSelectedItem);
-            groupMenu.Items.Add(new Separator());
-            groupMenu.Items.Add(deleteItem);
-            groupMenu.Opened += (_, _) =>
-            {
-                toggleAllGroupsItem.Header = GetVisibleGroupsToggleHeader();
-                toggleAllGroupsItem.IsEnabled = _appLayout.Groups.Any(candidate => !IsLightDesktopEntry(candidate));
-                foreach (MenuItem sortItem in sortMenu.Items)
-                {
-                    sortItem.IsChecked = group.SortMode == (GroupSortMode)sortItem.Tag;
-                }
-                List<string> selectedNames = _selectedItemNames
-                    .Where(_desktopItems.ContainsKey)
-                    .ToList();
-                int movableCount = selectedNames.Count(name =>
-                    !group.ItemNames.Contains(name, StringComparer.OrdinalIgnoreCase));
-                bool hasPendingPhysicalItem = selectedNames.Any(name =>
-                    _desktopItems.TryGetValue(name, out string? location) &&
-                    !ShellItemLocation.TryDecode(location, out _, out _) &&
-                    IsFileOperationPending(location));
-                GroupItemSelectionPlan selectionPlan = GroupItemSelectionPolicy.CreatePlan(
-                    group.ItemNames,
-                    _desktopItems.Keys,
-                    _selectedItemNames);
-                toggleGroupSelectionItem.IsEnabled = selectionPlan.ItemCount > 0;
-                toggleGroupSelectionItem.Header = selectionPlan.ItemCount == 0
-                    ? "此分组没有可选项目"
-                    : selectionPlan.Select
-                        ? $"选择此分组的 {selectionPlan.ItemCount} 项"
-                        : $"取消选择此分组的 {selectionPlan.ItemCount} 项";
-                moveSelectedItem.Visibility = selectedNames.Count > 0
-                    ? Visibility.Visible
-                    : Visibility.Collapsed;
-                moveSelectedItem.IsEnabled = movableCount > 0 && !hasPendingPhysicalItem;
-                moveSelectedItem.Header = movableCount == 0
-                    ? "所选项目已在此分组"
-                    : $"将所选 {movableCount} 项移入此分组";
-                moveSelectedItem.ToolTip = hasPendingPhysicalItem
-                    ? "所选项目中有真实文件操作正在进行，暂不能修改分类"
-                    : "只改变虚拟分类，不移动真实文件";
-            };
+            var groupMenu = CreateGroupMenu(group, menuButton);
             menuButton.Click += (_, _) => DesktopContextMenuAppearance.OpenBelow(groupMenu, menuButton);
             Grid.SetColumn(menuButton, 4);
 
@@ -516,7 +417,6 @@ namespace DesktopOrganizer
                 Visibility = Visibility.Collapsed
             };
             System.Windows.Automation.AutomationProperties.SetName(closeButton, "删除分组");
-            closeButton.Click += DeleteGroup_Click;
             Grid.SetColumn(closeButton, 0);
 
             headerGrid.Children.Add(collapseButton);
@@ -684,6 +584,8 @@ namespace DesktopOrganizer
 
             bool IsCurrentCard() => _groupPeekVisuals.TryGetValue(group.Id, out var current) &&
                 ReferenceEquals(current.Container, container);
+            collapseButton.Click += (_, _) => { if (IsCurrentCard() && IsCurrentGroup(group)) ToggleGroupCollapsed(group); };
+            closeButton.Click += (sender, args) => { if (IsCurrentCard()) DeleteGroup_Click(sender, args); };
             container.MouseEnter += (_, _) =>
             {
                 if (!IsCurrentCard()) return;

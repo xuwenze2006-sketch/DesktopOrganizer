@@ -78,7 +78,12 @@ namespace DesktopOrganizer
                 return true;
             }
 
-            UpdateGroupDropPreview(point, dragged, hit);
+            if (!TryUpdateGroupDropPreview(point, dragged, hit))
+            {
+                ClearGroupDropPreview();
+                ClearPhysicalFolderDropPreview();
+                return true;
+            }
             return UpdatePhysicalFolderDropPreview(point, dragged, hit);
         }
 
@@ -213,38 +218,34 @@ namespace DesktopOrganizer
             _activePhysicalFolderDropPath = null;
         }
 
-        private void UpdateGroupDropPreview(Point canvasPoint, FrameworkElement draggedElement, DependencyObject? hit)
+        private bool TryUpdateGroupDropPreview(Point canvasPoint, FrameworkElement draggedElement, DependencyObject? hit)
         {
             GroupInfo? sourceGroup = draggedElement?.Tag is IconTag tag
                 ? tag.Group ?? _groupedIconDragSourceGroup
                 : null;
             FrameworkElement? nextVisual = null;
-            GroupInfo? nextGroup = null;
             int nextZIndex = int.MinValue;
-            foreach (GroupInfo group in _appLayout.Groups)
+            // 从画布上的卡片命中，再核对模型。旧卡片仍会遮挡桌面或下层的真实文件夹。
+            void Consider(FrameworkElement candidate)
             {
-                _groupDropTargets.TryGetValue(group.Id, out FrameworkElement? visual);
-                _lightDesktopEntries.TryGetValue(group.Id, out Border? entry);
-                foreach (FrameworkElement? candidate in new[] { visual, entry })
-                {
-                    if (candidate == null || !candidate.IsVisible || !candidate.IsHitTestVisible ||
-                        Panel.GetZIndex(candidate) < nextZIndex ||
-                        !TryGetElementBoundsOnCanvas(candidate, out Rect bounds) || !bounds.Contains(canvasPoint) ||
-                        !IsPointInsideClippedAncestors(candidate, canvasPoint) || !IsDropTargetExposed(candidate, hit)) continue;
-                    // ZIndex 相同的卡片按画布中的绘制顺序叠放，和布局模型的枚举顺序无关。
-                    if (nextVisual != null && Panel.GetZIndex(candidate) == nextZIndex &&
-                        IconCanvas.Children.IndexOf(candidate) < IconCanvas.Children.IndexOf(nextVisual)) continue;
-                    nextVisual = candidate;
-                    nextGroup = group;
-                    nextZIndex = Panel.GetZIndex(candidate);
-                }
+                if (!candidate.IsVisible || !candidate.IsHitTestVisible || Panel.GetZIndex(candidate) < nextZIndex ||
+                    !TryGetElementBoundsOnCanvas(candidate, out Rect bounds) || !bounds.Contains(canvasPoint) ||
+                    !IsPointInsideClippedAncestors(candidate, canvasPoint) || !IsDropTargetExposed(candidate, hit)) return;
+                if (nextVisual != null && Panel.GetZIndex(candidate) == nextZIndex &&
+                    IconCanvas.Children.IndexOf(candidate) < IconCanvas.Children.IndexOf(nextVisual)) return;
+                nextVisual = candidate;
+                nextZIndex = Panel.GetZIndex(candidate);
             }
+            foreach (var card in _groupDropTargets.Values) Consider(card);
+            foreach (var entry in _lightDesktopEntries.Values) Consider(entry);
 
-            if (nextVisual is not Border targetBorder || nextGroup == null)
+            if (nextVisual == null)
             {
                 ClearGroupDropPreview();
-                return;
+                return true;
             }
+            if (nextVisual is not Border { Tag: GroupInfo nextGroup } targetBorder ||
+                !CanChangeMembers(nextGroup)) return false;
 
             bool targetChanged =
                 !ReferenceEquals(nextVisual, _activeGroupDropVisual) ||
@@ -261,6 +262,7 @@ namespace DesktopOrganizer
 
             UpdateGroupInsertionIndicator(nextGroup, canvasPoint);
             StatusText.Text = GetGroupDropStatus(nextGroup, sourceGroup);
+            return true;
         }
 
         private void UpdateGroupInsertionIndicator(GroupInfo targetGroup, Point canvasPoint)

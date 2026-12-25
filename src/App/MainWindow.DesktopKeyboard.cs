@@ -258,15 +258,16 @@ namespace DesktopOrganizer
 
         private bool SelectAllItemsFromKeyboard()
         {
+            _groupRangeSelectionAnchor = null;
             int selectedCount = ReplaceSelectionWithAllLoadedItems(
                 _selectedItemNames,
-                _desktopItems.Keys);
+                _desktopItems.Keys.Where(IsSelectableItem));
+            RefreshItemSelectionVisuals();
             if (selectedCount == 0)
             {
                 return false;
             }
 
-            RefreshItemSelectionVisuals();
             StatusText.Text = $"已选择全部 {selectedCount} 个桌面项目；右键可批量操作，Esc 清除选择";
             return true;
         }

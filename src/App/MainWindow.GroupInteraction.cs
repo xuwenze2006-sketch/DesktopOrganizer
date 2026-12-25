@@ -7,7 +7,7 @@ namespace DesktopOrganizer
         private void GroupHeader_MouseLeftButtonDown(object sender, MouseButtonEventArgs e)
         {
             if (sender is not FrameworkElement header ||
-                header.Tag is not GroupInfo group ||
+                header.Tag is not GroupInfo group || !IsCurrentGroup(group) ||
                 e.ChangedButton != MouseButton.Left ||
                 _draggedElement != null || _groupResizeThumb != null)
             {
@@ -31,7 +31,6 @@ namespace DesktopOrganizer
                     e.ClickCount,
                     Keyboard.Modifiers))
             {
-                _groupRangeSelectionAnchor = null;
                 ToggleGroupItemSelection(group);
                 e.Handled = true;
                 return;
@@ -322,6 +321,8 @@ namespace DesktopOrganizer
                 return;
             }
 
+            if (!CanDeleteGroup(group)) return;
+            GroupReview review = ReviewGroup(group);
             MessageBoxResult result = MessageBox.Show(
                 $"删除分组“{group.Name}”？\n分组中的图标会回到桌面，不会删除任何文件。",
                 "确认删除",
@@ -333,11 +334,20 @@ namespace DesktopOrganizer
                 return;
             }
 
-            DeleteGroup(group);
+            if (!_appLayout.IsEditMode || !MatchesGroup(review)) StatusText.Text = GroupChanged;
+            else DeleteGroup(group);
+        }
+
+        private bool CanDeleteGroup(GroupInfo group)
+        {
+            if (IsCurrentGroup(group) && !group.ItemNames.Any(IsChangingItem)) return true;
+            if (!_isClosing) StatusText.Text = IsCurrentGroup(group) ? GroupBusy : GroupChanged;
+            return false;
         }
 
         private void DeleteGroup(GroupInfo group)
         {
+            if (!CanDeleteGroup(group)) return;
             List<string> releasedNames = group.ItemNames
                 .Distinct(StringComparer.OrdinalIgnoreCase)
                 .Where(name => _desktopItems.ContainsKey(name))
@@ -354,35 +364,7 @@ namespace DesktopOrganizer
                 releaseRequests.Add((name, position));
             }
 
-            var releasedNameSet = new HashSet<string>(
-                releasedNames,
-                StringComparer.OrdinalIgnoreCase);
-            var ignoredGroupIds = new HashSet<string>(
-                StringComparer.OrdinalIgnoreCase) { group.Id };
-            Dictionary<string, IconPosition>? plan;
-            if (_appLayout.SnapToGrid)
-            {
-                List<(string Name, IconPosition Requested)> alignedRequests = releaseRequests
-                    .Select(request =>
-                    {
-                        IconPosition requested = ClonePosition(request.Requested);
-                        ClampIconPosition(requested);
-                        return (request.Name, requested);
-                    })
-                    .ToList();
-                plan = TryPlanAlignedIconPositions(
-                    alignedRequests,
-                    GetOccupiedFreeGridCells(releasedNameSet),
-                    ignoredGroupIds);
-            }
-            else
-            {
-                plan = TryPlanFreeIconPositions(
-                    releaseRequests,
-                    releasedNameSet,
-                    ignoredGroupIds: ignoredGroupIds);
-            }
-
+            var plan = PlanReleasedItems(releaseRequests, group);
             if (plan == null || plan.Count != releaseRequests.Count)
             {
                 StatusText.Text = _appLayout.SnapToGrid
@@ -424,9 +406,16 @@ namespace DesktopOrganizer
                 return;
             }
 
+            if (!IsCurrentGroup(group)) return;
+            GroupReview review = ReviewGroup(group);
             SimpleInputDialog dialog = CreateInputDialog("重命名分组：", group.Name);
             if (dialog.ShowDialog() == true && !string.IsNullOrWhiteSpace(dialog.ResultText))
             {
+                if (!_appLayout.IsEditMode || !MatchesGroup(review))
+                {
+                    StatusText.Text = GroupChanged;
+                    return;
+                }
                 group.Name = dialog.ResultText.Trim();
                 RebuildDesktopIconsAndSaveLayout();
             }

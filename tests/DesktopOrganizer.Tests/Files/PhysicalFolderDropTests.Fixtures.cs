@@ -353,7 +353,7 @@ public sealed partial class PhysicalFolderDropTests
                     return visual;
                 }, _ => { }, 3, 100, 80, 0)
             { Width = 300, Height = 160, VerticalAlignment = VerticalAlignment.Top };
-            var target = new Border { Width = 300, Height = 200, Child = Panel };
+            var target = new Border { Tag = Group, Width = 300, Height = 200, Child = Panel };
             _window.IconCanvas.Children.Add(target);
             ((AppLayoutData)Field("_appLayout")!).Groups.Add(Group);
             ((Dictionary<string, FrameworkElement>)Field("_groupDropTargets")!)[Group.Id] = target;

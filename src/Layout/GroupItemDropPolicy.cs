@@ -319,17 +319,16 @@ namespace DesktopOrganizer
             ArgumentNullException.ThrowIfNull(autoClassificationOriginalPositions);
             ArgumentNullException.ThrowIfNull(itemNames);
 
-            GroupInfo? target = string.IsNullOrWhiteSpace(targetGroupId)
-                ? null
-                : groups.FirstOrDefault(group =>
-                    group.Id.Equals(targetGroupId, StringComparison.OrdinalIgnoreCase));
-            if (target == null)
+            var targets = groups.Where(group => NamesEqual(group.Id, targetGroupId)).Take(2).ToArray();
+            if (string.IsNullOrWhiteSpace(targetGroupId) || targets.Length != 1)
             {
                 return new GroupItemBatchMoveResult(false, Array.Empty<string>());
             }
 
+            var target = targets[0];
+            var existing = new HashSet<string>(target.ItemNames ?? [], StringComparer.OrdinalIgnoreCase);
             List<string> movedNames = DistinctNames(itemNames)
-                .Where(name => !Contains(target.ItemNames, name))
+                .Where(name => !existing.Contains(name))
                 .OrderBy(name => name, StringComparer.CurrentCultureIgnoreCase)
                 .ToList();
             if (movedNames.Count == 0)
@@ -337,31 +336,17 @@ namespace DesktopOrganizer
                 return new GroupItemBatchMoveResult(true, movedNames);
             }
 
-            target.ItemNames ??= new List<string>();
-            target.ManuallyAssignedItemNames ??= new List<string>();
-            foreach (string name in movedNames)
+            // 只扫描一次各组成员，避免每移动一项就遍历整个桌面。
+            var moving = movedNames.ToHashSet(StringComparer.OrdinalIgnoreCase);
+            foreach (var group in groups)
             {
-                bool movedFromAutoCategory = groups.Any(group =>
-                    !ReferenceEquals(group, target) &&
-                    group.IsAutoCategory &&
-                    Contains(group.ItemNames, name));
-
-                foreach (GroupInfo group in groups)
-                {
-                    group.ItemNames ??= new List<string>();
-                    group.ItemNames.RemoveAll(item => NamesEqual(item, name));
-                    group.ManuallyAssignedItemNames ??= new List<string>();
-                    group.ManuallyAssignedItemNames.RemoveAll(item => NamesEqual(item, name));
-                }
-
-                target.ItemNames.Add(name);
-                EnsureSingleName(target.ManuallyAssignedItemNames, name);
-                freeIcons.Remove(name);
-                if (movedFromAutoCategory)
-                {
-                    autoClassificationOriginalPositions.Remove(name);
-                }
+                group.ItemNames ??= [];
+                group.ManuallyAssignedItemNames ??= [];
+                GroupMembershipPolicy.DetachMany(group, moving, autoClassificationOriginalPositions);
             }
+            (target.ItemNames ??= []).AddRange(movedNames);
+            target.ManuallyAssignedItemNames.AddRange(movedNames);
+            foreach (string name in movedNames) freeIcons.Remove(name);
 
             return new GroupItemBatchMoveResult(true, movedNames);
         }

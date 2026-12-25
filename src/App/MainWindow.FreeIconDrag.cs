@@ -170,7 +170,8 @@ namespace DesktopOrganizer
 
         private bool IsCurrentDragSource(FrameworkElement dragged, IconTag tag)
         {
-            if (_isClosing || _organizerPaused || !ReferenceEquals(VisualTreeHelper.GetParent(dragged), IconCanvas) ||
+            if (_isClosing || _organizerPaused || _appLayout.UndoItemsAwaitingScan.Contains(tag.DisplayName) ||
+                !ReferenceEquals(VisualTreeHelper.GetParent(dragged), IconCanvas) ||
                 !_desktopItems.TryGetValue(tag.DisplayName, out string? path) ||
                 !ShellItemLocation.AreEquivalent(path, tag.FullPath) ||
                 (tag.Kind == DesktopItemKind.FileSystem && IsFileOperationPending(path))) return false;
@@ -222,6 +223,13 @@ namespace DesktopOrganizer
             try { dragged.ReleaseMouseCapture(); }
             finally { _isCompletingIconDrop = false; }
             if (!ReferenceEquals(dragged, _draggedElement)) return;
+            // 释放捕获会同步分派事件，可能已经换组或开始回填撤销结果。
+            if (!IsCurrentDragSource(dragged, tag) || (target != null && !CanChangeMembers(target)))
+            {
+                ResetAllInteractionState(restoreDraggedVisual: true);
+                StatusText.Text = "项目或布局已变化，已取消本次拖动";
+                return;
+            }
 
             bool changed;
             try
@@ -311,7 +319,9 @@ namespace DesktopOrganizer
             bool wasInTargetGroup = targetGroup.ItemNames.Contains(name, StringComparer.OrdinalIgnoreCase);
             bool movedBetweenGroups = sourceGroup != null &&
                                       !ReferenceEquals(sourceGroup, targetGroup);
-            if (!_appLayout.Groups.Contains(targetGroup)) return GroupItemDropResult.Rejected;
+            if (!CanChangeMembers(targetGroup) || IsChangingItem(name) ||
+                !GroupMembershipPolicy.HasSource(_appLayout.Groups, name, sourceGroup))
+                return GroupItemDropResult.Rejected;
             GroupItemDropResult dropResult = GroupItemDropPolicy.Apply(
                 _appLayout.Groups,
                 name,
@@ -344,6 +354,8 @@ namespace DesktopOrganizer
             GroupInfo? sourceGroup,
             IconPosition position)
         {
+            if (IsChangingItem(name) || !GroupMembershipPolicy.HasSource(_appLayout.Groups, name, sourceGroup))
+                return false;
             bool changed = sourceGroup != null ||
                            !_appLayout.FreeIcons.TryGetValue(
                                name,
@@ -352,23 +364,8 @@ namespace DesktopOrganizer
                            !PositionsEqual(originalPosition, position);
             if (sourceGroup != null)
             {
-                bool removedFromGroup = false;
-                foreach (GroupInfo group in _appLayout.Groups)
-                {
-                    removedFromGroup |= group.ItemNames.RemoveAll(item =>
-                        item.Equals(name, StringComparison.OrdinalIgnoreCase)) > 0;
-                    group.ManuallyAssignedItemNames.RemoveAll(item =>
-                        item.Equals(name, StringComparison.OrdinalIgnoreCase));
-                }
-
-                if (removedFromGroup)
-                {
-                    _appLayout.ItemLastMovedUtcTicks[name] = DateTime.UtcNow.Ticks;
-                }
-                if (sourceGroup.IsAutoCategory)
-                {
-                    _appLayout.AutoClassificationOriginalPositions.Remove(name);
-                }
+                GroupMembershipPolicy.Detach(sourceGroup, name, _appLayout.AutoClassificationOriginalPositions);
+                _appLayout.ItemLastMovedUtcTicks[name] = DateTime.UtcNow.Ticks;
             }
 
             if (changed)

@@ -554,6 +554,8 @@ public sealed partial class LightDesktopLayoutTests
         f.Invoke("RebuildDesktopIcons"); f.Measure();
         ContextMenu menu = FindChildren<Border>(f.Visual(custom))
             .Select(border => border.ContextMenu).First(candidate => candidate != null)!;
+        menu.RaiseEvent(new RoutedEventArgs(ContextMenu.OpenedEvent));
+        menu.RaiseEvent(new RoutedEventArgs(ContextMenu.ClosedEvent));
         menu.Items.OfType<MenuItem>().Single(item => (string)item.Header == "移入其他分类")
             .RaiseEvent(new RoutedEventArgs(MenuItem.ClickEvent));
         f.Measure();
@@ -566,8 +568,10 @@ public sealed partial class LightDesktopLayoutTests
         var workspace = WorkspaceLayoutManager.CreateAndActivate(f.Layout, "分组归入", DateTime.UnixEpoch);
         Assert.AreEqual(DesktopZoneRole.Other, workspace.Layout.Groups.Single(g => g.Id == custom.Id).DesktopRole);
 
-        f.Field<Dictionary<string, Border>>("_lightDesktopEntries")[custom.Id].ContextMenu!
-            .Items.OfType<MenuItem>().Single(item => (string)item.Header == "移出其他分类")
+        var entryMenu = f.Field<Dictionary<string, Border>>("_lightDesktopEntries")[custom.Id].ContextMenu!;
+        entryMenu.RaiseEvent(new RoutedEventArgs(ContextMenu.OpenedEvent));
+        entryMenu.RaiseEvent(new RoutedEventArgs(ContextMenu.ClosedEvent));
+        entryMenu.Items.OfType<MenuItem>().Single(item => (string)item.Header == "移出其他分类")
             .RaiseEvent(new RoutedEventArgs(MenuItem.ClickEvent));
         f.Measure();
         Assert.AreEqual(DesktopZoneRole.None, custom.DesktopRole);

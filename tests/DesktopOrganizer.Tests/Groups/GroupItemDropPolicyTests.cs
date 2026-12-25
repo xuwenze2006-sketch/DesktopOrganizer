@@ -425,6 +425,43 @@ public sealed class GroupItemDropPolicyTests
         Assert.IsTrue(originalPositions.ContainsKey("Move"));
     }
 
+    [TestMethod]
+    public void ApplyBatch_AmbiguousDestinationCannotChangeEitherGroup()
+    {
+        GroupInfo first = Group("same", GroupSortMode.Custom, "keep");
+        GroupInfo second = Group("SAME", GroupSortMode.Name);
+        var free = new Dictionary<string, IconPosition> { ["move"] = new() };
+        var result = GroupItemDropPolicy.ApplyBatch([first, second], free,
+            new Dictionary<string, IconPosition>(), ["move"], second.Id);
+        Assert.IsFalse(result.TargetFound);
+        Assert.IsTrue(free.ContainsKey("move"));
+        CollectionAssert.AreEqual(new[] { "keep" }, first.ItemNames);
+        Assert.IsEmpty(second.ItemNames);
+    }
+
+    [TestMethod]
+    public void ApplyBatch_LargeSelectionPreservesExistingOrderAndLimitsTemporaryAllocations()
+    {
+        var groups = Enumerable.Range(0, 64).Select(i =>
+            Group($"g{i}", GroupSortMode.Custom, $"keep{i}", $"file{i:D4}")).ToList();
+        var target = Group("target", GroupSortMode.Name, "b", "a");
+        groups.Add(target);
+        var names = Enumerable.Range(0, 1500).Select(i => $"file{i:D4}").Reverse().ToArray();
+        var free = new Dictionary<string, IconPosition>();
+        var original = new Dictionary<string, IconPosition>();
+        GroupItemDropPolicy.ApplyBatch(groups, free, original, ["a"], target.Id);
+        long start = GC.GetAllocatedBytesForCurrentThread();
+        var result = GroupItemDropPolicy.ApplyBatch(groups, free, original, names, target.Id);
+        long allocated = GC.GetAllocatedBytesForCurrentThread() - start;
+        Console.WriteLine($"Batch grouping allocations: {allocated} bytes");
+        Assert.AreEqual(1500, result.MovedCount);
+        CollectionAssert.AreEqual(new[] { "b", "a", "file0000", "file0001" }, target.ItemNames.Take(4).ToArray());
+        Assert.AreEqual("file1499", target.ItemNames.Last());
+        Assert.AreEqual(1500, target.ManuallyAssignedItemNames.Count);
+        Assert.IsTrue(groups.Take(64).All(g => g.ItemNames.Count == 1));
+        Assert.IsTrue(allocated < 650_000, $"批量归组产生了 {allocated} 字节的临时分配");
+    }
+
     private static GroupInfo Group(string id, GroupSortMode sortMode, params string[] names) =>
         new()
         {

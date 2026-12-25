@@ -22,6 +22,12 @@ namespace DesktopOrganizer
             {
                 _openGroupContextMenu = menu;
                 _groupContextMenuGeneration++;
+                if (_groupCommand?.Menu != menu)
+                {
+                    _groupCommand = null;
+                    _menuFileSelection = null;
+                    _iconActionVersion++;
+                }
             };
             menu.Closed += (_, _) =>
             {
