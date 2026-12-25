@@ -10,8 +10,6 @@ namespace DesktopOrganizer
         private readonly PriorityQueue<QueuedIconLoad, (int Priority, long Sequence)> _queue = new();
         private readonly Dictionary<IconLoadRequestKey, QueuedIconLoad> _pending = new();
         private readonly HashSet<IconLoadRequestKey> _inFlight = new();
-        private readonly AutoResetEvent _workAvailable = new(false);
-        private readonly CancellationTokenSource _shutdown = new();
         private readonly Thread _workerThread;
         private readonly Func<string, string, BitmapSource?> _loadIcon;
         private long _nextSequence;
@@ -64,19 +62,32 @@ namespace DesktopOrganizer
                     return true;
                 }
 
-                long sequence = unchecked(++_nextSequence);
-                var work = new QueuedIconLoad(
+                QueueLocked(new QueuedIconLoad(
                     requestKey,
                     itemLocation,
                     Math.Max(0, priority),
-                    sequence,
-                    completion);
-                _pending[requestKey] = work;
-                _queue.Enqueue(work, (work.Priority, work.Sequence));
+                    unchecked(++_nextSequence),
+                    completion));
+                return true;
             }
+        }
 
-            _workAvailable.Set();
-            return true;
+        // 与 Enqueue 区别在于只提升尚未开始的请求，已完成的键不能在回填前被重新排队。
+        public void PromotePending(IconLoadRequestKey key, int priority)
+        {
+            lock (_gate)
+            {
+                if (_disposeStarted != 0 || !_pending.TryGetValue(key, out var current) ||
+                    current.Priority <= priority) return;
+                QueueLocked(current with { Priority = Math.Max(0, priority), Sequence = unchecked(++_nextSequence) });
+            }
+        }
+
+        private void QueueLocked(QueuedIconLoad work)
+        {
+            _pending[work.RequestKey] = work;
+            _queue.Enqueue(work, (work.Priority, work.Sequence));
+            Monitor.Pulse(_gate);
         }
 
         public void AdvanceGeneration(int generation)
@@ -88,7 +99,7 @@ namespace DesktopOrganizer
 
             lock (_gate)
             {
-                if (generation <= _minimumGeneration)
+                if (_disposeStarted != 0 || generation <= _minimumGeneration)
                 {
                     return;
                 }
@@ -103,8 +114,6 @@ namespace DesktopOrganizer
 
                 RebuildQueue();
             }
-
-            _workAvailable.Set();
         }
 
         public void DiscardPending(IReadOnlyCollection<IconLoadRequestKey> requestKeys)
@@ -144,25 +153,27 @@ namespace DesktopOrganizer
                     return;
                 }
 
-                while (!_shutdown.IsCancellationRequested)
+                while (TryTakeNext(out QueuedIconLoad work))
                 {
-                    if (!TryTakeNext(out QueuedIconLoad work))
-                    {
-                        _workAvailable.WaitOne(TimeSpan.FromSeconds(2));
-                        continue;
-                    }
-
                     try
                     {
-                        if (work.RequestKey.Generation < Volatile.Read(ref _minimumGeneration))
+                        if (Volatile.Read(ref _disposeStarted) != 0 ||
+                            work.RequestKey.Generation < Volatile.Read(ref _minimumGeneration))
                         {
                             continue;
                         }
 
                         Stopwatch stopwatch = Stopwatch.StartNew();
-                        BitmapSource? source = _loadIcon(
-                            work.ItemLocation,
-                            work.RequestKey.CacheKey);
+                        BitmapSource? source;
+                        try
+                        {
+                            source = _loadIcon(work.ItemLocation, work.RequestKey.CacheKey);
+                        }
+                        catch
+                        {
+                            // 单项错误也要完成请求，让界面释放等待者并继续处理后续图标。
+                            source = null;
+                        }
                         stopwatch.Stop();
 
                         // 已进入的 Shell 调用无法取消；关闭期间返回的结果直接丢弃。
@@ -209,10 +220,12 @@ namespace DesktopOrganizer
         {
             lock (_gate)
             {
-                while (_queue.TryDequeue(out QueuedIconLoad? candidate, out _))
+                while (_disposeStarted == 0)
                 {
-                    if (candidate is null)
+                    // 队列和唤醒使用同一把锁。空闲期无需轮询，关闭后也不会再访问已释放的句柄。
+                    if (!_queue.TryDequeue(out QueuedIconLoad? candidate, out _))
                     {
+                        Monitor.Wait(_gate);
                         continue;
                     }
 
@@ -227,10 +240,9 @@ namespace DesktopOrganizer
                     work = candidate;
                     return true;
                 }
+                work = null!;
+                return false;
             }
-
-            work = null!;
-            return false;
         }
 
         private static BitmapSource? LoadFrozenIcon(
@@ -284,21 +296,16 @@ namespace DesktopOrganizer
                 return;
             }
 
-            _shutdown.Cancel();
             lock (_gate)
             {
                 _pending.Clear();
                 _queue.Clear();
+                Monitor.Pulse(_gate);
             }
-
-            _workAvailable.Set();
 
             // Shell 扩展可能暂时阻塞原生调用；不要在 UI 关闭流程中无限等待。
-            if (Thread.CurrentThread != _workerThread && _workerThread.Join(TimeSpan.FromMilliseconds(300)))
-            {
-                _workAvailable.Dispose();
-                _shutdown.Dispose();
-            }
+            if (Thread.CurrentThread != _workerThread)
+                _workerThread.Join(TimeSpan.FromMilliseconds(300));
         }
 
         private sealed record QueuedIconLoad(

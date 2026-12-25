@@ -75,18 +75,27 @@ namespace DesktopOrganizer
             int priority = parentGroup == null
                 ? 0
                 : parentGroup.IsCollapsed && !IsGroupPeekActive(parentGroup) ? 2 : 1;
-            if (!_queuedIconLoads.TryGetValue(requestKey, out int queuedPriority) ||
-                priority < queuedPriority)
+            if (!_queuedIconLoads.TryGetValue(requestKey, out int queuedPriority))
             {
-                _queuedIconLoads[requestKey] = priority;
-                if (!_shellIconLoadService.Enqueue(
+                if (_shellIconLoadService.Enqueue(
                         requestKey,
                         fullPath,
                         priority,
                         IconLoadCompletedOnWorkerThread))
                 {
-                    _queuedIconLoads.Remove(requestKey);
+                    _queuedIconLoads[requestKey] = priority;
                 }
+                else
+                {
+                    // 服务不再接收请求时不会有回调负责收尾。
+                    _pendingIconVisuals.Remove(requestKey);
+                }
+            }
+            else if (priority < queuedPriority)
+            {
+                // 工作线程可能已完成提取，Dispatcher 还在等回填。此时只追加视觉，不能重新提取。
+                _shellIconLoadService.PromotePending(requestKey, priority);
+                _queuedIconLoads[requestKey] = priority;
             }
 
             return host;
@@ -129,7 +138,9 @@ namespace DesktopOrganizer
                 return;
             }
 
-            _iconCache[requestKey.CacheKey] = result.Source;
+            // 同版本已经得到有效图标时，迟到的空结果也不能让以后创建的视觉退回占位图。
+            BitmapSource? source = result.Source ?? _iconCache.GetValueOrDefault(requestKey.CacheKey);
+            _iconCache[requestKey.CacheKey] = source;
             if (bindings == null)
             {
                 return;
@@ -143,7 +154,7 @@ namespace DesktopOrganizer
                     continue;
                 }
 
-                ApplyIconSource(image, placeholder, result.Source);
+                ApplyIconSource(image, placeholder, source);
             }
         }
 
