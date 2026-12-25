@@ -30,7 +30,7 @@ namespace DesktopOrganizer
         private double _wheelScrollTarget;
         private long _wheelScrollStartedAt;
         private const double WheelScrollDurationMilliseconds = 120;
-        private bool _isStable = true;
+        private bool _retired;
         private Border? _insertionIndicator;
         private int? _insertionIndicatorBoundary;
         private double _insertionIndicatorLocalY;
@@ -62,7 +62,7 @@ namespace DesktopOrganizer
             IsVisibleChanged += (_, _) => { if (!IsVisible) StopWheelScroll(); };
         }
 
-        public bool IsStable => _isStable && _suppressedIndices.Count == 0;
+        public bool IsStable => !_retired && _suppressedIndices.Count == 0;
 
         /// <summary>完整项目快照的数量，包含拖动期间暂时取出的项目。</summary>
         public int ItemCount => _items.Count;
@@ -174,6 +174,16 @@ namespace DesktopOrganizer
             InvalidateMeasure();
         }
 
+        // 卡片已被替换或删除。不同于临时关闭预览，旧面板不能再次创建并登记图标，
+        // 也不能在 Unloaded 到达前通过滚轮动画或 ScrollViewer 覆盖新面板的位置。
+        public void Retire()
+        {
+            if (_retired) return;
+            _retired = true;
+            ScrollOwner = null;
+            ReleaseRealizedContainers();
+        }
+
         /// <summary>
         /// 返回与当前已渲染槽位完全一致的项目顺序。拖动期间源项目仍保留在该快照中，
         /// 供落点边界和排序应用共享同一份顺序基准。
@@ -194,7 +204,6 @@ namespace DesktopOrganizer
             _realized.Remove(index);
             StopWheelScroll();
             _suppressedIndices.Add(index);
-            _isStable = false;
             Children.Remove(element);
             InvalidateMeasure();
             return true;
@@ -202,6 +211,7 @@ namespace DesktopOrganizer
 
         protected override Size MeasureOverride(Size availableSize)
         {
+            if (_retired) return default;
             int rowCount = _items.Count == 0
                 ? 0
                 : (int)Math.Ceiling(_items.Count / (double)_columnCount);
@@ -405,7 +415,7 @@ namespace DesktopOrganizer
             get => _scrollOwner;
             set
             {
-                if (ReferenceEquals(_scrollOwner, value)) return;
+                if (ReferenceEquals(_scrollOwner, value) || (_retired && value != null)) return;
                 StopWheelScroll();
                 if (_scrollOwner != null)
                 {
@@ -455,6 +465,7 @@ namespace DesktopOrganizer
 
         internal void ScrollMouseWheel(int delta, int wheelScrollLines, bool animate)
         {
+            if (_retired) return;
             double change = WheelScrollPolicy.GetVerticalOffsetChange(delta, wheelScrollLines, _rowHeight, _viewportHeight);
             if (!CanVerticallyScroll || change == 0) return;
             // 同向输入累加到目标；反向输入立即从可见位置掉头，不先消耗旧方向的积压。
@@ -529,7 +540,7 @@ namespace DesktopOrganizer
 
         private void ApplyVerticalOffset(double offset, bool exact = false)
         {
-            if (_viewportHeight <= 0 || double.IsNaN(offset)) return;
+            if (_retired || _viewportHeight <= 0 || double.IsNaN(offset)) return;
             double clamped = CoerceVerticalOffset(offset);
             if (exact ? clamped == _verticalOffset : AreClose(clamped, _verticalOffset))
             {

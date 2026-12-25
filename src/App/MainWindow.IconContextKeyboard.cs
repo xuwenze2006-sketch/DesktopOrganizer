@@ -10,12 +10,13 @@ public partial class MainWindow
     {
         if (icon.ContextMenu is { } existing && existing is not DeferredIconMenu) return existing;
         var tag = (IconTag)icon.Tag;
-        var menu = CreateIconContextMenu(tag.FullPath, tag.DisplayName, tag.Group);
+        var menu = CreateIconContextMenu(tag.FullPath, tag.DisplayName, tag.Group,
+            () => _allIconVisuals.TryGetValue(tag.DisplayName, out var current) && ReferenceEquals(current, icon));
         TrackGroupContextMenu(menu);
         if (tag.Group is { } group)
         {
-            menu.Opened += (_, _) => NotifyGroupPeekChildMenuOpened(group.Id);
-            menu.Closed += (_, _) => NotifyGroupPeekChildMenuClosed(group.Id);
+            menu.Opened += (_, _) => NotifyGroupPeekChildMenuOpened(group.Id, menu);
+            menu.Closed += (_, _) => NotifyGroupPeekChildMenuClosed(group.Id, menu);
         }
         icon.ContextMenu = menu;
         return menu;

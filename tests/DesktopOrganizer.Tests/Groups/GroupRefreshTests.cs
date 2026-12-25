@@ -491,6 +491,124 @@ public sealed class GroupRefreshTests
     }
 
     [STATestMethod]
+    [DataRow("wheel")]
+    [DataRow("offset")]
+    [DataRow("removed")]
+    [DataRow("measure")]
+    public void RetiredGroup_PanelCannotOverwriteScrollOrRegisterOldIcons(string callback)
+    {
+        using var fixture = new Fixture();
+        fixture.Group.IsCollapsed = false;
+        for (int i = 0; i < 48; i++)
+        {
+            string name = $"item-{i}.txt";
+            fixture.AddItem(name, Path.Combine(fixture.Root, name));
+        }
+        fixture.Rebuild();
+        var old = fixture.Panel;
+        var viewport = new Size(300, 160);
+        old.Measure(viewport);
+        old.SetVerticalOffset(96);
+        old.ScrollMouseWheel(-120, 3, animate: true);
+        Assert.IsTrue(old.IsWheelScrolling);
+
+        if (callback == "removed") fixture.Layout.Groups.Clear();
+        else fixture.Group.Name = "重建后的分组";
+        fixture.Rebuild();
+        if (callback != "removed")
+        {
+            Assert.AreNotSame(old, fixture.Panel);
+            fixture.Panel.Measure(viewport);
+            fixture.Panel.SetVerticalOffset(220);
+            fixture.Panel.Measure(viewport);
+        }
+        var icons = fixture.Field<Dictionary<string, FrameworkElement>>("_allIconVisuals");
+        var current = icons.ToArray();
+        Assert.IsNotEmpty(current);
+        fixture.Set("_layoutDirty", false);
+
+        if (callback == "wheel") old.AdvanceWheelScroll(TimeSpan.FromSeconds(1));
+        else if (callback == "measure") old.Measure(new Size(300, 1000));
+        else old.SetVerticalOffset(60);
+
+        if (callback == "removed") Assert.IsFalse(fixture.Layout.GroupScrollOffsets.ContainsKey(fixture.Group.Id));
+        else Assert.AreEqual(220d, fixture.Layout.GroupScrollOffsets[fixture.Group.Id]);
+        Assert.IsFalse(fixture.Field<bool>("_layoutDirty"));
+        Assert.HasCount(current.Length, icons);
+        foreach (var (name, icon) in current) Assert.AreSame(icon, icons[name]);
+        Assert.IsFalse(old.IsWheelScrolling);
+        Assert.IsNull(old.ScrollOwner);
+        Assert.HasCount(0, old.Children);
+    }
+
+    [STATestMethod]
+    public void RetiredGroup_OldHeaderCloseCannotCancelCurrentPreview()
+    {
+        using var fixture = new Fixture();
+        fixture.AddItem("item.txt", Path.Combine(fixture.Root, "item.txt"));
+        fixture.Rebuild();
+        static ContextMenu Menu(FrameworkElement card) => ((Border)((Grid)((Border)card).Child).Children[0]).ContextMenu;
+        var old = Menu(fixture.Visual);
+        fixture.Group.Name = "同一分组重新创建";
+        fixture.Rebuild();
+        var current = Menu(fixture.Visual);
+        Assert.AreNotSame(old, current);
+        current.RaiseEvent(new RoutedEventArgs(ContextMenu.OpenedEvent));
+        old.RaiseEvent(new RoutedEventArgs(ContextMenu.OpenedEvent));
+        Assert.AreSame(current, fixture.Field<ContextMenu>("_openGroupContextMenu"));
+        fixture.Invoke("RequestGroupPeek", fixture.Group.Id);
+        var timer = fixture.Field<DispatcherTimer>("_groupPeekOpenTimer");
+        Assert.IsTrue(timer.IsEnabled);
+
+        old.RaiseEvent(new RoutedEventArgs(ContextMenu.ClosedEvent));
+
+        Assert.AreEqual(fixture.Group.Id, fixture.Field<string?>("_pendingGroupPeekId"));
+        Assert.IsTrue(timer.IsEnabled);
+        current.RaiseEvent(new RoutedEventArgs(ContextMenu.ClosedEvent));
+        Assert.IsNull(fixture.Field<string?>("_pendingGroupPeekId"));
+        Assert.IsFalse(timer.IsEnabled);
+    }
+
+    [STATestMethod]
+    [DataRow(true)]
+    [DataRow(false)]
+    public void RetiredGroup_LateChildMenuCloseCannotReleaseAnotherMenu(bool rebuild)
+    {
+        using var fixture = new Fixture();
+        fixture.Group.IsCollapsed = false;
+        fixture.AddItem("one.txt", Path.Combine(fixture.Root, "one.txt"));
+        fixture.AddItem("two.txt", Path.Combine(fixture.Root, "two.txt"));
+        fixture.Rebuild();
+        ContextMenu Menu(string name)
+        {
+            fixture.Panel.Measure(new Size(300, 160));
+            var icon = fixture.Field<Dictionary<string, FrameworkElement>>("_allIconVisuals")[name];
+            fixture.Invoke("EnsureIconContextMenu", icon);
+            return icon.ContextMenu!;
+        }
+        var old = Menu("one.txt");
+        old.RaiseEvent(new RoutedEventArgs(ContextMenu.OpenedEvent));
+        if (rebuild)
+        {
+            fixture.Group.Name = "重建";
+            fixture.Rebuild();
+        }
+        var latest = Menu("two.txt");
+        latest.RaiseEvent(new RoutedEventArgs(ContextMenu.OpenedEvent));
+        if (rebuild)
+        {
+            old.RaiseEvent(new RoutedEventArgs(ContextMenu.OpenedEvent));
+            Assert.AreSame(latest, fixture.Field<ContextMenu>("_openGroupContextMenu"));
+            Assert.IsTrue(fixture.Field<HashSet<string>>("_selectedItemNames").SetEquals(["two.txt"]));
+        }
+        old.RaiseEvent(new RoutedEventArgs(ContextMenu.ClosedEvent));
+
+        Assert.AreEqual(fixture.Group.Id, fixture.Field<string?>("_groupPeekChildMenuGroupId"));
+        latest.RaiseEvent(new RoutedEventArgs(ContextMenu.ClosedEvent));
+        Assert.IsNull(fixture.Field<string?>("_groupPeekChildMenuGroupId"));
+    }
+
+    [STATestMethod]
     public void Rebuild_WorkspaceRoundTripPreservesInactiveGroupScrollAndRestoresPanel()
     {
         using var fixture = new Fixture();

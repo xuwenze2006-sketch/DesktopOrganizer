@@ -184,10 +184,12 @@ namespace DesktopOrganizer
                 IconCellWidth - 10);
         }
 
-        internal ContextMenu CreateIconContextMenu(string fullPath, string displayName, GroupInfo? parentGroup)
+        internal ContextMenu CreateIconContextMenu(string fullPath, string displayName, GroupInfo? parentGroup,
+            Func<bool>? isCurrent = null)
         {
             bool isShellNamespace = ShellItemLocation.TryDecode(fullPath, out string shellParsingName, out _);
             var menu = DesktopContextMenuAppearance.CreateMenu();
+            if (isCurrent != null) GuardMenuOwner(menu, isCurrent);
 
             var open = DesktopContextMenuAppearance.CreateItem("打开", "\uE8E5");
             open.Click += (_, _) => OpenDesktopItem(fullPath);

@@ -5,6 +5,17 @@ namespace DesktopOrganizer
         private ContextMenu? _openGroupContextMenu;
         private long _groupContextMenuGeneration;
 
+        // 最先注册，阻止已替换的卡片或图标重新占用选区、复制目标和菜单焦点。
+        private static void GuardMenuOwner(ContextMenu menu, Func<bool> isCurrent)
+        {
+            menu.Opened += (_, args) =>
+            {
+                if (isCurrent()) return;
+                args.Handled = true;
+                menu.SetCurrentValue(ContextMenu.IsOpenProperty, false);
+            };
+        }
+
         private void TrackGroupContextMenu(ContextMenu menu)
         {
             menu.Opened += (_, _) =>

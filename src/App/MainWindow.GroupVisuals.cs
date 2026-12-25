@@ -405,6 +405,8 @@ namespace DesktopOrganizer
             };
             System.Windows.Automation.AutomationProperties.SetName(menuButton, "分组菜单");
             var groupMenu = DesktopContextMenuAppearance.CreateMenu();
+            GuardMenuOwner(groupMenu, () => _groupPeekVisuals.TryGetValue(group.Id, out var current) &&
+                ReferenceEquals(current.HeaderMenu, groupMenu));
             TrackGroupContextMenu(groupMenu);
             groupMenu.Items.Add(CreatePasteFilesMenuItem(groupMenu));
             groupMenu.Items.Add(new Separator());
@@ -678,8 +680,11 @@ namespace DesktopOrganizer
                 }
             }
 
+            bool IsCurrentCard() => _groupPeekVisuals.TryGetValue(group.Id, out var current) &&
+                ReferenceEquals(current.Container, container);
             container.MouseEnter += (_, _) =>
             {
+                if (!IsCurrentCard()) return;
                 container.BorderBrush = hoverBorderBrush;
                 header.Background = hoverHeaderBrush;
                 SetHoverActionsVisible(true);
@@ -687,6 +692,7 @@ namespace DesktopOrganizer
             };
             container.MouseLeave += (_, _) =>
             {
+                if (!IsCurrentCard()) return;
                 container.BorderBrush = normalBorderBrush;
                 header.Background = headerBrush;
                 if (!groupMenu.IsOpen)
@@ -697,7 +703,7 @@ namespace DesktopOrganizer
             };
             groupMenu.Closed += (_, _) =>
             {
-                if (!container.IsMouseOver)
+                if (IsCurrentCard() && !container.IsMouseOver)
                 {
                     SetHoverActionsVisible(false);
                     ScheduleGroupPeekClose(group.Id);

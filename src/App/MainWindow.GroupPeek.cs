@@ -12,6 +12,7 @@ namespace DesktopOrganizer
         private string? _pendingGroupPeekId;
         private string? _activeGroupPeekId;
         private string? _groupPeekChildMenuGroupId;
+        private ContextMenu? _groupPeekChildMenu;
 
         private void RequestGroupPeek(string groupId)
         {
@@ -173,24 +174,22 @@ namespace DesktopOrganizer
             ApplyGroupPeekVisualState(group.Id);
         }
 
-        private void NotifyGroupPeekChildMenuOpened(string groupId)
+        private void NotifyGroupPeekChildMenuOpened(string groupId, ContextMenu menu)
         {
             _groupPeekChildMenuGroupId = groupId;
+            _groupPeekChildMenu = menu;
             if (string.Equals(_activeGroupPeekId, groupId, StringComparison.OrdinalIgnoreCase))
             {
                 _groupPeekCloseTimer.Stop();
             }
         }
 
-        private void NotifyGroupPeekChildMenuClosed(string groupId)
+        private void NotifyGroupPeekChildMenuClosed(string groupId, ContextMenu menu)
         {
-            if (string.Equals(
-                    _groupPeekChildMenuGroupId,
-                    groupId,
-                    StringComparison.OrdinalIgnoreCase))
-            {
-                _groupPeekChildMenuGroupId = null;
-            }
+            // 同一分组里点开另一图标，旧弹窗的 Closed 可能最后到达。
+            if (!ReferenceEquals(_groupPeekChildMenu, menu)) return;
+            _groupPeekChildMenu = null;
+            _groupPeekChildMenuGroupId = null;
 
             if (_groupPeekVisuals.TryGetValue(groupId, out GroupPeekVisualRegistration? registration) &&
                 !registration.Container.IsMouseOver)
@@ -219,9 +218,11 @@ namespace DesktopOrganizer
                     StringComparison.OrdinalIgnoreCase))
             {
                 _groupPeekChildMenuGroupId = null;
+                _groupPeekChildMenu = null;
             }
 
-            _groupPeekVisuals.Remove(groupId);
+            if (_groupPeekVisuals.Remove(groupId, out var registration))
+                registration.ItemsPanel.Retire();
         }
 
         private void CloseGroupPeek(string groupId)
@@ -243,6 +244,7 @@ namespace DesktopOrganizer
             _lightDesktopDrawerGeneration++;
             _pendingGroupPeekId = null;
             _groupPeekChildMenuGroupId = null;
+            _groupPeekChildMenu = null;
             _groupPeekOpenTimer.Stop();
             _groupPeekCloseTimer.Stop();
             if (_activeGroupPeekId is string activeId)
