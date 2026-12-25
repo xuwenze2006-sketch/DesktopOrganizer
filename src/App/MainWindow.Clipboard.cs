@@ -46,7 +46,8 @@ public partial class MainWindow
     internal static string? GetClipboardDesktopTarget(DesktopPathSnapshot? paths) =>
         paths?.UserDesktop is { IsAvailable: true, Path: { Length: > 0 } path } ? path : null;
 
-    internal async Task PasteDesktopFilesAsync(string? targetFolder = null, uint? expectedSequence = null)
+    internal async Task PasteDesktopFilesAsync(
+        string? targetFolder = null, uint? expectedSequence = null, string? targetIdentity = null)
     {
         if (_isClosing || HasPendingFileOperations) return;
         Task? operation;
@@ -65,18 +66,15 @@ public partial class MainWindow
                 (targetFolder != null && !IsDesktopChild(paths, targetFolder)))
                 throw new IOException(DesktopChangedMessage);
             uint sequence = expectedSequence ?? _desktopFileClipboard.Sequence;
-            if (sequence != _desktopFileClipboard.Sequence)
-                throw new IOException("剪贴板已变化，请重新执行粘贴。");
-            string[] sources = _desktopFileClipboard.ReadFiles();
-            if (sources.Length == 0 || sources.Any(path => !File.Exists(path) && !Directory.Exists(path)))
-                throw new IOException("剪贴板中的文件已不可用，请重新复制。");
-
+            var request = FilePasteRequest.Capture(_desktopFileClipboard, target, sequence, targetIdentity);
             IntPtr owner = new WindowInteropHelper(this).Handle;
             operation = TryStartFileTask(
-                sources.Append(target), "相关文件正在操作中，请稍后重试。", "粘贴",
+                request.Paths, "相关文件正在操作中，请稍后重试。", "粘贴",
                 token =>
                 {
                     token.ThrowIfCancellationRequested();
+                    if (request.CheckBeforePaste(_desktopFileClipboard, token) is { } reason)
+                        return $"已取消粘贴。{reason}";
                     if (_desktopPathResolver.Refresh().Revision != paths.Revision)
                         return $"已取消粘贴。{DesktopChangedMessage}";
                     token.ThrowIfCancellationRequested();
@@ -118,13 +116,36 @@ public partial class MainWindow
         return true;
     }
 
-    private MenuItem CreatePasteFilesMenuItem(string? targetFolder = null)
+    private MenuItem CreatePasteFilesMenuItem(ContextMenu menu, (string Name, string Path)? folder = null)
     {
         var paste = DesktopContextMenuAppearance.CreateItem(
-            targetFolder is null ? "粘贴到桌面" : "粘贴到此文件夹", "\uE77F");
-        paste.InputGestureText = targetFolder is null ? "Ctrl+V" : "";
+            folder is null ? "粘贴到桌面" : "粘贴到此文件夹", "\uE77F");
+        paste.InputGestureText = folder is null ? "Ctrl+V" : "";
         paste.Tag = "paste-files";
-        paste.Click += async (_, _) => await PasteDesktopFilesAsync(targetFolder);
+        string? identity = null;
+        long? revision = null;
+        menu.Opened += (_, _) =>
+        {
+            revision = _desktopPaths?.Revision;
+            if (folder is { } target)
+                identity = _appLayout.ItemIdentities.GetValueOrDefault(target.Name)?.FileId;
+            paste.IsEnabled = !HasPendingFileOperations && _desktopFileClipboard.ContainsFiles;
+        };
+        paste.Click += async (_, _) =>
+        {
+            if (revision != _desktopPaths?.Revision)
+            {
+                StatusText.Text = DesktopChangedMessage;
+                return;
+            }
+            if (folder is { } target &&
+                (!TryCaptureDisplayedItem(target.Name, target.Path, out string current) || current != identity))
+            {
+                StatusText.Text = "目标文件夹已变化，请刷新后重试。";
+                return;
+            }
+            await PasteDesktopFilesAsync(folder?.Path, targetIdentity: identity);
+        };
         return paste;
     }
 }

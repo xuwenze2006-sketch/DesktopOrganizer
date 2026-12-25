@@ -243,7 +243,12 @@ public sealed class DesktopFileClipboardTests
         public uint ExpectedSequence;
         public int ThreadId;
         public ApartmentState Apartment;
-        public string[] ReadFiles() => Sources;
+        public Action? DuringRead;
+        public string[] ReadFiles()
+        {
+            DuringRead?.Invoke();
+            return Sources;
+        }
         public void CopyFiles(string[] paths) => Copied = paths;
         public void Paste(string targetFolder, IntPtr owner, uint expectedSequence)
         {

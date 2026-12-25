@@ -406,10 +406,8 @@ namespace DesktopOrganizer
             System.Windows.Automation.AutomationProperties.SetName(menuButton, "分组菜单");
             var groupMenu = DesktopContextMenuAppearance.CreateMenu();
             TrackGroupContextMenu(groupMenu);
-            var pasteFiles = CreatePasteFilesMenuItem();
-            groupMenu.Items.Add(pasteFiles);
+            groupMenu.Items.Add(CreatePasteFilesMenuItem(groupMenu));
             groupMenu.Items.Add(new Separator());
-            groupMenu.Opened += (_, _) => pasteFiles.IsEnabled = !HasPendingFileOperations && _desktopFileClipboard.ContainsFiles;
             var renameItem = DesktopContextMenuAppearance.CreateItem("重命名", "\uE8AC");
             renameItem.IsEnabled = _appLayout.IsEditMode;
             renameItem.Click += (_, _) => RenameGroup(group);

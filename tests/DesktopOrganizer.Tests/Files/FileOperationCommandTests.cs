@@ -1,6 +1,7 @@
 using System.IO;
 using System.Reflection;
 using System.Windows;
+using System.Windows.Controls;
 using Fixture = DesktopOrganizer.Tests.DesktopFileClipboardTests.Fixture;
 
 namespace DesktopOrganizer.Tests;
@@ -286,6 +287,99 @@ public sealed class FileOperationCommandTests
         try { resolver.Refresh(); }
         finally { Directory.Move(common + ".old", common); }
         resolver.Refresh();
+    }
+
+    [STATestMethod]
+    [DataRow("source")]
+    [DataRow("target")]
+    [DataRow("clipboard")]
+    [DataRow("unrelated")]
+    public void PasteTarget_RechecksSourceFolderAndClipboardBeforeCallingShell(string change)
+    {
+        using var fixture = Prepare();
+        string other = Path.Combine(Path.GetDirectoryName(fixture.Target)!, "external.txt");
+        File.WriteAllText(other, "original");
+        fixture.Clipboard.Sources = [fixture.Source, other, fixture.Source];
+        using var hold = new ManualResetEventSlim();
+        var barrier = BlockWorker(fixture, hold);
+        fixture.RunFileCommand(() =>
+        {
+            try
+            {
+                Task task = fixture.Window.PasteDesktopFilesAsync(fixture.Folder);
+                if (change == "source")
+                {
+                    File.Move(other, other + ".old");
+                    File.WriteAllText(other, "replaced");
+                }
+                if (change == "target") ReplaceFolder(fixture);
+                if (change == "clipboard") fixture.Clipboard.Sequence++;
+                if (change == "unrelated") File.WriteAllText(other + ".other", "unrelated");
+                return task;
+            }
+            finally { hold.Set(); }
+        });
+
+        Assert.IsTrue(barrier.IsCompletedSuccessfully);
+        Assert.AreEqual(change == "unrelated" ? fixture.Folder : null, fixture.Clipboard.PastedTo);
+        if (change != "unrelated")
+        {
+            string reason = change switch { "source" => "源项目", "target" => "目标文件夹", _ => "剪贴板" };
+            StringAssert.Contains(fixture.Window.StatusText.Text, reason + "已变化");
+        }
+        AssertReleased(fixture);
+        AssertPasteHasNoJournal(fixture);
+    }
+
+    [STATestMethod]
+    public void PasteTarget_ClipboardChangedDuringReadDoesNotReservePaths()
+    {
+        using var fixture = Prepare();
+        fixture.Clipboard.DuringRead = () => fixture.Clipboard.Sequence++;
+        fixture.RunFileCommand(() =>
+        {
+            Task task = fixture.Window.PasteDesktopFilesAsync();
+            Assert.AreEqual(0, fixture.Field<int>("_fileOperationCount"));
+            return task;
+        });
+        Assert.IsNull(fixture.Clipboard.PastedTo);
+        StringAssert.Contains(fixture.Window.StatusText.Text, "剪贴板已变化");
+        AssertReleased(fixture);
+        AssertPasteHasNoJournal(fixture);
+    }
+
+    [STATestMethod]
+    [DataRow("before-open")]
+    [DataRow("after-open")]
+    [DataRow("reopen")]
+    public void PasteTarget_MenuStaysBoundToTheDisplayedFolder(string change)
+    {
+        using var fixture = Prepare();
+        fixture.Clipboard.Sources = [fixture.Source];
+        if (change == "before-open") Directory.Move(fixture.Folder, fixture.Folder + ".old");
+        var menu = fixture.Window.CreateIconContextMenu(fixture.Folder, "folder", null);
+        menu.RaiseEvent(new RoutedEventArgs(ContextMenu.OpenedEvent));
+        var paste = menu.Items.OfType<MenuItem>().Single(x => Equals(x.Tag, "paste-files"));
+        Assert.AreEqual("粘贴到此文件夹", paste.Header);
+        if (change == "before-open") Directory.CreateDirectory(fixture.Folder);
+        else ReplaceFolder(fixture);
+        fixture.Synchronize();
+        if (change == "reopen") menu.RaiseEvent(new RoutedEventArgs(ContextMenu.OpenedEvent));
+        fixture.RunFileCommand(async () =>
+        {
+            paste.RaiseEvent(new RoutedEventArgs(MenuItem.ClickEvent));
+            while (fixture.Field<int>("_fileOperationCount") != 0) await Task.Delay(10);
+        });
+        Assert.AreEqual(change == "reopen" ? fixture.Folder : null, fixture.Clipboard.PastedTo);
+        if (change != "reopen") StringAssert.Contains(fixture.Window.StatusText.Text, "目标文件夹已变化");
+        AssertReleased(fixture);
+        AssertPasteHasNoJournal(fixture);
+    }
+
+    private static void ReplaceFolder(Fixture fixture)
+    {
+        Directory.Move(fixture.Folder, fixture.Folder + ".old");
+        Directory.CreateDirectory(fixture.Folder);
     }
 
     private static Fixture Prepare()
