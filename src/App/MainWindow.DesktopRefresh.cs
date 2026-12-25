@@ -861,6 +861,12 @@ namespace DesktopOrganizer
         private void ScheduleDesktopRefresh(bool allowInSafeMode = false) =>
             _refreshDebouncer.Schedule(allowInSafeMode);
 
+        // 带提示的刷新由 UI 发起。扫描期间若已有新提示，重建只保留当前提示。
+        private sealed record DesktopRefreshStatus(string WhenRequested, string OnCompletion)
+        {
+            public string Resolve(string current) => current == WhenRequested ? OnCompletion : current;
+        }
+
         private void RequestDesktopRefresh(bool clearIconCache, string? statusMessage)
         {
             if (_isClosing)
@@ -877,7 +883,7 @@ namespace DesktopOrganizer
             {
                 lock (_refreshStatusLock)
                 {
-                    _pendingRefreshStatus = statusMessage;
+                    _pendingRefreshStatus = new DesktopRefreshStatus(StatusText.Text, statusMessage);
                 }
             }
 
@@ -895,7 +901,7 @@ namespace DesktopOrganizer
                 while (!_isClosing && Interlocked.Exchange(ref _refreshRequested, 0) == 1)
                 {
                     bool clearIconCache = Interlocked.Exchange(ref _clearIconCacheRequested, 0) == 1;
-                    string? statusMessage;
+                    DesktopRefreshStatus? statusMessage;
                     lock (_refreshStatusLock)
                     {
                         statusMessage = _pendingRefreshStatus;
@@ -930,7 +936,7 @@ namespace DesktopOrganizer
             }
         }
 
-        private async Task RefreshDesktopSnapshotAsync(bool clearIconCache, string? statusMessage)
+        private async Task RefreshDesktopSnapshotAsync(bool clearIconCache, DesktopRefreshStatus? statusMessage)
         {
             DesktopRefreshPerformanceRecorder? recorder = RefreshPerformanceRecorder;
             using var refreshMeasurement = recorder?.Start("refresh-total", measureAllocations: false);
@@ -975,10 +981,8 @@ namespace DesktopOrganizer
                     // 整棵视觉树，否则持续的无效通知仍会周期性占用 UI 线程。
                     if (!snapshotChanged && !clearIconCache)
                     {
-                        if (!string.IsNullOrWhiteSpace(statusMessage))
-                        {
-                            StatusText.Text = statusMessage;
-                        }
+                        if (statusMessage != null)
+                            StatusText.Text = statusMessage.Resolve(StatusText.Text);
                         recorder?.Complete();
                         return;
                     }
@@ -1069,6 +1073,7 @@ namespace DesktopOrganizer
                     // 新项目先经过收件箱；只有用户已明确开启“新项目归类”且建议可靠时，
                     // 上面的收件箱接受计划才会把它加入虚拟分类。这里不再绕过审阅队列。
                     uiMeasurement?.Next("visuals");
+                    string? completionStatus = statusMessage?.Resolve(StatusText.Text);
                     RebuildDesktopIcons(new HashSet<string>(StringComparer.OrdinalIgnoreCase));
                     uiMeasurement?.Next("save-request");
                     if (identityLayoutChanged || inboxResult.Changed ||
@@ -1077,10 +1082,8 @@ namespace DesktopOrganizer
                     {
                         SaveLayout();
                     }
-                    if (!string.IsNullOrWhiteSpace(statusMessage))
-                    {
-                        StatusText.Text = statusMessage;
-                    }
+                    if (completionStatus != null)
+                        StatusText.Text = completionStatus;
                     recorder?.Complete();
                 }, DispatcherPriority.Background, cancellationToken);
             }

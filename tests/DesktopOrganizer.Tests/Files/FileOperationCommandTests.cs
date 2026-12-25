@@ -382,6 +382,51 @@ public sealed class FileOperationCommandTests
         Directory.CreateDirectory(fixture.Folder);
     }
 
+    [STATestMethod]
+    [DataRow("paste")]
+    [DataRow("partial")]
+    [DataRow("rename")]
+    [DataRow("manual")]
+    public void CommandFeedback_RefreshDoesNotOverwriteNextPasteFailure(string first)
+    {
+        using var fixture = Prepare();
+        if (first == "partial")
+            fixture.Clipboard.DuringPaste = () =>
+            {
+                File.WriteAllText(Path.Combine(fixture.Target, "partial.txt"), "partial");
+                throw new OperationCanceledException();
+            };
+
+        fixture.RunFileCommand(async () =>
+        {
+            if (first == "manual") Invoke(fixture, "RefreshDesktop");
+            else if (first == "rename") await Rename(fixture);
+            else await fixture.Window.PasteDesktopFilesAsync();
+
+            fixture.Clipboard.HasFiles = false;
+            await fixture.Window.PasteDesktopFilesAsync();
+            StringAssert.Contains(fixture.Window.StatusText.Text, "没有可粘贴的文件");
+        });
+
+        if (first == "partial") Assert.IsTrue(fixture.Items.ContainsKey("partial.txt"));
+        if (first == "rename") Assert.IsTrue(fixture.Items.ContainsKey(Renamed));
+        AssertReleased(fixture);
+        StringAssert.Contains(fixture.Window.StatusText.Text, "没有可粘贴的文件");
+    }
+
+    [STATestMethod]
+    public void CommandFeedback_ManualRefreshStillReportsSuccessWhenNoNewMessage()
+    {
+        using var fixture = Prepare();
+        fixture.RunFileCommand(() =>
+        {
+            Invoke(fixture, "RefreshDesktop");
+            return Task.CompletedTask;
+        });
+        AssertReleased(fixture);
+        Assert.AreEqual("桌面项目已刷新", fixture.Window.StatusText.Text);
+    }
+
     private static Fixture Prepare()
     {
         var fixture = new Fixture();

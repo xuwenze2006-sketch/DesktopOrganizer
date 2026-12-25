@@ -212,7 +212,7 @@ namespace DesktopOrganizer
         {
             RebuildDesktopIcons();
             StatusText.Text = FormatFileOperationStatus(message);
-            if (refresh) RequestDesktopRefresh(clearIconCache: false, statusMessage: message);
+            if (refresh) RequestDesktopRefresh(clearIconCache: false, statusMessage: StatusText.Text);
         }
     }
 }

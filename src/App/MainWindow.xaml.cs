@@ -115,7 +115,7 @@ namespace DesktopOrganizer
         private HashSet<string> _reliableDesktopCategoryNames = new(StringComparer.OrdinalIgnoreCase);
         private bool _desktopSnapshotInitialized;
         private readonly DesktopRefreshDebouncer _refreshDebouncer;
-        private string? _pendingRefreshStatus;
+        private DesktopRefreshStatus? _pendingRefreshStatus;
         private int _refreshWorkerRunning;
         private int _refreshRequested;
         private int _clearIconCacheRequested;
