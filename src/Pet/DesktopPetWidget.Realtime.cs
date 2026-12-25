@@ -14,6 +14,14 @@ public sealed partial class DesktopPetWidget
 
     private bool UsesRealtime => _characterId == DesktopPetCatalog.RealtimePartnerId;
 
+    internal bool Speaking { get; private set; }
+    internal void SetSpeaking(bool speaking)
+    {
+        if (Speaking == speaking) return;
+        Speaking = speaking;
+        if (UsesRealtime) SendRealtimePose();
+    }
+
     internal void ShowExpression(string cue)
     {
         if (!_active || !IsVisible || _dragging || _fallFrame is not null || IsHighFiveInProgress) return;
@@ -137,7 +145,7 @@ public sealed partial class DesktopPetWidget
             _ => "idle"
         };
         _renderer.SetPose(_clipName, !CompanionMotionEnabled, _lookX, _lookY, RealtimeClipDuration, study,
-            SceneEnabled ? SceneId : "none", _expression, _expressionSequence);
+            SceneEnabled ? SceneId : "none", _expression, _expressionSequence, Speaking);
     }
 
     protected override void OnMouseMove(MouseEventArgs e)

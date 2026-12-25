@@ -322,6 +322,14 @@
             vrm.expressionManager?.setValue("happy",Math.max(contact*.68 + highFive*.15 + petted*.55,encourage*.37,celebrate*.75));
             vrm.expressionManager?.setValue("relaxed",Math.max(pause*.18,listen*.34,encourage*.14));
             vrm.expressionManager?.setValue("surprised",think*.19);
+            // The host sends only the playback state. Vary the two mouth shapes
+            // during speech without transmitting the text to the renderer.
+            const speech = reducedMotion ? 0 : (state.speaking || 0) * (1-resting);
+            const vowel = .5 + .5*Math.sin(time*11.1);
+            const open = speech * (.5 + .5*Math.sin(time*28 + .8*Math.sin(time*7))) *
+                (.39 + .17*Math.sin(time*4.3));
+            vrm.expressionManager?.setValue("aa",open*(1-.7*vowel));
+            vrm.expressionManager?.setValue("oh",open*vowel);
             // Clamp the first frame and the first tick after returning from a
             // background tab, so the hair simulation resumes without a jump.
             if (previousTime === null) {

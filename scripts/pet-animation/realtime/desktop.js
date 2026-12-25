@@ -182,7 +182,7 @@
             time:0, sit:0, reading:0, pause:0, highFive:0, contact:0, prepare:0, recoil:0,
             palmOpen:0, lookX:0, lookY:0, reachX:0, reachY:0, page:0, reducedMotion:false,
             resting:0, carried:0, stretch:0, petted:0,
-            listen:0, think:0, encourage:0, celebrate:0, nod:0
+            listen:0, think:0, encourage:0, celebrate:0, nod:0, speaking:0
         };
         const palm = new T.Vector3();
         const {smoothstep, lerp, damp, clamp} = T.MathUtils;
@@ -193,6 +193,7 @@
         let showCast = false;
         let timer = null, lastFrame = null, nextFrame = 0;
         let cue = null, cueSequence = 0, cueBegan = 0;
+        let speaking = false;
 
         function updatePose(now, dt) {
             const age = Math.max(0,(now-began)/1000);
@@ -211,6 +212,7 @@
             const holdingBook = (clip.startsWith("read") && clip !== "readClose") ||
                 (greeting && study !== "idle") || settling !== 0;
             const sleeping = clip === "sleepStart" || clip === "sleepLoop";
+            aim("speaking",speaking && !sleeping && !pose.reducedMotion ? 1 : 0,20);
             const lifted = clip === "raisedStart" || clip === "raisedLoop";
             const touched = clip === "touchStart" || clip === "touchLoop";
             aim("sit",holdingBook || sleeping ? 1 : 0,5);
@@ -297,7 +299,7 @@
                 const image = frameCanvas.toDataURL("image/png");
                 const still = clip === "idle" || clip === "readLoop" || clip === "readPaused" ||
                     clip === "sleepLoop" || clip === "highFiveHold";
-                const transitioning = cue !== null || pose.time < .8 || now-began < 850 || pageTurning || settling !== 0 || shifting;
+                const transitioning = cue !== null || pose.speaking > .01 || pose.time < .8 || now-began < 850 || pageTurning || settling !== 0 || shifting;
                 nextFrame = now + 1000/(pose.reducedMotion || (still && !transitioning) ? 8 : 24);
                 waitingForHost = true;
                 bridge.postMessage({type:"frame",clip,...anchors(lighting.key.position,showCast),image:image.slice("data:image/png;base64,".length),
@@ -313,6 +315,7 @@
                 return;
             }
             if (typeof message.reducedMotion === "boolean") pose.reducedMotion = message.reducedMotion;
+            speaking = message.speaking === true && message.active !== false;
             if (typeof message.scene === "string") {
                 lighting.setScene(message.scene);
                 showCast = ["tiananmen","sunset","tree-grass"].includes(message.scene);
