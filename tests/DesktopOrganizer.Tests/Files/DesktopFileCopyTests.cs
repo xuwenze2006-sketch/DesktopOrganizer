@@ -125,6 +125,68 @@ public sealed class DesktopFileCopyTests
         Assert.IsEmpty(f.Field<HashSet<string>>("_pendingFileOperationPaths"));
     }
 
+    [STATestMethod]
+    [DataRow("shortcut")]
+    [DataRow("menu")]
+    [DataRow("external")]
+    [DataRow("recopy")]
+    public void CopyFailure_StaleClipboardNeedsOneExplicitRetryUnlessReplaced(string action)
+    {
+        using var f = Prepare();
+        f.Clipboard.Sources = [f.Folder];
+        var menu = f.Window.CreateIconContextMenu(f.Source, Source, null);
+        menu.RaiseEvent(new RoutedEventArgs(ContextMenu.OpenedEvent));
+        var copy = menu.Items.OfType<MenuItem>().Single(x => Equals(x.Tag, "copy-files"));
+        Change(f, "replacement");
+        if (action == "menu") copy.RaiseEvent(new RoutedEventArgs(MenuItem.ClickEvent));
+        else f.RunFileCommand(async () =>
+        {
+            Assert.IsTrue(Press(f, NativeMethods.DesktopKeyboardCommand.CopyFiles));
+            await DrainInput(f);
+        });
+        AssertCopy(f, false);
+        if (action == "external") f.Clipboard.Sequence++;
+        if (action == "recopy")
+        {
+            Change(f, "selection");
+            f.Window.CopySelectedDesktopFiles();
+        }
+        int calls = 0;
+        f.Clipboard.DuringPaste = () => calls++;
+        f.Paste();
+        if (action is "shortcut" or "menu")
+        {
+            Assert.AreEqual(0, calls);
+            Assert.IsNull(f.Clipboard.PastedTo);
+            StringAssert.Contains(f.Window.StatusText.Text, "旧内容");
+            Assert.IsEmpty(f.Field<HashSet<string>>("_pendingFileOperationPaths"));
+            f.Paste();
+        }
+        Assert.AreEqual(1, calls);
+        Assert.AreEqual(f.Target, f.Clipboard.PastedTo);
+    }
+
+    [STATestMethod]
+    [DataRow(true)]
+    [DataRow(false)]
+    public void CopyMenu_DelayedClickBelongsOnlyToTheLatestMenu(bool openAnother)
+    {
+        using var f = Prepare();
+        f.Selected.Add(Folder);
+        var menu = f.Window.CreateIconContextMenu(f.Source, Source, null);
+        menu.RaiseEvent(new RoutedEventArgs(ContextMenu.OpenedEvent));
+        var copy = menu.Items.OfType<MenuItem>().Single(x => Equals(x.Tag, "copy-files"));
+        menu.RaiseEvent(new RoutedEventArgs(ContextMenu.ClosedEvent));
+        if (openAnother)
+        {
+            var newer = f.Window.CreateIconContextMenu(f.Folder, Folder, null);
+            newer.RaiseEvent(new RoutedEventArgs(ContextMenu.OpenedEvent));
+        }
+        copy.RaiseEvent(new RoutedEventArgs(MenuItem.ClickEvent));
+        if (openAnother) CollectionAssert.AreEqual(new[] { "previous" }, f.Clipboard.Copied!);
+        else AssertCopy(f, true, multi: true);
+    }
+
     private static Fixture Prepare()
     {
         var f = new Fixture();

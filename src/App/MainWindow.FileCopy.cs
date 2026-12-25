@@ -9,6 +9,9 @@ public partial class MainWindow
     // 仅供本窗口核验自己的文件剪贴板，不向系统剪贴板添加私有数据。
     private CopySelection? _pendingKeyboardCopy;
     private CompletedCopy? _lastFileCopy;
+    private uint? _failedCopySequence;
+    // 缓存的菜单只保留一个轻量标识。即使 Click 晚于 Closed，也只使用最近打开的菜单快照。
+    private (object Owner, CopySelection Selection)? _menuCopy;
 
     private bool CanCopySelectedFiles() => _selectedItemNames.Count > 0 &&
         _selectedItemNames.All(name => _desktopItems.TryGetValue(name, out string? path) &&
@@ -62,12 +65,15 @@ public partial class MainWindow
             if (_desktopFileClipboard.Sequence != sequence)
                 throw new IOException("剪贴板已变化，请重新复制。");
             _desktopFileClipboard.CopyFiles(paths);
+            _failedCopySequence = null;
             _lastFileCopy = new CompletedCopy(selection, _desktopFileClipboard.Sequence, sources);
             StatusText.Text = $"已复制 {paths.Length} 个项目，可粘贴到桌面或资源管理器";
         }
         catch (Exception exception)
         {
-            StatusText.Text = "复制失败：" + exception.Message;
+            _failedCopySequence = sequence == _desktopFileClipboard.Sequence ? sequence : null;
+            StatusText.Text = "复制失败：" + exception.Message +
+                (_failedCopySequence.HasValue ? " 剪贴板未更新。" : "");
         }
         return true;
     }

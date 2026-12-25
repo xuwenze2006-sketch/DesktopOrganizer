@@ -48,6 +48,13 @@ public partial class MainWindow
                 (targetFolder != null && !IsDesktopChild(paths, targetFolder)))
                 throw new IOException(DesktopChangedMessage);
             uint sequence = expectedSequence ?? _desktopFileClipboard.Sequence;
+            // 上次复制失败，旧内容可能仍带有剪切标志。只拦截同一版本的第一次独立粘贴。
+            if (sequence == _failedCopySequence && sequence == _desktopFileClipboard.Sequence)
+            {
+                _failedCopySequence = null;
+                StatusText.Text = "上次复制失败，请重新复制。若要粘贴旧内容，请再次粘贴。";
+                return;
+            }
             if (_lastFileCopy?.Sequence != sequence) _lastFileCopy = null;
             var request = FilePasteRequest.Capture(_desktopFileClipboard, target, sequence, targetIdentity, _lastFileCopy?.Sources);
             IntPtr owner = new WindowInteropHelper(this).Handle;
