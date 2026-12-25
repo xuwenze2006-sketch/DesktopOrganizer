@@ -53,3 +53,17 @@ python -B scripts/pet-animation/realtime/silver/source/build.py artifacts/silver
 修改 `source/contact.rs` 后，用带有 `wasm32-unknown-unknown` 目标的 Rust 运行 `node scripts/pet-animation/realtime/silver/source/build-contact.cjs`。追加 `--check` 只比对编译结果，不改文件。本版使用 rustc 1.98.0，其他版本的编译结果可能有字节差异。
 
 当前建模环境为 Python 3.14 和 NumPy 2.4。离线包使用 gzip 和 Base64 封装同一份 VRM。展示台启用了 MToon 顶点色，并在 `viewer.js` 中沿发束添加深浅笔触、断续高光和随视角变化的轮廓光。正面透过薄刘海隐约可见的眉尾会在转向侧面时淡出。导出的 VRM 保留发束、UV 和顶点色，其他查看器不会自动加载展示台的着色代码，忽略顶点色时头发与皮肤可能偏白。以展示台为配色参照。
+
+## 在 Blender 中对照基础模型
+
+用启用了 VRM 插件的 Blender 和已加入 PATH 的 Node.js，运行下列 PowerShell 命令。此处用 Blender 4.5.18、VRM 插件 4.10.7 测过。输入的 `silver.vrm` 需与当前 `avatar.js` 匹配，输出选用新文件名。
+
+```powershell
+$tool = "scripts/pet-animation/realtime/silver/source/blender-stage.py"
+$dir = "artifacts/silver-review"
+blender --background --offline-mode --disable-autoexec --python-exit-code 1 --python $tool -- "$dir/silver.vrm" "$dir/动作参照.blend"
+```
+
+如有 Tripo 或其他工具生成的独立 GLB，可在末尾加 `--reference "模型路径.glb"`。使用内嵌资源、正面朝 +Z、Y 轴向上的模型。第 0 帧双臂展开，用于对齐。打开「Tripo | 外形参照」集合可查看按高度和地面粗对齐的网格，继续手动校准肩、肘、膝和鞋尖。该集合默认隐藏，导入不会替换原角色或给新网格自动绑定。
+
+第 1 至 300 帧以每秒 30 帧播放挥手、倾听和换重心。制作脚本调用 `sample-motion.cjs` 从现有动作系统采样，按每根骨骼在 Blender 中的静止朝向换算旋转，保留可编辑的表情和衣物形态键。实时碰撞、发丝着色仍在网页运行。精修原裁片时保留顶点次序、权重和形态键，另存工程。直接重导整套 VRM 可能打乱裁片索引，需通过布料与动作检查后再用于展示台。
