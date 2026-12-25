@@ -19,8 +19,8 @@
 | 需要改什么 | 从哪里开始 | 核心逻辑和数据 | 代表测试类 | 修改时注意 |
 |---|---|---|---|---|
 | 启动、桌面层级、原生图标 | `App.xaml.cs`、`MainWindow.DesktopHost.cs` | `DesktopIconVisibility`、`NativeMethods.DesktopLayer.cs` | `DesktopIconVisibilityTests`、`DesktopCompanionWindowPolicyTests` | 宿主和首份快照都可靠后才能隐藏原生图标。 |
-| 桌面刷新、路径和同名替换 | `MainWindow.DesktopPaths.cs`、`MainWindow.DesktopRefresh.cs`、`MainWindow.DesktopSnapshot.cs`、`MainWindow.DesktopIdentity.cs` | `src/Desktop/DesktopScanSnapshot.cs`、`src/Desktop/DesktopItemIdentityReader.cs`、`src/Desktop/DesktopDirectoryScanner.cs`、`src/Desktop/DesktopRefreshDebouncer.cs`、`DesktopPathResolver`、`_desktopItems`、布局内的文件身份 | `DesktopSnapshotComparisonTests`、`DesktopIdentityComparisonTests`、`DesktopIdentityMetadataTests`、`DesktopDirectoryScannerTests`、`DesktopRefreshDebouncerTests`、`DesktopPathRefreshTests`、`DesktopIdentityContinuityTests` | 扫描不完整或已知身份暂时不可读时保留上次可靠快照。 |
-| 图标和分组 | `MainWindow.AsyncIcons.cs`、`MainWindow.GroupVisuals.cs` | `ShellIconLoadService`、`VirtualizingGroupPanel` | `ShellIconLoadGenerationTests`、`GroupRefreshTests` | 丢弃过期图标回调。未显示的分组项仍属于布局。 |
+| 桌面刷新、路径和同名替换 | `MainWindow.DesktopPaths.cs`、`MainWindow.DesktopWatchers.cs`、`MainWindow.DesktopRefreshQueue.cs`、`MainWindow.DesktopRefresh.cs`、`MainWindow.DesktopSnapshot.cs`、`MainWindow.DesktopIdentity.cs` | `src/Desktop/DesktopScanSnapshot.cs`、`src/Desktop/DesktopItemIdentityReader.cs`、`src/Desktop/DesktopDirectoryScanner.cs`、`src/Desktop/DesktopRefreshDebouncer.cs`、`src/Desktop/DesktopWatcherSet.cs`、`DesktopPathResolver`、`_desktopItems`、布局内的文件身份 | `DesktopSnapshotComparisonTests`、`DesktopIdentityComparisonTests`、`DesktopIdentityMetadataTests`、`DesktopDirectoryScannerTests`、`DesktopRefreshDebouncerTests`、`DesktopWatcherSetTests`、`DesktopPathRefreshTests`、`DesktopIdentityContinuityTests` | 扫描不完整或已知身份暂时不可读时保留上次可靠快照。 |
+| 图标和分组 | `MainWindow.AsyncIcons.cs`、`MainWindow.GroupVisuals.cs` | `ShellIconLoadService`、`VirtualizingGroupPanel` | `ShellIconLoadGenerationTests`、`ShellIconCallbackTests`、`GroupRefreshTests` | 丢弃过期图标回调。未显示的分组项仍属于布局。 |
 | 拖动、多屏与智能布局 | `MainWindow.FreeIconDrag.cs`、`MainWindow.SmartLayout.cs` | `DesktopGeometry`、`src/Layout/` 中的放置策略 | `DesktopGeometryTests`、`SmartLayoutUndoTests` | 按各屏工作区约束位置。松手时再次判断目标。 |
 | 真实移动、回收站与撤销 | `MainWindow.FileOperationQueue.cs`、`MainWindow.FileOperations.cs`、`MainWindow.OperationJournal.cs`、`OperationCenterWindow.xaml.cs`、`MainWindow.RecycleBinWidget.cs` | `src/Files/PhysicalFolderMoveRequest.cs`、`src/Files/FileMoveUndoHistory.cs`、`src/Files/FileMoveUndoExecutor.cs`、`src/Files/FileMoveUndoReplay.cs`、`src/Files/FileMoveUndoLayout.cs`、`src/Files/RecycleBinOperations.cs`、`FileOperationService`、`FileOperationJournalStore`、`operation-journal.json` | `FileOperationJournalTests`、`PhysicalFolderDropTests`、`RecycleBinOperationsTests`、`RecycleBinWidgetMenuTests`、`OperationCenterWindowTests`、`DesktopIdentityContinuityTests` | 先分清磁盘结果、账本保存和布局回填。见[排队与回收站排查](#排队与回收站排查)和[撤销恢复排查](#撤销恢复排查)。 |
 | 重命名与文件剪贴板 | `MainWindow.DesktopRename.cs`、`MainWindow.FileCopy.cs`、`MainWindow.Clipboard.cs`、`MainWindow.DesktopKeyboard.cs`、`MainWindow.FileOperationQueue.cs` | `DesktopItemRename`、`src/Files/FileClipboardSources.cs`、`FilePasteRequest`、`DesktopFileClipboard`、`NativeMethods.FileClipboard.cs` | `FileOperationCommandTests`、`DesktopRenameMenuTests`、`DesktopFileClipboardTests`、`DesktopFileCopyTests`、`FilePasteBatchTests`、`GroupContextMenuTests` | 先核对用户发出命令时的目标，再看进入系统调用前的复查。见[文件复制与批量粘贴排查](#文件复制与批量粘贴排查)和[重命名与粘贴排查](#重命名与粘贴排查)。 |
@@ -57,11 +57,15 @@
 
 ### 启动与桌面刷新
 
-桌面文件变化后出现重复扫描时，先看请求来自哪里。自动监听由 `DesktopRefreshDebouncer` 合并，最后一次允许的通知到达 850 毫秒后，计时器重新检查请求版本、关闭状态和安全模式，再交给 `RequestDesktopRefresh`。手动刷新、扫描失败重试和文件夹入口各有自己的触发路径。
+排查重复扫描时，以后台枚举开始的时刻为界。启动、F5、文件任务和自动监听都进入 `MainWindow.DesktopRefreshQueue.cs`。最后一次通知到达 850 毫秒后，`DesktopRefreshDebouncer` 在界面线程复查版本、关闭状态和安全模式。提前开始的扫描会吸收此前的通知，扫描期间的新变化仍需补读。文件夹入口有自己的读取流程。
+
+`DesktopPathRefreshTests.Scheduling.cs` 核对枚举次数、图标缓存代次和最终提示。拖动、Windows 桌面菜单或应用内右键菜单打开时，保留清缓存请求和最新的明确提示。实时模式延迟复查，安全模式等下一次巡检。后台枚举完成后还要复查一次。目录或身份读取失败时保留现有布局，重试计时独立于监听，提前恢复或取消后不得再次触发。
 
 切换工作区或开启安全模式时，`CancelScheduledDesktopRefresh` 取消等待中的计时器，`CancelActiveDesktopRefresh` 再使已发出的扫描失效。排查旧回调时用 `DesktopRefreshDebouncerTests` 的手动时钟，先替换或取消请求，再放行排队的旧回调，检查新请求仍能且只能提交一次。
 
 启动先恢复异常退出时的系统图标状态，再读取布局、核验账本、初始化组件、完成首次扫描并绑定监听。只有桌面快照与宿主都可靠后才隐藏 Explorer 图标。关闭时停止监听和后台任务，保存退出布局并恢复系统图标。
+
+监听异常先看 `DesktopWatcherSet`。事件发送者必须属于当前绑定，即使路径相同也不能接受旧监听的改名和错误通知。两秒后的重启也要核对请求实例。用 `DesktopPathRefreshTests.Watchers.cs` 模拟旧回调，用 `DesktopWatcherSetTests` 检查重绑后的重启归属。
 
 遇到启动后少文件或桌面位置迁移后必须手动刷新，先看 `MainWindow.DesktopPaths.cs`。扫描完成到绑定监听之间可能有新文件。完整绑定后用防抖补读一次，路径巡检或监听错误恢复已有主动刷新时沿用原流程。目录在绑定前消失则保留可用路径的监听，由后续巡检重试。监听健康、位置未变时，普通巡检不重新枚举。
 
@@ -73,7 +77,11 @@
 
 普通刷新由 `PrepareDesktopRefresh` 处理恢复和拖动期间的推迟。分类确认还要比较两次路径版本、项目、身份和分类计划。路径迁走又迁回也要重新预览。排查时先看 `DesktopPathRefreshTests` 的 `Scan_SupersededPaths`、`Scan_ClosingOrCancellation` 和 `AutoClassification_PathChangedAndReturned`。
 
-图标提取在后台 STA 线程完成，冻结位图后回填 UI；请求同时有全局代次与单键缓存版本，过期结果必须丢弃。分组按可见行虚拟化，已有视觉尽量复用。多屏坐标采用同一个 WPF 客户区，放置范围使用各显示器工作区，不能把屏幕之间的空隙当成可用桌面。
+图标提取在后台 STA 线程完成，冻结位图后回填 UI。先核对全局代次和单键缓存版本，再检查 `ShellIconCallbackTests` 中的提取和回填间隔。优先级提升只能影响尚未开始的请求。空结果不能覆盖同版本的有效缓存。
+
+分组按可见行虚拟化。排查更新后滚动位置跳变或选区改变时，用 `GroupRefreshTests` 的 `RetiredGroup_` 用例检查旧面板能否继续写回、旧菜单能否抢占新菜单。只有卡片替换或移除时才永久停用面板。
+
+多屏坐标采用同一个 WPF 客户区，放置范围使用各显示器工作区，不能把屏幕之间的空隙当成可用桌面。
 
 ### 虚拟整理与真实文件操作
 
@@ -199,7 +207,7 @@ $filters = @{
     FileOperations = 'FullyQualifiedName~PhysicalFolderDropTests|FullyQualifiedName~FileOperation|FullyQualifiedName~DesktopIdentity|FullyQualifiedName~DesktopItemRename|FullyQualifiedName~RestoreLayoutAfterUndo|FullyQualifiedName~OperationCenterWindowTests|FullyQualifiedName~FileMoveUndo|FullyQualifiedName~DesktopKeyboardCommand|FullyQualifiedName~ControlPanelUiContract|FullyQualifiedName~RecycleBin|FullyQualifiedName~DesktopFileClipboard|FullyQualifiedName~DesktopRename|FullyQualifiedName~IconBatchAction|FullyQualifiedName~WorkspaceNamingFlow|FullyQualifiedName~DesktopPathRefreshTests|FullyQualifiedName~GroupContextMenuTests|FullyQualifiedName~DesktopRefreshDebouncerTests|FullyQualifiedName~SafeModeTests|FullyQualifiedName~DesktopRefreshStagePerformanceTests|FullyQualifiedName~DesktopFileCopy|FullyQualifiedName~FilePaste|FullyQualifiedName~IconMenuKeyboardFocus'
     Undo = 'FullyQualifiedName~PhysicalFolderDropTests|FullyQualifiedName~FileOperation|FullyQualifiedName~RestoreLayoutAfterUndo|FullyQualifiedName~DesktopIdentityContinuityTests|FullyQualifiedName~WorkspaceLayoutManagerTests|FullyQualifiedName~OperationCenterWindowTests|FullyQualifiedName~DesktopKeyboardCommand|FullyQualifiedName~DesktopItemRename'
     Workbench = 'FullyQualifiedName~Focus|FullyQualifiedName~Study|FullyQualifiedName~Search|FullyQualifiedName~Agenda|FullyQualifiedName~TestProjectFiles'
-    Refresh = 'FullyQualifiedName~DesktopRefreshDebouncerTests|FullyQualifiedName~DesktopPathRefreshTests|FullyQualifiedName~SafeModeTests|FullyQualifiedName~DesktopIdentityContinuityTests|FullyQualifiedName~WatcherError_RecoversChanges|FullyQualifiedName~DesktopDirectoryScannerTests|FullyQualifiedName~DesktopSnapshotComparisonTests|FullyQualifiedName~DesktopIdentityComparisonTests|FullyQualifiedName~DesktopIdentityMetadataTests'
+    Refresh = 'FullyQualifiedName~DesktopWatcherSetTests|FullyQualifiedName~ShellIconCallbackTests|FullyQualifiedName~GroupRefreshTests|FullyQualifiedName~DesktopRefreshDebouncerTests|FullyQualifiedName~DesktopPathRefreshTests|FullyQualifiedName~SafeModeTests|FullyQualifiedName~DesktopIdentityContinuityTests|FullyQualifiedName~WatcherError_RecoversChanges|FullyQualifiedName~DesktopDirectoryScannerTests|FullyQualifiedName~DesktopSnapshotComparisonTests|FullyQualifiedName~DesktopIdentityComparisonTests|FullyQualifiedName~DesktopIdentityMetadataTests'
     LayoutWrites = 'FullyQualifiedName~LayoutBackgroundWriterTests|FullyQualifiedName~LayoutReadProtectionTests|FullyQualifiedName~PendingExitLayoutRecoveryTests'
     Maintenance = 'FullyQualifiedName~ProjectHealthTests|FullyQualifiedName~WorkspaceCleanupSafetyTests|FullyQualifiedName~TestProjectFilesTests|FullyQualifiedName~TestRunArtifactsTests|FullyQualifiedName~CiOutputSafetyTests|FullyQualifiedName~CommandWrapperExitCodeTests|FullyQualifiedName~LocalPublishSafetyTests'
 }

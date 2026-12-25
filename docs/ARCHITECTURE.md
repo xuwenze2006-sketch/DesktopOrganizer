@@ -20,13 +20,15 @@
 | `MainWindow.RecycleBinWidget.cs` | 独立回收站组件的状态、拖动、打开、清空和布局持久化 |
 | `MainWindow.ControlPanelInteraction.cs` | 面板拖动、命中与异常输入恢复 |
 | `MainWindow.AutoClassification.cs` | 本地识别分类与自动归类 |
-| `MainWindow.DesktopRefresh.cs` | 监听接线、刷新队列、视觉差异协调与缓存回收 |
+| `MainWindow.DesktopWatchers.cs`、`src/Desktop/DesktopWatcherSet.cs` | 监听绑定、来源校验和错误恢复。重绑使上一批监听的回调及延迟重启失效 |
+| `MainWindow.DesktopRefreshQueue.cs` | 在界面线程合并刷新请求，处理拖动、菜单、手动重载和取消。后台同时只执行一次普通桌面扫描 |
+| `MainWindow.DesktopRefresh.cs` | 后台枚举、快照应用、视觉差异协调与缓存回收 |
 | `src/Desktop/DesktopScanSnapshot.cs` | 普通刷新和自动分类共用的后台快照构建、内容比较和已知身份可读性判断 |
 | `src/Desktop/DesktopItemIdentityReader.cs` | 文件元数据、Shell 身份和持久化路径规范，供扫描与撤销回填共用 |
 | `src/Desktop/DesktopDirectoryScanner.cs` | 合并用户和公共桌面直属项，重名时保留用户文件名与路径，读取中断不交付部分结果 |
 | `MainWindow.DesktopSnapshot.cs` | 刷新和自动分类共用的快照校验、故障恢复及重试。普通刷新可沿用已知 Shell 项，分类须有完整快照 |
 | `MainWindow.DesktopPaths.cs` | 位置版本校验、监听重绑、扫描后补读与低频路径巡检 |
-| `src/Desktop/DesktopRefreshDebouncer.cs` | 合并桌面监听事件，取消或替换延迟请求后拦截旧回调 |
+| `src/Desktop/DesktopRefreshDebouncer.cs` | 监听通知和失败重试各用一个计时器。回到界面线程再检查版本，拦截已取消或替换的回调 |
 | `MainWindow.DesktopIdentity.cs` | 真实文件 ID 与 Shell parsing name 身份迁移 |
 | `MainWindow.IconVisuals.cs` | 图标视觉、菜单、多选 |
 | `MainWindow.AsyncIcons.cs` | 占位图、异步等待者、缓存代次与 Dispatcher 回填 |
@@ -227,7 +229,7 @@
 - `ShellIconLoadService` 拥有一个低优先级后台 STA 线程，所有 `SHGetFileInfo`、Shell PIDL 图标查询和 HICON 到 `BitmapSource` 的转换均在该线程执行。
 - WPF 视觉树只创建固定尺寸占位图，并把 `Image`/占位文字作为弱引用登记；视觉被增量刷新移除后，不会因等待队列而被强引用保留。
 - `IconLoadRequestKey` 由大小写不敏感缓存键和图标代次组成。缓存清理会推进代次，旧请求即使无法取消原生调用，其结果也不会写回新视觉。
-- 自由图标优先于展开分组，展开分组优先于收起分组；同一缓存键的更高优先级请求可以提升尚未执行的队列项。
+- 自由图标优先于展开分组，展开分组优先于收起分组。只提升尚未执行的队列项。从提取开始到界面收到结果，同一版本的新控件只登记等待。单个图标提取异常时用空结果结束该项，继续处理后续请求。
 - 后台结果必须先冻结，只有冻结的 `BitmapSource` 才会通过 Dispatcher 交给 UI 线程。
 - 自动扫描的普通文件增删、改名与替换保留共享扩展名图标及在途请求，避免无关分组因共享版本变化而重建；该类图标通过 `SHGFI_USEFILEATTRIBUTES` 提取。已缓存失败的共享键仍会失效重试，文件夹、独立文件和 Shell 图标保持原失效规则，F5 继续清空并重新加载全部图标。
 - 退出时最多等待后台线程 300 ms；第三方 Shell 扩展阻塞时不延长窗口关闭，线程保持后台状态并在原生调用返回后自行结束。
@@ -237,6 +239,7 @@
 - `VirtualizingGroupPanel` 针对本项目固定尺寸图标与固定列数设计，不是通用的可变尺寸 ItemsControl 面板。
 - 面板保存完整 `GroupVirtualItem` 快照，但 `_allIconVisuals` 和真实文件夹投放目标只登记当前已实现的可见/缓冲图标；不可见项目仍由布局模型与选择集合管理。
 - 视口前保留一行、视口后保留两行，减少滚轮滚动时的控件抖动；滚出缓冲区的控件立即注销并允许垃圾回收。
+- 卡片被替换或移除时，`UnregisterGroupPeekVisual` 让原面板永久停用，停止滚动并释放容器。仅关闭悬停预览时仍保留面板供下次使用。菜单打开时核对所属控件，关闭时核对当前菜单实例。
 - `IScrollInfo` 的 Extent、Viewport 和 VerticalOffset 使用 WPF DIP 像素；ScrollViewer 通过 `CanContentScroll=true` 委托滚动。
 - 分类图标开始拖动后，对应虚拟索引进入抑制状态，原分组视觉会在下一次增量刷新中判定为不稳定并重建，避免重复容器。
 - 分类框滚动位置仅保存在当前进程内，不写入布局；重启后从顶部开始，以避免新增持久化迁移。
