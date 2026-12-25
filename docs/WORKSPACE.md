@@ -88,7 +88,18 @@ $report.Skipped
 
 ## 查找备份与恢复历史验证包
 
-在仓库根目录运行以下命令。第一条只读目录并返回记录，最后一条更新本地查询表。
+已有索引时，先在仓库根目录做只读核对。脚本只遍历下文列出的归档范围，旧索引中的路径仅用于比对。查看新增、缺失、字段变化和重复记录后，再决定是否更新索引。
+
+```powershell
+$check = ./scripts/get-backup-index.ps1 -Check
+$check | Select-Object Matches, IndexedCount, CurrentCount
+$check.Added
+$check.Missing
+$check.Changed | Format-Table HashFile, Fields
+$check.Duplicates
+```
+
+首次生成或确认更新时使用以下命令。最后一条会替换本地查询表。
 
 ```powershell
 $entries = @(./scripts/get-backup-index.ps1 | Sort-Object FolderCreatedUtc -Descending)

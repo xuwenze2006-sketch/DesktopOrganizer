@@ -37,6 +37,9 @@
 | `MainWindow.ItemTags.cs` | 图标标签编辑、批量增删、单项改名跟随及冲突反馈 |
 | `MainWindow.AsyncIcons.cs` | 占位图、异步等待者、缓存代次与 Dispatcher 回填 |
 | `MainWindow.GroupVisuals.cs` | 分类框视觉、尺寸、排序与虚拟化面板装配 |
+| `MainWindow.GroupMenu.cs`、`MainWindow.GroupCommands.cs` | 菜单展示与命令复核。打开时记下选区、分组实例、成员和工作区，点击时消费，后台核验后复查 |
+| `src/Layout/GroupMembershipPolicy.cs`、`GroupItemDropPolicy.cs` | 按选区建立原分组索引，核对来源，按组批量更新成员、手工指派与自动分类原位置 |
+| `MainWindow.GroupRelease.cs` | 单项移出、整批移出和删除分组共用空位规划。按移出后的边界避让，删除时允许使用原组区域 |
 | `MainWindow.GroupPeek.cs` | 收起分类框的延迟悬停预览、运行时状态和虚拟化释放 |
 | `VirtualizingGroupPanel.cs` | 固定网格分类子项的可视行实现、回收、滚动范围和拖动取出 |
 | `MainWindow.FreeIconDrag.cs` | 图标拖动的来源复核、取消恢复、虚拟分类与自由位置提交 |
@@ -188,7 +191,7 @@
 ## 保持不变的兼容边界
 
 - `MainWindow.xaml` 的 `x:Class` 和所有事件处理器名称保持不变；仅移除未使用资源和无引用名称。
-- 布局模型 `AppLayoutData.Version` 当前为 19；旧版布局继续经规范化和坐标迁移读取。
+- 布局版本由 `AppLayoutData.CurrentVersion`（19）和 `WorkspaceLayoutState.CurrentVersion`（3）定义。旧版继续经规范化和坐标迁移读取。`LayoutJsonSerializer` 在绑定字段前检查根布局及各工作区版本。主文件或待恢复文件含更高版本时，跳过恢复替换，本次运行保护布局写入。退出快照暂不可读时也不推进主布局代次。
 - `%AppData%\DesktopOrganizer\layout.json` 可直接继续使用；旧 `SafeMode` 字段会被忽略并在后续保存时移除。
 - `%AppData%\DesktopOrganizer\operation-journal.json` 使用独立 Version 1；损坏或不可写时不会用空数据覆盖，并阻止新的账本关联文件操作；Windows 剪贴板粘贴共用队列，跳过账本登记。
 - 发布脚本、程序名称、开机启动注册项和单实例名称保持不变。

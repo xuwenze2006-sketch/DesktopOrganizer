@@ -21,6 +21,7 @@
 | 启动、桌面层级、原生图标 | `App.xaml.cs`、`MainWindow.DesktopHost.cs` | `DesktopIconVisibility`、`NativeMethods.DesktopLayer.cs` | `DesktopIconVisibilityTests`、`DesktopCompanionWindowPolicyTests` | 宿主和首份快照都可靠后才能隐藏原生图标。 |
 | 桌面刷新、路径和同名替换 | `MainWindow.DesktopPaths.cs`、`MainWindow.DesktopWatchers.cs`、`MainWindow.DesktopRefreshQueue.cs`、`MainWindow.DesktopRefresh.cs`、`MainWindow.DesktopSnapshot.cs`、`MainWindow.DesktopIdentity.cs` | `src/Desktop/DesktopScanSnapshot.cs`、`src/Desktop/DesktopItemIdentityReader.cs`、`src/Desktop/DesktopDirectoryScanner.cs`、`src/Desktop/DesktopRefreshDebouncer.cs`、`src/Desktop/DesktopWatcherSet.cs`、`DesktopPathResolver`、`_desktopItems`、布局内的文件身份 | `DesktopSnapshotComparisonTests`、`DesktopIdentityComparisonTests`、`DesktopIdentityMetadataTests`、`DesktopDirectoryScannerTests`、`DesktopRefreshDebouncerTests`、`DesktopWatcherSetTests`、`DesktopPathRefreshTests`、`DesktopIdentityContinuityTests` | 扫描不完整或已知身份暂时不可读时保留上次可靠快照。 |
 | 图标和分组 | `MainWindow.AsyncIcons.cs`、`MainWindow.GroupVisuals.cs` | `ShellIconLoadService`、`VirtualizingGroupPanel` | `ShellIconLoadGenerationTests`、`ShellIconCallbackTests`、`GroupRefreshTests` | 丢弃过期图标回调。未显示的分组项仍属于布局。 |
+| 分组菜单与跨组移动 | `MainWindow.GroupMenu.cs`、`MainWindow.GroupCommands.cs`、`MainWindow.GroupRelease.cs` | `GroupMembershipPolicy`、`GroupItemDropPolicy`、`MainWindow.IconDropTargets.cs` | `GroupCommandTests`、`GroupItemDropPolicyTests`、`PhysicalFolderDropTests` | 菜单显示的选区和目标必须仍有效。虚拟化回收行控件不改变归属。 |
 | 拖动、多屏与智能布局 | `MainWindow.FreeIconDrag.cs`、`MainWindow.IconDropTargets.cs`、`MainWindow.SmartLayout.cs` | `DesktopGeometry`、`src/Layout/` 中的放置策略 | `DesktopGeometryTests`、`SmartLayoutUndoTests`、`PhysicalFolderDropTests` | 按各屏工作区约束位置。松手时再次判断目标。 |
 | 真实移动、回收站与撤销 | `MainWindow.FileOperationQueue.cs`、`MainWindow.FileOperations.cs`、`MainWindow.OperationJournal.cs`、`OperationCenterWindow.xaml.cs`、`MainWindow.RecycleBinWidget.cs` | `src/Files/PhysicalFolderMoveRequest.cs`、`src/Files/FileMoveUndoHistory.cs`、`src/Files/FileMoveUndoExecutor.cs`、`src/Files/FileMoveUndoReplay.cs`、`src/Files/FileMoveUndoLayout.cs`、`src/Files/RecycleBinOperations.cs`、`FileOperationService`、`FileOperationJournalStore`、`operation-journal.json` | `FileOperationJournalTests`、`PhysicalFolderDropTests`、`RecycleBinOperationsTests`、`RecycleBinWidgetMenuTests`、`OperationCenterWindowTests`、`DesktopIdentityContinuityTests` | 先分清磁盘结果、账本保存和布局回填。见[排队与回收站排查](#排队与回收站排查)和[撤销恢复排查](#撤销恢复排查)。 |
 | 重命名与文件剪贴板 | `MainWindow.DesktopRename.cs`、`MainWindow.FileCopy.cs`、`MainWindow.Clipboard.cs`、`MainWindow.DesktopKeyboard.cs`、`MainWindow.FileOperationQueue.cs` | `DesktopItemRename`、`src/Files/FileClipboardSources.cs`、`FilePasteRequest`、`DesktopFileClipboard`、`NativeMethods.FileClipboard.cs` | `FileOperationCommandTests`、`DesktopRenameMenuTests`、`DesktopFileClipboardTests`、`DesktopFileCopyTests`、`FilePasteBatchTests`、`GroupContextMenuTests` | 先核对用户发出命令时的目标，再看进入系统调用前的复查。见[文件复制与批量粘贴排查](#文件复制与批量粘贴排查)和[重命名与粘贴排查](#重命名与粘贴排查)。 |
@@ -45,7 +46,7 @@
 | 到点提醒 | `src/Study/MainWindow.StudyReminders.cs`、`StudyReminderWindow.xaml.cs` | `StudyReminderSchedule`、`Focus/study-reminder-choices.json` | `StudyReminderCoordinatorTests`、`StudyReminderHostTests` | 开始、延后或关闭前核对当前时段。计时或暂停期间不弹出其他时段。 |
 | 学习助手和桌宠聊天 | `src/Study/MainWindow.StudyAssistant.cs`、`StudyPetChatWindow.xaml.cs` | `StudyAssistantClient`、`Focus/Assistant/assistant-settings.json` | `StudyAssistantSettingsTests`、`StudyPetChatTests` | 密钥由 Windows 凭据管理器保存。测试使用隔离凭据和模拟响应。 |
 | 桌宠素材、动作与陪读 | `MainWindow.DesktopPet.cs`、`DesktopPetPicker.xaml.cs` | `DesktopPetLibrary`、`DesktopPetWidget.Companion.cs`、`PetLibrary/library.json` | `DesktopPetLibraryTests`、`PetCompanionMotionTests` | 素材导入保留源文件，测试使用隔离素材库。 |
-| 三维黑发伙伴 | `DesktopPetWidget.Realtime.cs`、`DesktopPetRealtimeRenderer.cs` | `scripts/pet-animation/realtime/desktop.html` 与项目文件声明的随包资源 | `RealtimePetTests`、`RealtimePetGroundTests` | 发布需保留 `Assets/Pets/Realtime/`。同时检查 WebView2 不可用时的二维回退。 |
+| 三维黑发伙伴 | `DesktopPetWidget.Realtime.cs`、`DesktopPetRealtimeRenderer.cs` | `scripts/pet-animation/realtime/desktop.html` 和 `RealtimePet.targets` | `RealtimePetTests`、`RealtimePetGroundTests`、`RealtimePetPackageTests` | [资源清单与校验](../scripts/pet-animation/README.md)区分随包依赖和制作工具。另查 WebView2 不可用时的二维回退。 |
 
 专注工作台的任务和方案保存在 `Focus/state.json`，活动轮和待写记录保存在 `Focus/checkpoint.json`，历史按开始日期归入 `Focus/history/yyyy-MM.json`。如需修改计划启动恢复，联读 `StudyDayCoordinator.Recovery.cs` 和 `FocusWorkspaceStore.cs`。
 
@@ -81,9 +82,15 @@
 
 分组按可见行虚拟化。排查更新后滚动位置跳变或选区改变时，用 `GroupRefreshTests` 的 `RetiredGroup_` 用例检查旧面板能否继续写回、旧菜单能否抢占新菜单。只有卡片替换或移除时才永久停用面板。
 
+分组菜单的 `Click` 可能晚于 `Closed`。核对打开时的分组实例、成员、工作区与选区，后打开的菜单会使旧命令失效。整组选取和 Ctrl+A 排除等待撤销回填的项目。复制资料清单是只读操作，仍取最新显示顺序。
+
+跨组移动、移出及单项对齐的磁盘核验在后台执行。用 `GroupCommandTests.Move_WhileWaitingForDisk` 检查返回时的选择、拖动与占用状态。排查位置冲突时查 `PlanReleasedItems`，确认找到所有空位后才修改分组、移动时间和撤销状态。
+
 多屏坐标采用同一个 WPF 客户区，放置范围使用各显示器工作区，不能把屏幕之间的空隙当成可用桌面。
 
 ### 工作区切换与撤销
+
+如果布局突然无法保存，先看状态栏悬停提示，再检查 `layout.json` 和 `layout.pending-exit.json` 是否来自更新版本。主布局或工作区快照过新、退出快照无法读取时会暂停本次保存。保留两个文件，用支持该格式的版本打开。回归见 `LayoutReadProtectionTests` 和 `LegacyLayoutMigrationTests`。
 
 | 现象 | 先查哪里 | 离线用例 |
 |---|---|---|
@@ -249,8 +256,9 @@ $filters = @{
     Undo = 'FullyQualifiedName~PhysicalFolderDropTests|FullyQualifiedName~FileOperation|FullyQualifiedName~RestoreLayoutAfterUndo|FullyQualifiedName~DesktopIdentityContinuityTests|FullyQualifiedName~WorkspaceLayoutManagerTests|FullyQualifiedName~OperationCenterWindowTests|FullyQualifiedName~DesktopKeyboardCommand|FullyQualifiedName~DesktopItemRename'
     Workbench = 'FullyQualifiedName~Focus|FullyQualifiedName~Study|FullyQualifiedName~Search|FullyQualifiedName~Agenda|FullyQualifiedName~TestProjectFiles'
     Refresh = 'FullyQualifiedName~DesktopWatcherSetTests|FullyQualifiedName~ShellIconCallbackTests|FullyQualifiedName~GroupRefreshTests|FullyQualifiedName~DesktopRefreshDebouncerTests|FullyQualifiedName~DesktopPathRefreshTests|FullyQualifiedName~SafeModeTests|FullyQualifiedName~DesktopIdentityContinuityTests|FullyQualifiedName~WatcherError_RecoversChanges|FullyQualifiedName~DesktopDirectoryScannerTests|FullyQualifiedName~DesktopSnapshotComparisonTests|FullyQualifiedName~DesktopIdentityComparisonTests|FullyQualifiedName~DesktopIdentityMetadataTests'
-    LayoutWrites = 'FullyQualifiedName~LayoutBackgroundWriterTests|FullyQualifiedName~LayoutReadProtectionTests|FullyQualifiedName~PendingExitLayoutRecoveryTests'
-    Maintenance = 'FullyQualifiedName~ProjectHealthTests|FullyQualifiedName~WorkspaceCleanupSafetyTests|FullyQualifiedName~TestProjectFilesTests|FullyQualifiedName~TestRunArtifactsTests|FullyQualifiedName~CiOutputSafetyTests|FullyQualifiedName~CommandWrapperExitCodeTests|FullyQualifiedName~LocalPublishSafetyTests'
+    Groups = 'FullyQualifiedName~GroupCommandTests|FullyQualifiedName~GroupItemDropPolicyTests|FullyQualifiedName~ManualGroupMoveHistoryTests|FullyQualifiedName~GroupReleasePlacementTests|FullyQualifiedName~PhysicalFolderDropTests|FullyQualifiedName~LightDesktopLayoutTests|FullyQualifiedName~GroupRefreshTests'
+    LayoutWrites = 'FullyQualifiedName~LayoutBackgroundWriterTests|FullyQualifiedName~LayoutReadProtectionTests|FullyQualifiedName~PendingExitLayoutRecoveryTests|FullyQualifiedName~LegacyLayoutMigrationTests'
+    Maintenance = 'FullyQualifiedName~ProjectHealthTests|FullyQualifiedName~WorkspaceCleanupSafetyTests|FullyQualifiedName~TestProjectFilesTests|FullyQualifiedName~TestRunArtifactsTests|FullyQualifiedName~CiOutputSafetyTests|FullyQualifiedName~CommandWrapperExitCodeTests|FullyQualifiedName~LocalPublishSafetyTests|FullyQualifiedName~RealtimePetPackageTests|FullyQualifiedName~BackupIndexTests'
 }
 $area = 'Refresh'
 dotnet test tests/DesktopOrganizer.Tests/DesktopOrganizer.Tests.csproj -c Release --no-build --filter $filters[$area]
